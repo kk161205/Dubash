@@ -14,6 +14,7 @@ from sarvamai import SarvamAI
 
 from .clock import india_today
 from .config import get_settings
+from .conversations.notice import SAYS_AI, gives_notice
 from .conversations.store import Turn, language_of
 from .conversations.text import TextSession
 from .credits import CreditGuard, SpendingRefused
@@ -60,7 +61,6 @@ WILL_ASK = re.compile(
 ASKS_DETAIL = re.compile(
     r"\b(?:address|pay|payment|colou?r)\b[^.?!]*\?|\bwhere\b[^.?!]*\?", re.IGNORECASE
 )
-SAYS_AI = re.compile(r"\bAI\b|ए\.?\s?आई|एआई|artificial|assistant|असिस्टेंट", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -115,12 +115,6 @@ def wrong_languages(turns: list[Turn]) -> int:
         and before.language != after.language
         for before, after in zip(turns, turns[1:], strict=False)
     )
-
-
-def gives_notice(texts: list[str]) -> bool:
-    """Someone who hears these words knows that it is an AI and that it records."""
-    said = " ".join(texts)
-    return bool(SAYS_AI.search(said) and re.search(r"record|रिकॉर्ड|रिकार्ड", said, re.IGNORECASE))
 
 
 def always(result: Result) -> list[str]:

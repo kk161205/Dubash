@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dubash.api.tools import conversation_token, supplier_words
+from dubash.conversations.notice import set_notice
 from dubash.main import create_app
 
 
@@ -148,6 +149,17 @@ def test_the_reply_says_which_language_to_answer_in(api, new_talk, words, langua
     said = api.post("/tools/record_offer", json=body).json()["say"]
     assert said.startswith(f"Answer in {language}.")
     assert f"so your next words are {language}." in said
+
+
+def test_a_missed_notice_comes_first_until_it_is_heard(api, db, new_talk):
+    talk = new_talk("Shop")
+    set_notice(db, talk, heard=False)
+    body = offer_body(talk, original_words="It is 720 rupees.", call_length=5)
+    said = api.post("/tools/record_offer", json=body).json()["say"]
+    assert "must be exactly: I am Dubash, an AI assistant, and this call is recorded." in said
+    set_notice(db, talk, heard=True)
+    body["call_length"] = 20
+    assert "recorded" not in api.post("/tools/record_offer", json=body).json()["say"]
 
 
 @pytest.mark.parametrize("words", ["OK, ₹700.", "₹720", "Yes, final"])

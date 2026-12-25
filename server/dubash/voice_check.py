@@ -9,6 +9,7 @@ import sys
 from dataclasses import replace
 
 from .config import get_settings
+from .conversations.notice import notice_ms
 from .conversations.store import Turn, language_of
 from .db import connect
 from .desk.offers import prices_given
@@ -54,11 +55,15 @@ def quick_enough(result: Result) -> list[str]:
         if turn.speaker != "supplier":
             continue
         for other in turns[:index]:
-            over = other.end_ms - turn.start_ms
+            began = turn.start_ms
+            if other is turns[0]:
+                # The notice is always said to its end. Speaking over it counts only after that.
+                began = max(began, other.start_ms + notice_ms(other.text))
+            over = other.end_ms - began
             if (
                 other.speaker == "dubash"
                 and over > STOP_MS
-                and turn.end_ms - turn.start_ms >= SMALL_SOUND_MS
+                and turn.end_ms - began >= SMALL_SOUND_MS
             ):
                 problems.append(f"Dubash spoke on for {over / 1000:.1f} s after an interruption")
         after = turns[index + 1] if index + 1 < len(turns) else None

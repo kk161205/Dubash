@@ -11,6 +11,7 @@ import pytest
 from test_suppliers import FakeLLM, thought
 
 from dubash.clock import now, to_text
+from dubash.conversations.notice import missed_notice
 from dubash.credits import CreditGuard, NotConnected, VoiceDisabled
 from dubash.scenarios import gives_notice
 from dubash.suppliers.brain import SupplierBrain
@@ -180,11 +181,7 @@ def test_greeting_without_text_is_filled_in(db, make, monkeypatch):
     assert first == live._greeting and gives_notice([first])
 
 
-def test_a_greeting_that_was_cut_off_does_not_count_as_heard(db, make, monkeypatch):
-    """From a real talk: the whole greeting was saved, but the notice was never spoken."""
-    monkeypatch.setattr(module, "CUT_IN_AFTER_MS", 200)
-    live, _, _, _ = make(Greets, thought("नमस्ते", goodbye=True), card="test_cuts_opening")
-
+def cut_greeting(live):
     async def notice():
         while not live.bridge.supplier_speaking:
             await asyncio.sleep(0.01)
@@ -196,9 +193,33 @@ def test_a_greeting_that_was_cut_off_does_not_count_as_heard(db, make, monkeypat
         await asyncio.wait_for(asyncio.gather(live.run(), notice()), 12)
 
     asyncio.run(both())
+
+
+def test_a_greeting_that_was_cut_off_does_not_count_as_heard(db, make, monkeypatch):
+    """From a real talk: the whole greeting was saved, but the notice was never spoken."""
+    monkeypatch.setattr(module, "CUT_IN_AFTER_MS", 200)
+    monkeypatch.setattr(module, "notice_ms", lambda greeting: 0)
+    monkeypatch.setattr(module, "notice_words", lambda greeting: [])
+    live, _, _, talk = make(Greets, thought("नमस्ते", goodbye=True), card="test_cuts_opening")
+    cut_greeting(live)
     first = db.execute("SELECT * FROM turns ORDER BY start_ms").fetchone()
     assert first["interrupted"] and first["heard_text"]
     assert not gives_notice([first["heard_text"]])
+    assert missed_notice(db, talk)
+
+
+def test_the_notice_is_heard_although_the_supplier_cuts_in(db, make, monkeypatch):
+    class Agent(Greets):
+        seconds = 3
+
+    monkeypatch.setattr(module, "CUT_IN_AFTER_MS", 200)
+    monkeypatch.setattr(module, "notice_ms", lambda greeting: 1500)
+    live, _, _, talk = make(Agent, thought("नमस्ते", goodbye=True), card="test_cuts_opening")
+    cut_greeting(live)
+    first = db.execute("SELECT * FROM turns ORDER BY start_ms").fetchone()
+    assert first["interrupted"] and first["end_ms"] - first["start_ms"] == 1500
+    assert gives_notice([first["heard_text"]])
+    assert not missed_notice(db, talk)
 
 
 def test_a_sentence_dropped_for_a_tool_call_is_not_saved(db, make):

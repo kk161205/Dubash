@@ -51,6 +51,8 @@ class Utterance:
     played_bytes: int = 0
     received_bytes: int = 0
     interrupted: bool = False
+    # Sarvam had already begun a new answer, so any new words belong to that one.
+    replaced: bool = False
     started_at: datetime = field(default_factory=now)
 
     @property
@@ -139,6 +141,10 @@ class AudioBridge(AsyncAudioInterface):
         self._overlap_ms = 0
         self._gave_way = False
         self._supplier_quiet_ms = 0
+        # Dubash's first words play this long, even if the supplier speaks over them.
+        self.must_play_ms = 0
+        # The new answer, which waits until those words are over.
+        self._next: bytearray | None = None
         self._ticks = 0
         self.other_sound: dict[int, OtherSound] = {}
 
@@ -178,6 +184,7 @@ class AudioBridge(AsyncAudioInterface):
             self._loop.cancel()
             await asyncio.gather(self._loop, return_exceptions=True)
             self._loop = None
+        self._next = None
         if self._utterance:
             self._finish_utterance(interrupted=bool(self._from_dubash))
         if self._spoken and (self._from_supplier or self._spoken.open):
@@ -199,6 +206,9 @@ class AudioBridge(AsyncAudioInterface):
             self._measure(audio, sample_rate)
             return
         if self._gave_way:
+            return
+        if self._next is not None:
+            self._next += audio
             return
         if self._utterance is None:
             if not is_loud(audio):
@@ -228,7 +238,23 @@ class AudioBridge(AsyncAudioInterface):
     def interrupt(self) -> None:
         """Sarvam heard the supplier speak over Dubash. What comes next is a new answer."""
         self._gave_way = False
+        if (left := self._must_still_play()) > 0:
+            del self._from_dubash[left:]
+            self._next = bytearray()
+            return
         self._drop_the_rest()
+
+    def _must_still_play(self) -> int:
+        """How many bytes of the first words are left."""
+        if not self._utterance:
+            return 0
+        return self.must_play_ms * BYTES_PER_SECOND // 1000 - self._utterance.played_bytes
+
+    async def _start_next(self) -> None:
+        audio, self._next = self._next, None
+        self._utterance.replaced = True
+        self._finish_utterance(interrupted=True)
+        await self.output(bytes(audio), SAMPLE_RATE)
 
     def _drop_the_rest(self) -> None:
         self._overlap_ms = 0
@@ -299,9 +325,12 @@ class AudioBridge(AsyncAudioInterface):
                 self._quiet_ms = 0
             else:
                 self._quiet_ms += TICK_MS
-                if self._quiet_ms >= QUIET_MS and not is_loud(self._from_dubash):
+                over = self._quiet_ms >= QUIET_MS and not is_loud(self._from_dubash)
+                if over and self._next is None:
                     self._from_dubash.clear()
                     self._finish_utterance(interrupted=False)
+        if self._next is not None and not self._from_dubash:
+            await self._start_next()
         self._give_way(bool(played), supplier_loud)
         if self._on_sound:
             self._on_sound(left, right)
@@ -322,7 +351,7 @@ class AudioBridge(AsyncAudioInterface):
             self._overlap_ms = 0
         elif dubash and supplier:
             self._overlap_ms += TICK_MS
-        if self._overlap_ms >= GIVE_WAY_MS and self._utterance:
+        if self._overlap_ms >= GIVE_WAY_MS and self._utterance and self._must_still_play() <= 0:
             self._gave_way = True
             self._drop_the_rest()
 
@@ -335,6 +364,7 @@ class AudioBridge(AsyncAudioInterface):
     def _finish_utterance(self, interrupted: bool) -> None:
         utterance, self._utterance = self._utterance, None
         self._quiet_ms = 0
+        self.must_play_ms = 0
         utterance.interrupted = interrupted
         utterance.end_ms = utterance.end_ms or self.position_ms
         if self._on_finished:

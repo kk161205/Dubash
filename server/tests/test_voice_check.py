@@ -31,13 +31,19 @@ def test_a_good_conversation_passes():
     assert judge(talk()) == []
 
 
+def test_the_notice_may_be_said_over_the_supplier():
+    result = talk((0, turn("dubash", NOTICE, 0, 5500)))
+    result.turns.insert(1, turn("supplier", "हाँ हाँ, बोलिए", 1500, 3000))
+    assert judge(result) == []
+
+
 @pytest.mark.parametrize(
     ("result", "problem"),
     [
         (talk((0, turn("dubash", NOTICE, 0, 900, heard="नमस्ते, मैं"))), "records"),
         (talk(price=65000), "last price was ₹680"),
         (talk((2, turn("dubash", "₹680 प्रति पीस, सही है?", 11500, 12000))), "3.5 s to answer"),
-        (talk((0, turn("dubash", NOTICE, 0, 7800))), "spoke on for 1.8 s"),
+        (talk((2, turn("dubash", "₹650 हो पाएगा?", 10000, 14800))), "spoke on for 1.8 s"),
         (talk(outcome=None), "not finished"),
     ],
 )

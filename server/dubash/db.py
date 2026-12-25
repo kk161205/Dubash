@@ -58,6 +58,10 @@ CREATE TABLE IF NOT EXISTS conversations (
     ended_at TEXT,
     outcome TEXT
 );
+-- Conversations in which the supplier has not yet heard that it is recorded.
+CREATE TABLE IF NOT EXISTS missed_notices (
+    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id)
+);
 CREATE TABLE IF NOT EXISTS turns (
     id TEXT PRIMARY KEY,
     conversation_id TEXT NOT NULL REFERENCES conversations(id),

@@ -162,6 +162,39 @@ def test_dubash_may_speak_again_if_sarvam_never_reports_it(line):
     asyncio.run(go())
 
 
+def test_the_notice_is_played_to_its_end(line):
+    """The supplier speaks over the first words, and Sarvam sends a new answer at once."""
+
+    async def go():
+        line.bridge.must_play_ms = 2000
+        await line.bridge.output(loud(200), 16000)
+        await line.ticks(20)
+        line.bridge.say(loud(50), on_purpose=True)
+        await line.ticks(40)
+        assert line.bridge.dubash_speaking
+        line.bridge.interrupt()
+        await line.bridge.output(loud(10), 16000)
+        await line.ticks(39)
+        assert line.finished == []
+        await line.ticks(40)
+
+    asyncio.run(go())
+    notice, answer = line.finished
+    assert (notice.end_ms, notice.interrupted, notice.replaced) == (2000, True, True)
+    assert (answer.start_ms, answer.end_ms, answer.interrupted) == (2000, 2200, False)
+
+
+def test_after_the_notice_dubash_gives_way(line):
+    async def go():
+        line.bridge.must_play_ms = 1000
+        await line.bridge.output(loud(200), 16000)
+        line.bridge.say(loud(100), on_purpose=True)
+        await line.ticks(60)
+
+    asyncio.run(go())
+    assert (line.finished[0].end_ms, line.finished[0].replaced) == (1000, False)
+
+
 def test_short_haan_does_not_stop_dubash(line):
     async def go():
         await line.bridge.output(loud(200), 16000)

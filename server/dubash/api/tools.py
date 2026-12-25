@@ -19,11 +19,12 @@ from pydantic import BaseModel, Field
 
 from ..clock import india_today, now, to_text
 from ..config import Settings
+from ..conversations.notice import missed_notice
 from ..conversations.store import language_of
 from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused, confirm_terms
 from ..desk.follow_ups import plan_follow_up
-from ..desk.offers import SAME_ROUND_SECONDS, SENTENCES, record_offer
+from ..desk.offers import SENTENCES, record_offer
 from ..desk.rules import Move, Offer
 from ..money import rupees_to_paise
 from ..numbers import with_digits
@@ -162,10 +163,11 @@ ASKS_IN_HINDI = (
     "जी, इतने बड़े ऑर्डर के लिए यह थोड़ा ज़्यादा है। एक का {price} रुपये हो पाएगा?",
     "समझता हूँ जी, पर पूरा ऑर्डर एक साथ है। क्या {price} रुपये तक आ सकते हैं?",
 )
-# A supplier can cut in before the greeting has said this.
-NOTICE_FIRST = (
-    "Only if you have not said yet that you are an AI and that the call is recorded, say it first."
-)
+# A supplier can cut in before the greeting has said this. The model believes that it was said.
+NOTICE_FIRST = {
+    "Hindi": "मैं दुभाष, AI असिस्टेंट हूँ, और यह कॉल रिकॉर्ड हो रही है।",
+    "English": "I am Dubash, an AI assistant, and this call is recorded.",
+}
 NEXT_PRICE = re.compile(r"(\d+(?:\.\d+)?) rupees for each piece")
 ASKS_BUDGET = re.compile(
     r"\bbudget\b|\bbajat\b|बजट|\b(?:most|maximum|max|highest)\b[^.?!]*\b(?:pay|spend|go)\b"
@@ -179,6 +181,18 @@ WANTS_YES = re.compile(
     r"(?:पक्का|पक्की|कन्फर्म|फाइनल|confirm|final)[^.?!।]*(?:\?|कर|समझ)",
     re.IGNORECASE,
 )
+
+
+def notice_first(
+    db: sqlite3.Connection, conversation: sqlite3.Row, say: object, words: str
+) -> object:
+    if not missed_notice(db, conversation["id"]):
+        return say
+    notice = NOTICE_FIRST.get(language_of(words), NOTICE_FIRST["English"])
+    return (
+        "The supplier spoke over your greeting and did not hear the notice. Your next words"
+        f" must be exactly: {notice} Then: {say}"
+    )
 
 
 def answer_first(say: object, words: str, user_name: str) -> object:
@@ -252,12 +266,6 @@ def record(body: RecordOffer, db: Database) -> Reply:
             confirmed=read_yes(body.confirmed),
             final=read_yes(body.final),
         )
-        # The agent often calls twice for one sentence, and both replies need the reminder.
-        a_moment_ago = to_text(now() - timedelta(seconds=SAME_ROUND_SECONDS))
-        first = not db.execute(
-            "SELECT 1 FROM desk_moves WHERE conversation_id = ? AND created_at < ?",
-            (conversation["id"], a_moment_ago),
-        ).fetchone()
         reply = record_offer(db, conversation, heard, words).as_json()
         if words:
             user = db.execute(
@@ -275,8 +283,7 @@ def record(body: RecordOffer, db: Database) -> Reply:
                 line = ASKS_IN_HINDI["Keep" in reply["say"]].format(price=price[1])
             if language_of(words) == "Hindi" and line:
                 reply["say"] += f" Say it like this: {line}"
-            if conversation["session_type"] == "voice" and first:
-                reply["say"] = f"{NOTICE_FIRST} {reply['say']}"
+            reply["say"] = notice_first(db, conversation, reply["say"], words)
             reply["say"] = in_their_language(reply["say"], words)
         return reply
 
@@ -330,7 +337,14 @@ def forget_conversation(
     db: sqlite3.Connection, conversation: sqlite3.Row, config: Settings
 ) -> None:
     """Recording was refused, so keep only the fact that it was."""
-    for table in ("desk_moves", "offers", "turns", "human_requests", "tool_requests"):
+    for table in (
+        "desk_moves",
+        "offers",
+        "turns",
+        "human_requests",
+        "tool_requests",
+        "missed_notices",
+    ):
         db.execute(
             f"DELETE FROM {table} WHERE conversation_id = ?",  # noqa: S608 (fixed names)
             (conversation["id"],),

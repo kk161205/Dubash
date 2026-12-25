@@ -17,6 +17,7 @@ from sarvam_conv_ai_sdk.tool import SarvamToolLanguageName
 from ..api.tools import conversation_token
 from ..clock import now, to_text
 from ..config import Settings
+from ..conversations.notice import gives_notice, notice_ms, notice_words, set_notice
 from ..conversations.store import Turn, language_of, outcome_of, save_conversation
 from ..conversations.text import agent_greeting
 from ..credits import CreditGuard, NotConnected, voice_agents_paise
@@ -47,6 +48,8 @@ HELLO = "Hello?"
 SILENT = "(silence)"
 # Two pieces of Dubash's speech this close together are one sentence with a pause.
 SAME_SENTENCE_MS = 1000
+# A shorter sound after a cut greeting is not the rest of it.
+REST_OF_GREETING_MS = 1500
 # Start the supplier's voice once this much sound is here: 200 milliseconds.
 START_BYTES = SAMPLE_RATE * 2 // 5
 # A planned interruption starts this far into one of Dubash's sentences.
@@ -128,6 +131,8 @@ class VoiceSession:
         self._words: list[tuple[datetime, str]] = []
         self._greeting = ""
         self._greeting_ms = 0
+        self._notice_ms = 0
+        self._notice_heard: bool | None = None
         self._turns: list[Turn] = []
         self._spoken: list[tuple[Spoken, str, str]] = []
         self._last_reply: tuple[Spoken, SupplierReply] | None = None
@@ -151,6 +156,7 @@ class VoiceSession:
             db.close()
         config = make_config(self._settings, brief)
         self._greeting = agent_greeting(brief)
+        self._notice_ms = self.bridge.must_play_ms = notice_ms(self._greeting)
         limit = self._settings.max_conversation_seconds
         with self._guard.paid_request(
             "voice_agents", voice_agents_paise(limit), f"up to {limit} seconds", self._id
@@ -198,6 +204,9 @@ class VoiceSession:
 
     def _on_finished(self, utterance: Utterance) -> None:
         """Take the words now, before any words of the next sentence arrive."""
+        if utterance.replaced:
+            self._finished.put_nowait((utterance, ""))
+            return
         self._finished.put_nowait((utterance, self._spoken_words(utterance)))
         self._words.clear()
 
@@ -269,6 +278,9 @@ class VoiceSession:
                 continue
             if not text and (not self._turns or self._in_greeting(utterance)):
                 text, heard = self._heard_greeting(utterance)
+            elif not text and self._rest_of_greeting(utterance):
+                text = " ".join(self._greeting.split()[len(notice_words(self._greeting)) :])
+                heard = heard_words(text, utterance)
             else:
                 heard = heard_words(text, utterance)
             taken.append((utterance, heard))
@@ -278,6 +290,7 @@ class VoiceSession:
                 last.heard_text = join_words(last.heard_text, heard)
                 last.language = language_of(last.text) if last.text else None
                 last.end_ms, last.interrupted = utterance.end_ms, utterance.interrupted
+                self._check_notice()
                 continue
             self._turns.append(
                 Turn(
@@ -290,13 +303,38 @@ class VoiceSession:
                     interrupted=utterance.interrupted,
                 )
             )
+            self._check_notice()
         return taken
+
+    def _check_notice(self) -> None:
+        """A model cannot know which of its words were played, but the recording clock does."""
+        heard = gives_notice([turn.heard_text for turn in self._turns])
+        if heard == self._notice_heard:
+            return
+        self._notice_heard = heard
+        db = connect(self._settings.database_path)
+        try:
+            set_notice(db, self._id, heard)
+        finally:
+            db.close()
 
     def _in_greeting(self, utterance: Utterance) -> bool:
         return (
             len(self._turns) == 1
             and self._turns[0].text == self._greeting
             and self._goes_on(utterance)
+        )
+
+    def _rest_of_greeting(self, utterance: Utterance) -> bool:
+        """Sarvam may go on with its greeting after an interruption, again without text.
+
+        It leaves out the sentence that was cut, so the notice does not count as said.
+        """
+        return (
+            len(self._turns) == 1
+            and self._turns[0].text == self._greeting
+            and self._turns[0].interrupted
+            and utterance.end_ms - utterance.start_ms >= REST_OF_GREETING_MS
         )
 
     def _heard_greeting(self, utterance: Utterance) -> tuple[str, str]:
@@ -309,6 +347,8 @@ class VoiceSession:
         count = math.ceil(self._greeting_ms / 1000 * WORDS_PER_SECOND)
         if not utterance.interrupted and count >= len(words) * 0.8:
             count = len(words)
+        if self._greeting_ms >= self._notice_ms:
+            count = max(count, len(notice_words(self._greeting)))
         return self._greeting, " ".join(words[:count])
 
     def _goes_on(self, utterance: Utterance) -> bool:
