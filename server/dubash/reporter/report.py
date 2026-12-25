@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 PROMPT = """You are Dubash, a humble and warm assistant, telling the user about calls to
 suppliers. The user has just heard about the best offer, if there was one. Now tell the user
-in {language} about the other suppliers only.
+in {language} about the other suppliers only, and leave none of them out.
 {script}
 Use only the facts given. Use at most 50 words, in short sentences that sound natural
 when read aloud. No lists, no headings, no greeting and no question.
@@ -184,13 +184,14 @@ def plain_report(facts: dict[str, Any], language: str) -> str:
 
 
 def _is_true(text: str, facts: dict[str, Any], others: list[dict[str, Any]]) -> bool:
-    """Every other price is there, and every amount of money comes from the facts."""
+    """Every other supplier and price is there, and every amount of money comes from the facts."""
     said = set(AMOUNT.findall(text.replace(",", "")))
     known = set(AMOUNT.findall(json.dumps(facts, ensure_ascii=False).replace(",", "")))
     prices = set(
         AMOUNT.findall(" ".join(fact.get("price", "") for fact in others).replace(",", ""))
     )
-    return prices <= said <= known
+    names = all(fact["name"] in text for fact in others)
+    return names and prices <= said <= known
 
 
 def write_report(llm: Thinker, facts: dict[str, Any], language: str) -> str:

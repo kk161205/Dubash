@@ -96,6 +96,20 @@ def test_best_time_and_human_request_are_saved(api, db, new_talk):
     assert db.execute("SELECT reason FROM human_requests").fetchone()[0] == "wants a person"
 
 
+@pytest.mark.parametrize("time", ["later", "जब दुकान में भीड़ कम हो", "बाद में"])
+def test_later_is_not_a_time(api, db, new_talk, time):
+    body = {"conversation_id": new_talk("Supplier 4"), "time": time}
+    reply = api.post("/tools/save_best_time", json=body).json()
+    assert reply["status"] == "NOT_SAVED" and "ask once" in reply["say"]
+    assert db.execute("SELECT best_time FROM contacts").fetchone()[0] is None
+
+
+@pytest.mark.parametrize("time", ["कल सुबह 11 बजे", "Monday", "शाम को", "in an hour"])
+def test_a_real_time_is_saved(api, new_talk, time):
+    body = {"conversation_id": new_talk("Supplier 4"), "time": time}
+    assert api.post("/tools/save_best_time", json=body).json()["status"] == "SAVED"
+
+
 def test_refused_recording_is_deleted(api, db, settings, new_talk, confirmed_offer):
     talk = new_talk("Supplier 5")
     confirmed_offer(talk, 600)
@@ -182,8 +196,8 @@ def test_a_question_is_answered_before_the_next_move(api, new_talk, words, first
 def test_a_hindi_line_is_given_only_for_hindi(api, new_talk):
     hindi = offer_body(new_talk("Shop"), original_words="एक का दाम ₹720 है।")
     english = offer_body(new_talk("Shop 2"), original_words="It is ₹720 for one.")
-    assert "उम्मीद" in api.post("/tools/record_offer", json=hindi).json()["say"]
-    assert "उम्मीद" not in api.post("/tools/record_offer", json=english).json()["say"]
+    assert "इतने बड़े ऑर्डर" in api.post("/tools/record_offer", json=hindi).json()["say"]
+    assert "ऑर्डर" not in api.post("/tools/record_offer", json=english).json()["say"]
 
 
 @pytest.mark.parametrize("words", ["एक piece का ₹700 कर दूँ?", "Shall I make it seven hundred?"])

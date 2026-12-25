@@ -254,8 +254,8 @@ def _ask_lower(limits: Limits, offer: Offer, asks: int, item: str) -> str:
     price = f"{format_rupees(counter)} rupees for each piece"
     if asks == 0:
         return (
-            f"Bargain. Say that {limits.quantity} {item} is a good-sized order, so you hoped for"
-            f" less, and ask if {price} is possible." + calm
+            f"Bargain. Say that this is a bit high for an order of {limits.quantity} {item},"
+            f" and ask if {price} is possible." + calm
         )
     return (
         f"Keep bargaining. Say that all {limits.quantity} {item} are one single order,"

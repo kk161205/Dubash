@@ -282,10 +282,15 @@ def test_code_writes_the_offer_and_checks_the_models_prices(db, task, new_talk, 
 
     confirmed_offer(new_talk("Shop B"), 760)
     facts = gather_facts(db, task)
-    for wrong in ("Shop B wanted ₹600.", "Shop B gave a price.", "Shop B ₹760, or ₹700.50."):
+    for wrong in (
+        "Shop B wanted ₹600.",
+        "Shop B gave a price.",
+        "Shop B ₹760, or ₹700.50.",
+        "₹760.",
+    ):
         model.text = wrong
         assert write_report(model, facts, "English") == plain_report(facts, "English")
-    model.text = "शॉप B ने ₹760 माँगे।"
+    model.text = "Shop B ने ₹760 माँगे।"
     report = write_report(model, facts, "Hindi")
     assert report.startswith("सबसे अच्छा दाम Shop A का है") and report.endswith("आगे बढ़ूँ?")
     assert model.text in report

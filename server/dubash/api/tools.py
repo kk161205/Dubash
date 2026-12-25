@@ -156,7 +156,7 @@ HINDI_LINES = {
     Move.DECLINE: "आपके समय के लिए धन्यवाद। इस बार बात नहीं बन पाएगी। नमस्ते।",
 }
 ASKS_IN_HINDI = (
-    "जी, मुझे इससे कम भाव की उम्मीद थी। एक का {price} रुपये हो पाएगा?",
+    "जी, इतने बड़े ऑर्डर के लिए यह थोड़ा ज़्यादा है। एक का {price} रुपये हो पाएगा?",
     "समझता हूँ जी, पर पूरा ऑर्डर एक साथ है। क्या {price} रुपये तक आ सकते हैं?",
 )
 # A supplier can cut in before the greeting has said this.
@@ -280,9 +280,25 @@ def record(body: RecordOffer, db: Database) -> Reply:
     return answer_once(db, "record_offer", body, act)
 
 
+# "Later" or "when it is less crowded" is not a time that anyone could call at.
+SAYS_WHEN = re.compile(
+    r"\d|\b(?:tomorrow|morning|noon|afternoon|evening|tonight|week|month|hours?|minutes?"
+    r"|kal|parson|subah|dopahar|shaam|\w+day)\b"
+    r"|कल|परसों|सुबह|दोपहर|शाम|रात|बजे|घंटे|मिनट|हफ|महीने|वार(?![\u0900-\u097f])",
+    re.IGNORECASE,
+)
+
+
 @router.post("/save_best_time")
 def save_best_time(body: SaveBestTime, db: Database) -> Reply:
     def act(conversation: sqlite3.Row) -> Reply:
+        if not SAYS_WHEN.search(body.time):
+            return {
+                "status": "NOT_SAVED",
+                "say": "That is not a day or a time. If you have not asked yet, ask once which day"
+                " or time suits them, and wait for the answer. If you have asked, say goodbye and"
+                ' call finish_conversation with "busy".',
+            }
         db.execute(
             "UPDATE contacts SET best_time = ? WHERE id = ?",
             (body.time, conversation["contact_id"]),
