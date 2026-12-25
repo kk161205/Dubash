@@ -1,7 +1,8 @@
 """Spending protection. Every paid request is estimated and checked before it is sent.
 
 Prices are pay-as-you-go prices before GST, read on 22 December 2026.
-A budget covers one day in India time, so restarting the server does not reset it.
+There is one budget for each day in India time and one for the whole project. Both are
+kept in the database, so restarting the server does not reset them.
 """
 
 import sqlite3
@@ -90,6 +91,21 @@ class CreditGuard:
         ).fetchone()
         return row[0]
 
+    @property
+    def total_budget_paise(self) -> int:
+        return self._settings.total_budget_rupees * 100
+
+    @staticmethod
+    def _spent_ever(db: sqlite3.Connection) -> int:
+        return db.execute("SELECT COALESCE(SUM(estimated_paise), 0) FROM credit_log").fetchone()[0]
+
+    def spent_total_paise(self) -> int:
+        db = connect(self._database)
+        try:
+            return self._spent_ever(db)
+        finally:
+            db.close()
+
     def spent_today_paise(self) -> int:
         db = connect(self._database)
         try:
@@ -111,6 +127,12 @@ class CreditGuard:
                     raise BudgetReached(
                         f"This needs about {charge.estimated_paise} paise, and {spent} of "
                         f"{self.budget_paise} paise are already used today."
+                    )
+                total = self._spent_ever(db)
+                if total + charge.estimated_paise > self.total_budget_paise:
+                    raise BudgetReached(
+                        f"This needs about {charge.estimated_paise} paise, and {total} of the"
+                        f" project's {self.total_budget_paise} paise are already used."
                     )
                 db.execute(
                     "INSERT INTO credit_log"

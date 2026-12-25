@@ -8,7 +8,7 @@ Everything needed to create the agent. Nothing here is secret.
 4. Add the HTTP tools below. Each is a `POST` to `PUBLIC_BASE_URL/tools/<name>` with the header `X-Dubash-Secret`.
 5. Commit the version, then put its number in `SARVAM_APP_VERSION`.
 
-Every tool also sends `conversation_id` from the variable, and `call_length` from Sarvam's call length.
+[tools.json](tools.json) describes each tool and its values. Every tool also sends `conversation_id` from the variable, and `call_length` from Sarvam's call length.
 
 | Tool | Values the model fills in |
 | --- | --- |

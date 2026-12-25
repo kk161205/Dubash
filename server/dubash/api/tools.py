@@ -234,3 +234,16 @@ def confirm(body: ConfirmTerms, db: Database) -> Reply:
         return {"result": result, "say": say}
 
     return answer_once(db, "confirm_terms", body, act)
+
+
+def run_tool(name: str, values: Reply, db: sqlite3.Connection, config: Settings) -> Reply:
+    """Use a tool without the network, for text conversations. The rules are the same."""
+    if name == "record_offer":
+        return record(RecordOffer.model_validate(values), db)
+    if name == "save_best_time":
+        return save_best_time(SaveBestTime.model_validate(values), db)
+    if name == "request_human":
+        return request_human(RequestHuman.model_validate(values), db)
+    if name == "finish_conversation":
+        return finish_conversation(FinishConversation.model_validate(values), db, config)
+    raise HTTPException(404, "There is no such tool.")

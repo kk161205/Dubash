@@ -1,0 +1,17 @@
+id: test_wants_person
+display_name: Test supplier
+persona: Older shop owner who does not trust machines.
+languages:
+  start: Hindi
+voice:
+  model: bulbul:v4-flash
+  speaker: sumit_hi_conversational
+pricing:
+  opening: 72000
+  floor: 68000
+  step: 4000
+delivery:
+  days: 5
+  quantity_available: 200
+behaviour:
+  scene: Refuse to discuss the order with a machine. Ask for a real person to call you back.

@@ -5,7 +5,12 @@ type Status = {
   voice_agent_set: boolean;
   live_voice_enabled: boolean;
 };
-type Credits = { spent_today_paise: number; budget_paise: number };
+type Credits = {
+  spent_today_paise: number;
+  budget_paise: number;
+  spent_total_paise: number;
+  total_budget_paise: number;
+};
 
 async function load<T>(path: string): Promise<T> {
   const reply = await fetch(path);
@@ -46,6 +51,10 @@ export function App() {
           <dt>Estimated spending today</dt>
           <dd>
             {rupees(credits.spent_today_paise)} of {rupees(credits.budget_paise)}
+          </dd>
+          <dt>Estimated spending in all</dt>
+          <dd>
+            {rupees(credits.spent_total_paise)} of {rupees(credits.total_budget_paise)}
           </dd>
         </dl>
       )}

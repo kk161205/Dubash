@@ -11,14 +11,14 @@ from sarvam_conv_ai_sdk import AsyncSamvaadAgent, InteractionConfig, Interaction
 from sarvam_conv_ai_sdk.messages.types import Role, UserIdentifierType
 from sarvam_conv_ai_sdk.tool import SarvamToolLanguageName
 
-from ..clock import now, to_text
 from ..config import Settings
+from ..conversations.store import Turn, language_of, outcome_of, save_conversation
 from ..credits import CreditGuard, voice_agents_paise
-from ..db import connect, new_id, transaction
+from ..db import connect
 from ..desk.brief import AgentBrief, build_brief
 from ..speech import SarvamSpeech
 from ..suppliers.brain import SupplierBrain
-from .bridge import SAMPLE_RATE, AudioBridge, Utterance, heard_words
+from .bridge import SAMPLE_RATE, AudioBridge, Spoken, Utterance, heard_words
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,8 @@ CONNECT_SECONDS = 10
 NOBODY_SPOKE_MS = 6000
 GOODBYE_SECONDS = 4
 HELLO = "Hello?"
+# A planned interruption starts this far into one of Dubash's sentences.
+CUT_IN_AFTER_MS = 1500
 
 
 class VoiceNotSetUp(Exception):
@@ -85,12 +87,16 @@ class VoiceSession:
         self._make_agent = make_agent
         self._recording = settings.data_path / "recordings" / f"{conversation_id}.wav"
         self._words: list[str] = []
-        self._turns: list[dict[str, Any]] = []
-        self._finished: asyncio.Queue[Utterance] = asyncio.Queue()
-        self.bridge = AudioBridge(self._recording, on_finished=self._finished.put_nowait)
+        self._turns: list[Turn] = []
+        self._spoken: list[tuple[Spoken, str, str]] = []
+        self._cut_ins: list[tuple[str, bytes]] = []
+        self._cutting_in: str | None = None
+        self._finished: asyncio.Queue[tuple[Utterance, str]] = asyncio.Queue()
+        self.bridge = AudioBridge(self._recording, on_finished=self._on_finished)
 
     async def run(self) -> None:
         """Talk until someone says goodbye, the line drops or the time limit is reached."""
+        await self._prepare_cut_ins()
         db = connect(self._settings.database_path)
         try:
             brief = build_brief(db, self._id)
@@ -123,6 +129,16 @@ class VoiceSession:
             seconds = max(1, -(-self.bridge.position_ms // 1000))
             charge.settle(voice_agents_paise(seconds), f"{seconds} seconds")
 
+    async def _prepare_cut_ins(self) -> None:
+        """Make the sound early, because an interruption cannot wait for it."""
+        for line in self._brain.card.behaviour.cut_ins:
+            self._cut_ins.append((line, await self._sound(line, "hi-IN")))
+
+    def _on_finished(self, utterance: Utterance) -> None:
+        """Take the words now, before any words of the next sentence arrive."""
+        self._finished.put_nowait((utterance, " ".join(self._words)))
+        self._words.clear()
+
     async def _on_transcript(self, message: Any) -> None:
         if message.role == Role.BOT:
             self._words.append(message.content)
@@ -130,42 +146,45 @@ class VoiceSession:
     async def _talk(self, agent: Any) -> bool:
         """Returns False if the line dropped before anyone said goodbye."""
         supplier = asyncio.create_task(self._supplier())
+        interrupter = asyncio.create_task(self._interrupter())
         dropped = asyncio.create_task(agent.wait_for_disconnect())
         try:
             await asyncio.wait({supplier, dropped}, return_when=asyncio.FIRST_COMPLETED)
             if supplier.done():
                 supplier.result()
                 return True
-            return self._outcome() is not None
+            return outcome_of(self._settings, self._id) is not None
         finally:
-            for task in (supplier, dropped):
+            tasks = (supplier, interrupter, dropped)
+            for task in tasks:
                 task.cancel()
-            await asyncio.gather(supplier, dropped, return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _supplier(self) -> None:
         while True:
             try:
                 async with asyncio.timeout(NOBODY_SPOKE_MS / 1000):
-                    utterance = await self._finished.get()
+                    utterance, text = await self._finished.get()
             except TimeoutError:
                 if not (self.bridge.dubash_speaking or self.bridge.supplier_speaking):
                     await self._speak(HELLO, "en-IN", "English")
                 continue
-            text = " ".join(self._words)
-            self._words.clear()
             heard = heard_words(text, utterance)
             self._turns.append(
-                {
-                    "speaker": "dubash",
-                    "language": None,
-                    "text": text,
-                    "heard_text": heard,
-                    "start_ms": utterance.start_ms,
-                    "end_ms": utterance.end_ms,
-                    "interrupted": utterance.interrupted,
-                }
+                Turn(
+                    speaker="dubash",
+                    language=language_of(text) if text else None,
+                    text=text,
+                    heard_text=heard,
+                    start_ms=utterance.start_ms,
+                    end_ms=utterance.end_ms,
+                    interrupted=utterance.interrupted,
+                )
             )
-            if utterance.interrupted and self.bridge.supplier_speaking:
+            line, self._cutting_in = self._cutting_in, None
+            if line and utterance.interrupted:
+                # The supplier has already spoken. Now Dubash should answer it.
+                self._brain.cut_in(heard, line)
                 continue
             reply = await asyncio.to_thread(self._brain.reply_to, heard)
             await self._speak(reply.say, reply.language_code, reply.language)
@@ -175,7 +194,22 @@ class VoiceSession:
                 await asyncio.sleep(GOODBYE_SECONDS)
                 return
 
-    async def _speak(self, text: str, language_code: str, language: str) -> None:
+    async def _interrupter(self) -> None:
+        """Speak over Dubash on purpose, but never during its opening words."""
+        while self._cut_ins:
+            await asyncio.sleep(0.02)
+            if (
+                self._turns
+                and not self.bridge.supplier_speaking
+                and self.bridge.dubash_spoke_for_ms >= CUT_IN_AFTER_MS
+            ):
+                line, sound = self._cut_ins.pop(0)
+                self._cutting_in = line
+                self._spoken.append((self.bridge.say(sound, on_purpose=True), line, "Hindi"))
+                while self.bridge.dubash_speaking:
+                    await asyncio.sleep(0.02)
+
+    async def _sound(self, text: str, language_code: str) -> bytes:
         audio = await asyncio.to_thread(
             self._speech.speak,
             text,
@@ -183,23 +217,14 @@ class VoiceSession:
             speaker=self._speaker,
             conversation_id=self._id,
         )
-        sound = samples_from_wav(audio)
+        return samples_from_wav(audio)
+
+    async def _speak(self, text: str, language_code: str, language: str) -> None:
+        sound = await self._sound(text, language_code)
         # If Dubash started again while the supplier was thinking, let it finish.
         while self.bridge.dubash_speaking:
             await asyncio.sleep(0.02)
-        start = self.bridge.position_ms
-        self.bridge.say(sound)
-        self._turns.append(
-            {
-                "speaker": "supplier",
-                "language": language,
-                "text": text,
-                "heard_text": text,
-                "start_ms": start,
-                "end_ms": start + len(sound) * 1000 // (SAMPLE_RATE * 2),
-                "interrupted": False,
-            }
-        )
+        self._spoken.append((self.bridge.say(sound), text, language))
 
     async def _close(self, agent: Any) -> None:
         try:
@@ -209,44 +234,25 @@ class VoiceSession:
         # The SDK skips this if the connection dropped on its own.
         await self.bridge.stop()
 
-    def _outcome(self) -> str | None:
-        db = connect(self._settings.database_path)
-        try:
-            return db.execute(
-                "SELECT outcome FROM conversations WHERE id = ?", (self._id,)
-            ).fetchone()[0]
-        finally:
-            db.close()
-
     def _save(self, interaction_id: str | None, ended_well: bool) -> None:
-        if self._outcome() == "recording_refused":
-            self._recording.unlink(missing_ok=True)
-            return
-        db = connect(self._settings.database_path)
-        try:
-            with transaction(db):
-                db.execute(
-                    "UPDATE conversations SET sarvam_interaction_id = ?, recording_path = ?,"
-                    " ended_at = COALESCE(ended_at, ?),"
-                    " state = CASE state WHEN 'live' THEN ? ELSE state END WHERE id = ?",
-                    (
-                        interaction_id,
-                        self._recording.relative_to(self._settings.data_path).as_posix()
-                        if self._recording.exists()
-                        else None,
-                        to_text(now()),
-                        "finished" if ended_well else "interrupted",
-                        self._id,
-                    ),
-                )
-                db.executemany(
-                    "INSERT INTO turns (id, conversation_id, speaker, language, text, heard_text,"
-                    " start_ms, end_ms, interrupted) VALUES (:id, :conversation_id, :speaker,"
-                    " :language, :text, :heard_text, :start_ms, :end_ms, :interrupted)",
-                    [
-                        {"id": new_id("turn"), "conversation_id": self._id, **turn}
-                        for turn in self._turns
-                    ],
-                )
-        finally:
-            db.close()
+        supplier_turns = [
+            Turn(
+                speaker="supplier",
+                language=language,
+                text=text,
+                heard_text=heard_words(text, spoken),
+                start_ms=spoken.start_ms,
+                end_ms=spoken.end_ms,
+                interrupted=spoken.cut,
+            )
+            for spoken, text, language in self._spoken
+            if spoken.start_ms is not None
+        ]
+        save_conversation(
+            self._settings,
+            self._id,
+            sorted([*self._turns, *supplier_turns], key=lambda turn: turn.start_ms),
+            ended_well=ended_well,
+            interaction_id=interaction_id,
+            recording=self._recording,
+        )

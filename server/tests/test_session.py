@@ -44,8 +44,14 @@ def fake_agent(lines, then=None):
             self.heard = asyncio.Event()
 
         async def start(self):
+            speaking = False
+
             async def from_supplier(audio, frames):
+                nonlocal speaking
                 if any(audio):
+                    speaking = True
+                elif speaking:
+                    speaking = False
                     self.heard.set()
 
             await self.bridge.start(from_supplier)
@@ -94,10 +100,10 @@ def ready(settings, db, monkeypatch):
 
 @pytest.fixture
 def make(ready, new_talk):
-    def build(agent, *answers, config=ready):
+    def build(agent, *answers, config=ready, card="supplier_1"):
         talk = new_talk("Supplier 1")
         guard = CreditGuard(config.database_path, config)
-        brain = SupplierBrain(load_card("supplier_1"), FakeLLM(*answers), date(2026, 12, 25))
+        brain = SupplierBrain(load_card(card), FakeLLM(*answers), date(2026, 12, 25))
         speech = FakeSpeech()
         live = VoiceSession(config, guard, speech, brain, "someone", talk, make_agent=agent)
         return live, speech, guard, talk
@@ -166,3 +172,73 @@ def test_nothing_starts_when_voice_is_off_or_not_set_up(make, ready):
     unready = ready.model_copy(update={"sarvam_app_id": None})
     with pytest.raises(VoiceNotSetUp, match="SARVAM_APP_ID"):
         asyncio.run(make(agent, config=unready)[0].run())
+
+
+def interrupted_agent(notices: bool):
+    """Speaks for a second after the supplier's first reply, and may notice a cut-in."""
+
+    class Agent(fake_agent([])):
+        async def speak(self):
+            await self.words(SimpleNamespace(role="bot", content="Hello"))
+            await self.bridge.output(SPEECH, 16000)
+            await self.heard.wait()
+            self.heard.clear()
+            words = "one two three four five six seven eight nine ten"
+            await self.words(SimpleNamespace(role="bot", content=words))
+            await self.bridge.output(SPEECH * 10, 16000)
+            await self.heard.wait()
+            if notices:
+                self.bridge.interrupt()
+                await self.words(SimpleNamespace(role="bot", content="Fifty pieces"))
+                await self.bridge.output(SPEECH, 16000)
+
+    return Agent
+
+
+def test_planned_interruption(db, make, monkeypatch):
+    monkeypatch.setattr(module, "CUT_IN_AFTER_MS", 200)
+    live, _, _, talk = make(
+        interrupted_agent(notices=True),
+        thought("जी"),
+        thought("ठीक है", goodbye=True),
+        card="supplier_3",
+    )
+    asyncio.run(live.run())
+    turns = db.execute("SELECT * FROM turns ORDER BY start_ms").fetchall()
+    assert [turn["speaker"] for turn in turns] == [
+        "dubash",
+        "supplier",
+        "dubash",
+        "supplier",
+        "dubash",
+        "supplier",
+    ]
+    cut_off, cut_in = turns[2], turns[3]
+    assert cut_off["interrupted"] and 1 <= len(cut_off["heard_text"].split()) < 10
+    assert cut_in["text"].startswith("रुकिए")
+    assert cut_in["start_ms"] < cut_off["end_ms"]
+    # The supplier's next thought follows from its own interruption.
+    history = live._brain._llm.prompts[-1]
+    assert [message["content"] for message in history[-3:]] == [
+        cut_off["heard_text"],
+        cut_in["text"],
+        "Fifty pieces",
+    ]
+
+
+def test_small_sound_that_dubash_ignores(db, make, monkeypatch):
+    monkeypatch.setattr(module, "CUT_IN_AFTER_MS", 200)
+    live, _, _, _ = make(
+        interrupted_agent(notices=False),
+        thought("जी"),
+        thought("ठीक है", goodbye=True),
+        card="test_small_sounds",
+    )
+    asyncio.run(live.run())
+    turns = db.execute("SELECT * FROM turns ORDER BY start_ms").fetchall()
+    assert not any(turn["interrupted"] for turn in turns)
+    assert [turn["text"] for turn in turns if turn["speaker"] == "supplier"] == [
+        "जी",
+        "हम्म।",
+        "ठीक है",
+    ]

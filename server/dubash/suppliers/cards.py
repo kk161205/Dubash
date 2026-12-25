@@ -53,6 +53,12 @@ class Behaviour(Strict):
     asks_budget: bool = False
     pushes_for_yes: bool = False
     accepts_recording: bool = True
+    # Extra directions for this role, such as being rude or asking for a person.
+    scene: str = ""
+    # Lines said over Dubash on purpose, in order.
+    cut_ins: list[str] = []
+    # Said instead of the first price, to test an unclear answer.
+    vague_price: str | None = None
 
 
 class RoleCard(Strict):
@@ -64,6 +70,14 @@ class RoleCard(Strict):
     pricing: Pricing | None = None
     delivery: Delivery | None = None
     behaviour: Behaviour = Behaviour()
+
+    @model_validator(mode="after")
+    def check_parts(self) -> "RoleCard":
+        if (self.pricing is None) != (self.delivery is None):
+            raise ValueError("pricing and delivery go together")
+        if (self.behaviour.interrupts == "never") != (not self.behaviour.cut_ins):
+            raise ValueError("a supplier who interrupts needs cut_ins, and only that supplier")
+        return self
 
 
 def load_card(card_id: str) -> RoleCard:

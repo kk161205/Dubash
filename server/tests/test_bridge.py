@@ -73,6 +73,21 @@ def test_interruption_drops_unplayed_sound(line):
     assert heard_words("one two three four five six seven eight", utterance) == "one two"
 
 
+@pytest.mark.parametrize("on_purpose", [False, True])
+def test_supplier_gives_way_unless_it_interrupts_on_purpose(line, on_purpose):
+    async def go():
+        spoken = line.bridge.say(tone(10), on_purpose=on_purpose)
+        await line.ticks(5)
+        await line.bridge.output(tone(3), 16000)
+        await line.ticks(10)
+        return spoken
+
+    spoken = asyncio.run(go())
+    assert spoken.cut is not on_purpose
+    assert spoken.end_ms == (200 if on_purpose else 100)
+    assert heard_words("a b c d", spoken) == ("a b c d" if on_purpose else "a b")
+
+
 def test_recording_keeps_the_two_sides_apart(line):
     async def go():
         await line.bridge.output(tone(2, 5), 16000)

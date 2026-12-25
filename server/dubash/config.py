@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     live_voice_enabled: bool = False
     max_conversation_seconds: int = 55
     session_budget_rupees: int = 20
+    total_budget_rupees: int = 300
 
     @property
     def data_path(self) -> Path:

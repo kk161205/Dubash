@@ -64,6 +64,14 @@ def test_request_over_budget_is_not_sent(db, guard, make_client, sent):
     assert sent == []
 
 
+def test_project_budget_holds_across_days(db, guard, make_client, sent):
+    db.execute("INSERT INTO credit_log VALUES ('a', NULL, 'bulbul', '', 29999, 1, '2026-01-01')")
+    speech = SarvamSpeech(make_client(200, {}), guard)
+    with pytest.raises(BudgetReached, match="project"):
+        speech.speak("Namaste ji", language_code="hi-IN", speaker="aarti_hi_customer")
+    assert sent == []
+
+
 def test_bulbul_request_and_log(guard, make_client, sent):
     answer = {"request_id": "r", "audios": [base64.b64encode(b"RIFF").decode()]}
     speech = SarvamSpeech(make_client(200, answer), guard)
@@ -143,4 +151,9 @@ def test_status_pages_never_show_keys(settings, api):
         "voice_agent_set": False,
         "live_voice_enabled": False,
     }
-    assert api.get("/api/credits").json() == {"spent_today_paise": 0, "budget_paise": 2000}
+    assert api.get("/api/credits").json() == {
+        "spent_today_paise": 0,
+        "budget_paise": 2000,
+        "spent_total_paise": 0,
+        "total_budget_paise": 30000,
+    }

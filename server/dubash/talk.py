@@ -19,7 +19,7 @@ from .suppliers.cards import RoleCard, load_card
 from .voice_agents.session import VoiceNotSetUp, VoiceSession
 
 
-def make_example(db, card: RoleCard, today: date) -> str:
+def make_example(db, card: RoleCard, today: date, session_type: str = "voice") -> str:
     """The demo task: 50 chairs within a week, at most ₹700 each."""
     task, contact, conversation = new_id("task"), new_id("contact"), new_id("conv")
     moment = to_text(now())
@@ -37,8 +37,8 @@ def make_example(db, card: RoleCard, today: date) -> str:
         db.execute(
             "INSERT INTO conversations"
             " (id, task_id, contact_id, kind, session_type, state, started_at)"
-            " VALUES (?, ?, ?, 'quote', 'voice', 'live', ?)",
-            (conversation, task, contact, moment),
+            " VALUES (?, ?, ?, 'quote', ?, 'live', ?)",
+            (conversation, task, contact, session_type, moment),
         )
     return conversation
 

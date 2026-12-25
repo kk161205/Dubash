@@ -24,4 +24,6 @@ def credits(credit_guard: Guard) -> dict[str, int]:
     return {
         "spent_today_paise": credit_guard.spent_today_paise(),
         "budget_paise": credit_guard.budget_paise,
+        "spent_total_paise": credit_guard.spent_total_paise(),
+        "total_budget_paise": credit_guard.total_budget_paise,
     }

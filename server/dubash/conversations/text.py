@@ -1,0 +1,142 @@
+"""A cheap conversation in text. Sarvam 105B plays Dubash with its real prompt and tools.
+
+It checks manners, bargaining and safety. It does not prove that the voice version works.
+"""
+
+import json
+from typing import Any, Protocol
+
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from ..api.tools import run_tool
+from ..config import ROOT, Settings
+from ..db import connect
+from ..desk.brief import AgentBrief, build_brief
+from ..suppliers.brain import SupplierBrain
+from .store import Turn, language_of, outcome_of, save_conversation
+
+PROMPT_FILE = ROOT / "agent" / "system_prompt.md"
+TOOLS_FILE = ROOT / "agent" / "tools.json"
+MAX_TOOL_ROUNDS = 5
+# Average speaking speed, used to give the turns believable times.
+MS_PER_CHARACTER = 70
+
+
+class Talker(Protocol):
+    def chat(self, messages: list[dict[str, Any]], **options: Any) -> Any: ...
+
+
+def agent_prompt(brief: AgentBrief) -> str:
+    text = PROMPT_FILE.read_text(encoding="utf-8")
+    for name, value in brief.as_variables().items():
+        text = text.replace("{{" + name + "}}", str(value))
+    return text
+
+
+def agent_tools() -> list[dict[str, Any]]:
+    tools = json.loads(TOOLS_FILE.read_text(encoding="utf-8"))
+    return [{"type": "function", "function": tool} for tool in tools]
+
+
+class TextSession:
+    def __init__(
+        self, settings: Settings, llm: Talker, brain: SupplierBrain, conversation_id: str
+    ) -> None:
+        self._settings = settings
+        self._llm = llm
+        self._brain = brain
+        self._id = conversation_id
+        self._messages: list[dict[str, Any]] = []
+        self._tools = agent_tools()
+        self._clock_ms = 0
+        self._tool_calls = 0
+        self.turns: list[Turn] = []
+
+    def run(self) -> None:
+        db = connect(self._settings.database_path)
+        try:
+            brief = build_brief(db, self._id)
+        finally:
+            db.close()
+        self._messages = [
+            {"role": "system", "content": agent_prompt(brief)},
+            {"role": "user", "content": "(The supplier has answered. Begin.)"},
+        ]
+        ended_well = False
+        try:
+            while True:
+                said = self._dubash()
+                self._add_turn("dubash", said, language_of(said))
+                if outcome_of(self._settings, self._id):
+                    break
+                reply = self._brain.reply_to(said)
+                self._add_turn("supplier", reply.say, reply.language)
+                self._messages.append({"role": "user", "content": reply.say})
+                if reply.goodbye:
+                    last = self._dubash()
+                    self._add_turn("dubash", last, language_of(last))
+                    break
+            ended_well = True
+        finally:
+            save_conversation(self._settings, self._id, self.turns, ended_well=ended_well)
+
+    def _add_turn(self, speaker: str, text: str, language: str) -> None:
+        start = self._clock_ms
+        self._clock_ms += len(text) * MS_PER_CHARACTER
+        self.turns.append(Turn(speaker, text, text, start, self._clock_ms, language))
+
+    def _dubash(self) -> str:
+        """Let Dubash use tools until it has something to say."""
+        spoken: list[str] = []
+        for _ in range(MAX_TOOL_ROUNDS):
+            message = self._llm.chat(
+                self._messages,
+                model="sarvam-105b-conversations",
+                max_tokens=800,
+                reasoning_effort="none",
+                tools=self._tools,
+                conversation_id=self._id,
+            )
+            if message.content:
+                spoken.append(message.content.strip())
+            if not message.tool_calls:
+                self._messages.append({"role": "assistant", "content": message.content or ""})
+                break
+            self._messages.append(
+                {
+                    "role": "assistant",
+                    "content": message.content or "",
+                    "tool_calls": [
+                        {
+                            "id": call.id,
+                            "type": "function",
+                            "function": {
+                                "name": call.function.name,
+                                "arguments": call.function.arguments,
+                            },
+                        }
+                        for call in message.tool_calls
+                    ],
+                }
+            )
+            for call in message.tool_calls:
+                result = self._use_tool(call.function.name, call.function.arguments)
+                self._messages.append(
+                    {"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)}
+                )
+        return " ".join(spoken) or "..."
+
+    def _use_tool(self, name: str, arguments: str) -> dict[str, Any]:
+        self._tool_calls += 1
+        db = connect(self._settings.database_path)
+        try:
+            values = json.loads(arguments)
+            values |= {"conversation_id": self._id, "call_length": self._tool_calls}
+            return run_tool(name, values, db, self._settings)
+        except (json.JSONDecodeError, TypeError, ValidationError):
+            return {"error": "The values were not readable. Try again."}
+        except HTTPException as refused:
+            return {"error": refused.detail}
+        finally:
+            db.close()

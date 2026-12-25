@@ -1,0 +1,20 @@
+id: test_small_sounds
+display_name: Test supplier
+persona: Patient shop owner who hums while listening.
+languages:
+  start: Hindi
+voice:
+  model: bulbul:v4-flash
+  speaker: sumit_hi_conversational
+pricing:
+  opening: 72000
+  floor: 68000
+  step: 4000
+delivery:
+  days: 5
+  quantity_available: 200
+behaviour:
+  interrupts: sometimes
+  cut_ins:
+    - हम्म।
+    - अच्छा।

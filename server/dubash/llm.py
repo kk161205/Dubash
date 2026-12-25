@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from typing import Any, Literal
 
 from sarvamai import SarvamAI
+from sarvamai.types import ChatCompletionResponseMessage
 
 from .credits import CreditGuard, llm_paise
 
@@ -20,7 +21,14 @@ class SarvamLLM:
         self._client = client
         self._guard = guard
 
-    def answer(
+    def answer(self, messages: Sequence[dict[str, Any]], **options: Any) -> str:
+        """The model's text. See `chat` for the options."""
+        text = self.chat(messages, **options).content
+        if not text:
+            raise EmptyAnswer("Sarvam 105B returned no text. Raise max_tokens.")
+        return text
+
+    def chat(
         self,
         messages: Sequence[dict[str, Any]],
         *,
@@ -29,11 +37,16 @@ class SarvamLLM:
         reasoning_effort: Literal["none", "low", "medium", "high"] = "low",
         temperature: float = 0.3,
         response_format: dict[str, Any] | None = None,
+        tools: Sequence[dict[str, Any]] | None = None,
         conversation_id: str | None = None,
-    ) -> str:
+    ) -> ChatCompletionResponseMessage:
         # One token for each character is more than any real text needs.
-        most_tokens_in = sum(len(str(message)) for message in messages)
-        options = {"response_format": response_format} if response_format else {}
+        most_tokens_in = sum(len(str(part)) for part in (*messages, *(tools or ())))
+        options: dict[str, Any] = {}
+        if response_format:
+            options["response_format"] = response_format
+        if tools:
+            options["tools"] = tools
         with self._guard.paid_request(
             model,
             llm_paise(most_tokens_in, max_tokens),
@@ -51,7 +64,6 @@ class SarvamLLM:
             if reply.usage:
                 used_in, used_out = reply.usage.prompt_tokens, reply.usage.completion_tokens
                 charge.settle(llm_paise(used_in, used_out), f"{used_in} in, {used_out} out")
-        text = reply.choices[0].message.content if reply.choices else None
-        if not text:
-            raise EmptyAnswer("Sarvam 105B returned no text. Raise max_tokens.")
-        return text
+        if not reply.choices:
+            raise EmptyAnswer("Sarvam 105B returned no answer.")
+        return reply.choices[0].message

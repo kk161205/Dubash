@@ -40,12 +40,33 @@ class Utterance:
         return self.played_bytes / self.received_bytes if self.received_bytes else 0.0
 
 
-def heard_words(text: str, utterance: Utterance) -> str:
+@dataclass
+class Spoken:
+    """One thing the supplier said. It is `cut` if Dubash started to speak over it."""
+
+    total_bytes: int
+    # The supplier is interrupting on purpose, so it does not give way.
+    on_purpose: bool = False
+    start_ms: int | None = None
+    end_ms: int = 0
+    played_bytes: int = 0
+    cut: bool = False
+
+    @property
+    def interrupted(self) -> bool:
+        return self.cut
+
+    @property
+    def heard_share(self) -> float:
+        return self.played_bytes / self.total_bytes if self.total_bytes else 0.0
+
+
+def heard_words(text: str, speech: Utterance | Spoken) -> str:
     """The part of the text that was played. An estimate, cut at a whole word."""
-    if not utterance.interrupted:
+    if not speech.interrupted:
         return text
     words = text.split()
-    return " ".join(words[: int(len(words) * utterance.heard_share)])
+    return " ".join(words[: int(len(words) * speech.heard_share)])
 
 
 class AudioBridge(AsyncAudioInterface):
@@ -64,6 +85,7 @@ class AudioBridge(AsyncAudioInterface):
         self._from_dubash = bytearray()
         self._from_supplier = bytearray()
         self._utterance: Utterance | None = None
+        self._spoken: Spoken | None = None
         self._quiet_ms = 0
         self._ticks = 0
 
@@ -77,7 +99,12 @@ class AudioBridge(AsyncAudioInterface):
 
     @property
     def supplier_speaking(self) -> bool:
-        return bool(self._from_supplier)
+        return self._spoken is not None
+
+    @property
+    def dubash_spoke_for_ms(self) -> int:
+        """How long the current speech has been playing."""
+        return self.position_ms - self._utterance.start_ms if self._utterance else 0
 
     # What the SDK calls
 
@@ -104,6 +131,10 @@ class AudioBridge(AsyncAudioInterface):
             raise ValueError(f"Expected {SAMPLE_RATE} Hz from Voice Agents, got {sample_rate}")
         if self._utterance is None:
             self._utterance = Utterance(start_ms=self.position_ms)
+            if self._spoken and not self._spoken.on_purpose:
+                self._spoken.cut = True
+                self._from_supplier.clear()
+                self._spoken = None
         self._utterance.received_bytes += len(audio)
         self._from_dubash += audio
         self._quiet_ms = 0
@@ -116,9 +147,11 @@ class AudioBridge(AsyncAudioInterface):
 
     # What the supplier uses
 
-    def say(self, audio: bytes) -> None:
-        """Queue the supplier's speech: 16-bit mono at 16,000 Hz, without a WAV header."""
-        self._from_supplier += audio
+    def say(self, audio: bytes, on_purpose: bool = False) -> Spoken:
+        """Play the supplier's speech: 16-bit mono at 16,000 Hz, without a WAV header."""
+        self._from_supplier = bytearray(audio)
+        self._spoken = Spoken(len(audio), on_purpose)
+        return self._spoken
 
     # The clock
 
@@ -133,13 +166,20 @@ class AudioBridge(AsyncAudioInterface):
     async def tick(self) -> None:
         """Move both sides forward by 20 milliseconds."""
         left, played = self._take(self._from_dubash)
-        right, _ = self._take(self._from_supplier)
+        right, said = self._take(self._from_supplier)
         if self._wave:
             stereo = bytearray(CHUNK * 2)
             for byte in range(2):
                 stereo[byte::4] = left[byte::2]
                 stereo[2 + byte :: 4] = right[byte::2]
             self._wave.writeframesraw(bytes(stereo))
+        if self._spoken and said:
+            if self._spoken.start_ms is None:
+                self._spoken.start_ms = self.position_ms
+            self._spoken.played_bytes += said
+            self._spoken.end_ms = self.position_ms + TICK_MS
+        if not self._from_supplier:
+            self._spoken = None
         self._ticks += 1
         if self._utterance:
             if played:

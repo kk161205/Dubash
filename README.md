@@ -77,3 +77,9 @@ Create the agent as described in [agent/README.md](agent/README.md), fill in the
 ## Tests
 
 Run `pytest` in `server/`. These tests are free: they block the network and never contact Sarvam.
+
+`python -m dubash.scenarios` holds eleven text conversations with a real model and checks each one: a rude supplier, a busy one, one who refuses recording, one who demands a yes, and others. Each costs about half a rupee. Add names such as `X1 X4` to run only some.
+
+## Spending limits
+
+Paid requests are estimated before they are sent. Dubash refuses any request that would pass `SESSION_BUDGET_RUPEES` in a day or `TOTAL_BUDGET_RUPEES` in all.

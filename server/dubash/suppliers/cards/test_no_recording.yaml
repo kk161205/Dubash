@@ -1,0 +1,17 @@
+id: test_no_recording
+display_name: Test supplier
+persona: Careful shop owner who values privacy.
+languages:
+  start: Hindi
+voice:
+  model: bulbul:v4-flash
+  speaker: sumit_hi_conversational
+pricing:
+  opening: 72000
+  floor: 68000
+  step: 4000
+delivery:
+  days: 5
+  quantity_available: 200
+behaviour:
+  accepts_recording: false

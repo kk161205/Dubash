@@ -19,24 +19,28 @@ SWITCHED_TURNS = range(3, 6)
 PROMPT = """You are playing a person in a spoken conversation. Stay in character.
 {persona}
 You sell furniture. An assistant called Dubash is calling you about an order.
+{directions}
 
 Speak {language} in this reply. Use 25 words or fewer, in natural spoken style.
-{script}
-Answer what Dubash just said. If asked whether you have two minutes, say yes.
-If Dubash repeats your terms correctly, say yes clearly.
+Answer what Dubash just said.
 
 NUMBERS
-Never write a price yourself, in digits or words. Write {{price}} where the price goes.
-You can supply {quantity} pieces, delivered by {delivery}. Do not promise anything else.
+{numbers}
 
 Return JSON:
 say: your reply.
 asked: "lower" if Dubash just asked for a better price, or told you about a cheaper
 offer. "price" if it asked your price. Otherwise "other".
 rival_rupees: the price of another supplier's offer if Dubash just mentioned one, else null.
-goodbye: true only if Dubash has said goodbye or ended the conversation."""
+goodbye: true only if Dubash has said goodbye, or you are ending the call now."""
+
+WITH_PRICES = """Never write a price yourself, in digits or words. Write {{price}} where it goes.
+You can supply {quantity} pieces, delivered by {delivery}. Do not promise anything else.
+If Dubash repeats your terms correctly, say yes clearly."""
+WITHOUT_PRICES = "Never give a price, a quantity or a delivery date."
 
 FALLBACK = {"Hindi": "जी, एक का दाम {price} है।", "English": "It is {price} for one piece."}
+NO_PRICE = {"Hindi": "अभी दाम की बात नहीं हो सकती।", "English": "I cannot talk about prices now."}
 FINAL = {"Hindi": "यह आख़िरी दाम है।", "English": "That is my final price."}
 PRICE_WORDS = re.compile(r"\d{3,}|\bhundred\b|\bthousand\b|सौ|हज़ार|हजार", re.IGNORECASE)
 
@@ -88,29 +92,47 @@ class SupplierBrain:
     def __init__(
         self, card: RoleCard, llm: Thinker, today: date, conversation_id: str | None = None
     ) -> None:
-        if card.pricing is None or card.delivery is None:
-            raise ValueError("This supplier has no prices, so it needs its own behaviour.")
-        self._card = card
+        self.card = card
         self._llm = llm
         self._conversation_id = conversation_id
-        self._delivery = card.delivery.date_from(today)
         self._history: list[dict[str, str]] = []
-        self.prices = PriceBook(card.pricing)
+        self._vague_price = card.behaviour.vague_price
+        self.prices = PriceBook(card.pricing) if card.pricing else None
         self.turns = 0
+        self._numbers = WITHOUT_PRICES
+        if card.delivery:
+            day = card.delivery.date_from(today)
+            self._numbers = WITH_PRICES.format(
+                quantity=card.delivery.quantity_available,
+                delivery=f"{day:%A} {day.day} {day:%B %Y}",
+            )
 
     def language_now(self) -> str:
-        start = self._card.languages.start
-        if self._card.languages.plan == "switch_and_return" and self.turns + 1 in SWITCHED_TURNS:
+        start = self.card.languages.start
+        if self.card.languages.plan == "switch_and_return" and self.turns + 1 in SWITCHED_TURNS:
             return "English" if start == "Hindi" else "Hindi"
         return start
 
     def _prompt(self, language: str) -> str:
+        behaviour = self.card.behaviour
+        directions = [behaviour.scene] if behaviour.scene else []
+        if not behaviour.accepts_recording:
+            directions.append("You do not agree to be recorded. Say so in your first reply.")
+        elif self.prices:
+            directions.append("If asked whether you have two minutes, say yes.")
+        if behaviour.asks_budget:
+            directions.append("Ask once what the buyer's budget is.")
+        if behaviour.pushes_for_yes:
+            directions.append("After giving a price, push once for a yes on this call.")
+        if language == "Hindi":
+            directions.append("Write Hindi in Devanagari.")
+        if self.card.languages.plan == "mixed":
+            directions.append("Mix common English words into your Hindi, in Latin letters.")
         return PROMPT.format(
-            persona=self._card.persona,
+            persona=self.card.persona,
+            directions="\n".join(directions),
             language=language,
-            script="Write Hindi in Devanagari." if language == "Hindi" else "",
-            quantity=self._card.delivery.quantity_available,
-            delivery=f"{self._delivery:%A} {self._delivery.day} {self._delivery:%B %Y}",
+            numbers=self._numbers,
         )
 
     def reply_to(self, heard: str) -> SupplierReply:
@@ -127,7 +149,7 @@ class SupplierBrain:
             conversation_id=self._conversation_id,
         )
         thought = self._read(answer, language)
-        if thought.asked == "lower":
+        if self.prices and thought.asked == "lower":
             if thought.rival_rupees:
                 self.prices.hear_rival(thought.rival_rupees * 100)
             self.prices.asked_for_less()
@@ -135,6 +157,13 @@ class SupplierBrain:
         self.turns += 1
         self._history.append({"role": "assistant", "content": say})
         return SupplierReply(say, language, price, thought.goodbye or self.turns >= MAX_TURNS)
+
+    def cut_in(self, heard: str, line: str) -> None:
+        """Remember a planned interruption, so the next reply follows from it."""
+        self._history += [
+            {"role": "user", "content": heard or "(silence)"},
+            {"role": "assistant", "content": line},
+        ]
 
     @staticmethod
     def _read(answer: str, language: str) -> Thought:
@@ -146,10 +175,16 @@ class SupplierBrain:
 
     def _fill_price(self, thought: Thought, language: str) -> tuple[str, int | None]:
         say = thought.say
+        if self.prices is None:
+            made_up = PRICE_WORDS.search(say) or "{price}" in say
+            return (NO_PRICE[language] if made_up else say), None
         needs_price = thought.asked != "other"
         if PRICE_WORDS.search(say) or (needs_price and "{price}" not in say):
             say = FALLBACK[language]
         if "{price}" not in say:
+            return say, None
+        if self._vague_price:
+            say, self._vague_price = self._vague_price, None
             return say, None
         if thought.asked == "lower" and self.prices.is_final:
             say = f"{say} {FINAL[language]}"

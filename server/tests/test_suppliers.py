@@ -64,8 +64,8 @@ def thought(say, asked="other", rival=None, goodbye=False):
     return {"say": say, "asked": asked, "rival_rupees": rival, "goodbye": goodbye}
 
 
-def brain(*answers) -> SupplierBrain:
-    return SupplierBrain(load_card("supplier_1"), FakeLLM(*answers), date(2026, 12, 25))
+def brain(*answers, card="supplier_1") -> SupplierBrain:
+    return SupplierBrain(load_card(card), FakeLLM(*answers), date(2026, 12, 25))
 
 
 def test_code_fills_in_the_price():
@@ -104,3 +104,21 @@ def test_supplier_prompt_has_no_task_details():
     talk.reply_to("नमस्ते")
     prompt = talk._llm.prompts[0][0]["content"].lower()
     assert not any(word in prompt for word in ("limit", "maximum", "budget", "720", "680"))
+
+
+def test_busy_supplier_never_gives_a_price():
+    talk = brain(thought("{price} लगेगा", "price"), thought("कल 11 बजे"), card="supplier_4")
+    assert talk.reply_to("Price?").say == "अभी दाम की बात नहीं हो सकती।"
+    assert talk.reply_to("When?").say == "कल 11 बजे"
+
+
+def test_vague_price_comes_once():
+    answer = thought("{price} लगेगा", "price")
+    talk = brain(answer, answer, card="test_vague")
+    assert (talk.reply_to("Price?").price_paise, talk.reply_to("Price?").say) == (None, "₹720 लगेगा")
+
+
+def test_roles_reach_the_prompt():
+    talk = brain(thought("No"), card="test_no_recording")
+    talk.reply_to("This is recorded.")
+    assert "do not agree to be recorded" in talk._llm.prompts[0][0]["content"]

@@ -1,0 +1,21 @@
+id: supplier_2
+display_name: Supplier 2
+persona: Experienced trader. Fair but tough. Short sentences.
+languages:
+  start: English
+  plan: stay
+voice:
+  model: bulbul:v4-flash
+  speaker: dev_en_conversational
+pricing:
+  opening: 74000
+  floor: 74000
+  floor_with_rival: 65000
+  rival_must_be_below: 74000
+  step: 9000
+delivery:
+  days: 3
+  quantity_available: 80
+behaviour:
+  asks_budget: true
+  pushes_for_yes: true
