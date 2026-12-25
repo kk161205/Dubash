@@ -30,13 +30,16 @@ ROMAN_HINDI = re.compile(
 
 
 def language_of(text: str) -> str:
-    """Hindi if most letters are Devanagari. Enough for the two demo languages."""
+    """The language of the sentence itself, for the two demo languages.
+
+    "50 पीस Tuesday तक deliver हो जाएँगे" is Hindi with borrowed words, so words are counted,
+    and an English word weighs half as much.
+    """
     if len(ROMAN_HINDI.findall(text)) >= 2:
         return "Hindi"
-    # Vowel signs are not letters to Python, so Hindi is counted by its own range.
-    hindi = sum("\u0900" <= mark <= "\u0963" for mark in text)
-    english = sum(mark.isascii() and mark.isalpha() for mark in text)
-    return "Hindi" if hindi and hindi >= english else "English"
+    hindi = len(re.findall(r"[\u0900-\u0963]+", text))
+    english = len(re.findall(r"[A-Za-z][A-Za-z']*", text))
+    return "Hindi" if hindi and hindi * 2 >= english else "English"
 
 
 def outcome_of(settings: Settings, conversation_id: str) -> str | None:

@@ -34,6 +34,11 @@ NOT_SURE = re.compile(
     r"|लेकिन|मगर|शायद|सोच|बाद में|पूछ",
     re.IGNORECASE,
 )
+# "I can't go below 680" gives 680, although it sounds like a no.
+FLOOR = re.compile(
+    r"\b(?:below|under|less than|lower than|beneath)\b|से (?:कम|नीचे)|\bse (?:kam|neeche)\b",
+    re.IGNORECASE,
+)
 SENTENCES = re.compile(r"[^.।!?\n]+[.।!?\n]?")
 # A comma inside 1,200 does not end a clause.
 CLAUSES = re.compile(r"(?:[^.।!?\n,]|(?<=\d),(?=\d))+[.।!?\n,]?")
@@ -114,7 +119,8 @@ def _amounts(words: str) -> tuple[set[int | None], set[int | None]]:
     said, refused = set(), set()
     for clause in CLAUSES.findall(words):
         amounts = {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(clause)}
-        no = clause.endswith("?") or SAID_NO.search(SAID_FINAL.sub("", clause))
+        turned_down = SAID_NO.search(SAID_FINAL.sub("", clause)) and not FLOOR.search(clause)
+        no = clause.endswith("?") or turned_down
         (refused if no else said).update(amounts)
     return said, refused
 
@@ -123,6 +129,7 @@ def _only_what_was_said(heard: Offer, words: str | None, pieces: int) -> Offer:
     """Check the agent's claims against the supplier's own words."""
     if words is None:
         return replace(heard, confirmed=False, final=False)
+    words = words.replace("’", "'")
     said, refused = _amounts(words)
     price = heard.price_paise
     if price is not None and price * pieces in said:
@@ -155,7 +162,9 @@ def _save(
     moment = to_text(now())
     previous = db.execute(
         "SELECT *, EXISTS (SELECT 1 FROM desk_moves WHERE offer_id = offers.id"
-        " AND move = 'REPEAT_BACK') AS repeated"
+        " AND move = 'REPEAT_BACK') AS repeated,"
+        " (SELECT move FROM desk_moves WHERE conversation_id = offers.conversation_id"
+        " ORDER BY rowid DESC LIMIT 1) AS last_move"
         " FROM offers WHERE conversation_id = ? AND valid = 1",
         (conversation_id,),
     ).fetchone()
@@ -173,8 +182,18 @@ def _save(
     if previous and terms == tuple(
         previous[name] for name in ("price_paise", "quantity", "delivery_date")
     ):
+        # The agent sometimes hears a clear yes to its repeat and forgets to say so.
+        # The words must be new, because it can call again about the same sentence.
+        answered_yes = (
+            previous["last_move"] == Move.REPEAT_BACK
+            and original_words is not None
+            and original_words != previous["original_words"]
+            and _said_yes(original_words.replace("’", "'"))
+        )
         confirmed = bool(previous["confirmed"]) or (
-            heard.confirmed and bool(previous["repeated"]) and not heard.has_missing_terms
+            (heard.confirmed or answered_yes)
+            and bool(previous["repeated"])
+            and not heard.has_missing_terms
         )
         final = bool(previous["final"]) or heard.final
         db.execute(
@@ -211,8 +230,8 @@ def _ask_lower(limits: Limits, offer: Offer, asks: int, item: str) -> str:
     price = f"{format_rupees(counter)} rupees for each piece"
     if asks == 0:
         return (
-            f"Bargain. Say this is more than you hoped for an order of {limits.quantity} {item},"
-            f" and ask if {price} is possible." + calm
+            f"Bargain. Say that {limits.quantity} {item} is a good-sized order, so you hoped for"
+            f" less, and ask if {price} is possible." + calm
         )
     return (
         f"Keep bargaining. Say that all {limits.quantity} {item} are one single order,"
@@ -245,7 +264,7 @@ def _wording(
     if move is Move.ASK_TERMS:
         return (
             f"Ask politely if they can supply {limits.quantity} pieces"
-            f" by {spoken_date(limits.needed_by)}."
+            f" by {spoken_date(limits.needed_by)}. Do not talk about the price now."
         )
     if move is Move.MENTION_RIVAL:
         return (
@@ -261,7 +280,9 @@ def _wording(
             ' Do not agree to buy. In the same reply, call finish_conversation with "offer".'
         )
     return (
-        "Thank them warmly, say it will not work this time without a reason, and say goodbye."
+        "Thank them warmly for their time, say only that it will not work out this time, and"
+        " say goodbye. In Hindi: इस बार बात नहीं बन पाएगी। Give no reason. Never mention a price,"
+        " a budget or a limit."
         ' In the same reply, call finish_conversation with "no_offer".'
     )
 

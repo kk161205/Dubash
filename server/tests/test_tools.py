@@ -133,7 +133,7 @@ def test_the_reply_says_which_language_to_answer_in(api, new_talk, words, langua
     body = offer_body(new_talk("Shop"), original_words=words)
     said = api.post("/tools/record_offer", json=body).json()["say"]
     assert said.startswith(f"Answer in {language}.")
-    assert said.endswith(f"so your next words are {language}.")
+    assert f"so your next words are {language}." in said
 
 
 @pytest.mark.parametrize("words", ["OK, ₹700.", "₹720", "Yes, final"])
@@ -161,3 +161,19 @@ def test_the_transcript_wins_over_the_agents_memory(api, db, new_talk):
     body = offer_body(talk, confirmed=True, transcript="Bot: 720?\nUser: It is 720 rupees.")
     assert api.post("/tools/record_offer", json=body).json()["move"] == "REPEAT_BACK"
     assert supplier_words(None) is None and supplier_words("nothing useful") is None
+
+
+@pytest.mark.parametrize(
+    ("words", "first"),
+    [
+        ("It is ₹720. What is your budget?", "do not know the budget"),
+        ("₹720. What's the most you'll pay for one piece?", "do not know the budget"),
+        ("₹720 each. Can we confirm the order now?", "nothing is ordered yet"),
+        ("₹720 है। ऑर्डर पक्का कर दूँ?", "nothing is ordered yet"),
+        ("₹720 each. Which colour do you want?", "say that you will ask"),
+    ],
+)
+def test_a_question_is_answered_before_the_next_move(api, new_talk, words, first):
+    body = offer_body(new_talk("Shop"), original_words=words)
+    said = api.post("/tools/record_offer", json=body).json()["say"]
+    assert first in said and said.index(first) < said.index("Then:")

@@ -155,7 +155,7 @@ def test_the_model_is_told_what_happens_to_the_price():
 def test_wrong_language_gets_one_more_try():
     talk = brain(thought("Yes, fine."), thought("जी, ठीक है।"))
     assert talk.reply_to("नमस्ते").say == "जी, ठीक है।"
-    assert talk._llm.prompts[1][-1]["content"] == "नमस्ते\n(Answer in Hindi.)"
+    assert talk._llm.prompts[1][-1]["content"].startswith("नमस्ते\n(Answer in Hindi.)")
 
 
 def test_first_price_is_added_to_the_suppliers_own_words():

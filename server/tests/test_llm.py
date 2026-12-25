@@ -1,8 +1,11 @@
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from sarvamai import SarvamAI
+from sarvamai.core.api_error import ApiError
+from sarvamai.types import CreateChatCompletionResponse
 
 from dubash.config import Settings
 from dubash.credits import CreditGuard
@@ -39,3 +42,19 @@ def test_thinking_is_sent_the_way_sarvam_accepts_it(settings: Settings, effort: 
     # Sarvam refuses the word "none". Only null turns the thinking off.
     assert "reasoning_effort" in sent[0]
     assert sent[0]["reasoning_effort"] == effort
+
+
+def test_a_busy_sarvam_is_asked_again(settings: Settings, monkeypatch) -> None:
+    create_tables(settings.database_path)
+    waits = []
+    monkeypatch.setattr("dubash.llm.time.sleep", waits.append)
+
+    def completions(**_):
+        if len(waits) < 2:
+            raise ApiError(status_code=429)
+        return CreateChatCompletionResponse.model_validate(ANSWER)
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+    guard = CreditGuard(settings.database_path, settings)
+    assert SarvamLLM(client, guard).answer([{"role": "user", "content": "Hello"}]) == "Yes"
+    assert waits == [2, 5]

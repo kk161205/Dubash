@@ -218,3 +218,42 @@ def test_brief_refuses_facts_that_reveal_the_limit(db, new_talk, fact):
 def test_a_total_is_not_the_price_of_one_piece(db, new_talk, say_offer, sent, words, saved):
     say_offer(new_talk("Supplier 1"), sent, original_words=words)
     assert db.execute("SELECT price_paise FROM offers").fetchone()[0] == saved
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "I can't go below ₹680. That is my final price.",
+        "I can’t go below ₹680, so that's my best.",
+        "Below ₹680 is not possible.",
+        "₹680 से नीचे नहीं हो पाएगा।",
+    ],
+)
+def test_the_lowest_possible_price_is_an_offer(db, new_talk, say_offer, words):
+    """From a real test: this was read as a refusal of 680."""
+    talk = new_talk("Supplier 1")
+    say_offer(talk, 700)
+    say_offer(talk, 680, final=True, original_words=words)
+    row = db.execute("SELECT price_paise, final FROM offers WHERE valid = 1").fetchone()
+    assert row["price_paise"] == 68000
+
+
+def test_a_yes_that_the_agent_missed_still_counts(db, new_talk, say_offer):
+    talk = new_talk("Supplier 1")
+    last = "₹680 ठीक है, यह आख़िरी दाम है।"
+    assert say_offer(talk, 680, final=True, original_words=last)["move"] == "REPEAT_BACK"
+    # The same words again are not an answer to the repeat.
+    assert say_offer(talk, 680, final=True, original_words=last)["move"] == "REPEAT_BACK"
+    assert say_offer(talk, 680, original_words="हाँ, सब सही है।")["move"] == "HOLD"
+    assert db.execute("SELECT confirmed FROM offers WHERE valid = 1").fetchone()[0] == 1
+
+
+def test_a_yes_to_something_else_does_not_confirm(new_talk, say_offer):
+    talk = new_talk("Supplier 1")
+    assert say_offer(talk, 720, original_words="Yes, ₹720.")["move"] == "ASK_LOWER"
+    assert say_offer(talk, 720, original_words="Yes, sure, ₹720.")["move"] == "ASK_LOWER"
+
+
+def test_a_no_never_mentions_money(new_talk, confirmed_offer):
+    said = confirmed_offer(new_talk("Supplier 3"), 760)
+    assert said["move"] == "DECLINE" and "Never mention a price" in said["say"]

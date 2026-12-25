@@ -94,7 +94,9 @@ class TextSession:
                 if outcome_of(self._settings, self._id):
                     break
                 reply = self._brain.reply_to(said)
-                self._add_turn("supplier", reply.say, reply.language)
+                only_a_number = not any(map(str.isalpha, reply.say))
+                language = reply.language if only_a_number else language_of(reply.say)
+                self._add_turn("supplier", reply.say, language)
                 # Voice Agents hears which language is spoken. Text has to say it.
                 heard = f"{reply.say}\n(Spoken in {language_of(reply.say)}.)"
                 self._messages.append({"role": "user", "content": heard})
@@ -123,7 +125,9 @@ class TextSession:
                 tools=self._tools,
                 conversation_id=self._id,
             )
-            if message.content:
+            # Voice Agents drops a draft when a tool is called, except for the goodbye.
+            ending = any(c.function.name == "finish_conversation" for c in message.tool_calls or ())
+            if message.content and (ending or not message.tool_calls):
                 spoken.append(message.content.strip())
             if not message.tool_calls:
                 self._messages.append({"role": "assistant", "content": message.content or ""})

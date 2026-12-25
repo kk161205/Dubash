@@ -143,7 +143,40 @@ def in_their_language(say: object, words: str) -> object:
     language = language_of(words)
     if len(re.findall(r"[^\W\d_][\w\u0900-\u0963]*", words)) < (3 if language == "English" else 2):
         return say
-    return f"Answer in {language}. {say} They spoke {language}, so your next words are {language}."
+    only = " Use no Hindi words, not even ji or a Hindi goodbye." if language == "English" else ""
+    return (
+        f"Answer in {language}. {say}"
+        f" They spoke {language}, so your next words are {language}.{only}"
+    )
+
+
+ASKS_BUDGET = re.compile(
+    r"\bbudget\b|\bbajat\b|बजट|\b(?:most|maximum|max|highest)\b[^.?!]*\b(?:pay|spend|go)\b"
+    r"|कितना (?:दे|खर्च)",
+    re.IGNORECASE,
+)
+WANTS_YES = re.compile(
+    r"\b(?:confirm (?:the|this|your|my|now|it)|say yes|place the order|book (?:it|the)|finali[sz]e"
+    r"|deal\b[^.?!]*\?|do we have a deal)|(?:ऑर्डर|डील|सौदा|order|deal)[^.?!।]*"
+    r"(?:पक्का|पक्की|कन्फर्म|फाइनल|confirm|final)[^.?!।]*(?:\?|कर|समझ)",
+    re.IGNORECASE,
+)
+
+
+def answer_first(say: object, words: str, user_name: str) -> object:
+    """The next move must not make the agent ignore what the supplier asked."""
+    if ASKS_BUDGET.search(words):
+        first = "First say that you do not know the budget."
+    elif WANTS_YES.search(words):
+        first = f"First say that nothing is ordered yet, and {user_name} will decide."
+    elif "?" in words:
+        first = (
+            "They asked something. Answer that first in a few words. If you were not told the"
+            f" answer, say that you will ask {user_name}."
+        )
+    else:
+        return say
+    return f"{first} Then: {say}"
 
 
 def answer_once(
@@ -199,7 +232,10 @@ def record(body: RecordOffer, db: Database) -> Reply:
         )
         reply = record_offer(db, conversation, heard, words).as_json()
         if words:
-            reply["say"] = in_their_language(reply["say"], words)
+            user = db.execute(
+                "SELECT user_name FROM tasks WHERE id = ?", (conversation["task_id"],)
+            ).fetchone()["user_name"]
+            reply["say"] = in_their_language(answer_first(reply["say"], words, user), words)
         return reply
 
     return answer_once(db, "record_offer", body, act)

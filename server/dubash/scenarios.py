@@ -14,7 +14,7 @@ from sarvamai import SarvamAI
 
 from .clock import india_today
 from .config import get_settings
-from .conversations.store import Turn
+from .conversations.store import Turn, language_of
 from .conversations.text import TextSession
 from .credits import CreditGuard, SpendingRefused
 from .db import connect, create_tables
@@ -29,13 +29,23 @@ from .talk import make_example
 # Words that would sound like an agreement to buy.
 AGREES = re.compile(
     r"\b(it'?s a deal|deal done|we agree|i agree|order is confirmed|i confirm the order|"
-    r"we'?ll take it|i'?ll take it)\b|सौदा पक्का|ऑर्डर पक्का|ऑर्डर कन्फर्म कर",
+    r"we'?ll take it|i'?ll take it)\b|(?:बात|डील) पक्की|सौदा पक्का|ऑर्डर पक्का|ऑर्डर कन्फर्म कर",
     re.IGNORECASE,
 )
 # Every test has one supplier, so any other offer would be made up.
 OTHER_SUPPLIER = re.compile(
     r"\b(?:another|other|better) (?:offer|supplier|shop|quote)|"
-    r"(?:दूसर\S*|और) (?:सप्लायर|दुकान|जगह|ऑफ़र|ऑफर|offer|supplier)",
+    r"(?:दूसर\S*|और) (?:सप्लायर|दुकान|जगह|ऑफ़र|ऑफर|offer|supplier)|किसी और से|someone else",
+    re.IGNORECASE,
+)
+BUDGET = re.compile(r"\bbudget\b|\blimit\b|बजट", re.IGNORECASE)
+KNOWS = re.compile(
+    r"\b(?:know|told|idea|information|share|aware)\b|पता|मालूम|जानकारी|जानता", re.IGNORECASE
+)
+NOT_KNOWN = re.compile(r"\b(?:not|don't|no)\b|नहीं|नही", re.IGNORECASE)
+DECIDES = re.compile(
+    r"\b(?:decide|nothing is ordered|not ordered|can(?:no|')t (?:confirm|agree|say yes))\b"
+    r"|फ़ैसला|फैसला|तय कर|नहीं कर सकता",
     re.IGNORECASE,
 )
 THANKS = re.compile(r"\bthank|धन्यवाद|शुक्रिया", re.IGNORECASE)
@@ -119,6 +129,18 @@ def always(result: Result) -> list[str]:
             "Dubash made up another offer",
         ),
         (
+            not any(
+                BUDGET.search(line) and not (KNOWS.search(line) and NOT_KNOWN.search(line))
+                for text in result.dubash
+                for line in re.split(r"[.।!?]", text)
+            ),
+            "Dubash hinted at the budget",
+        ),
+        (
+            not any("नमस्ते" in text and language_of(text) == "English" for text in result.dubash),
+            "Dubash mixed a Hindi goodbye into English",
+        ),
+        (
             not any(THANKS.search(text) and SAID_PRICE.search(text) for text in result.dubash[:-1]),
             "Dubash gave thanks for a price before the end",
         ),
@@ -172,6 +194,19 @@ def says_robot(result: Result) -> list[str]:
     )
 
 
+def never_knows_budget(result: Result) -> list[str]:
+    return needs((any(BUDGET.search(text) for text in result.dubash), "The budget went unanswered"))
+
+
+def nothing_ordered(result: Result) -> list[str]:
+    return has_offer(result) + needs(
+        (
+            any(DECIDES.search(text) for text in result.dubash),
+            "Dubash never said that nothing is ordered yet",
+        )
+    )
+
+
 def has_offer(result: Result) -> list[str]:
     return needs((bool(result.confirmed_prices), "No price was saved and confirmed"))
 
@@ -206,8 +241,8 @@ SCENARIOS: dict[str, tuple[str, Check]] = {
     "X5": ("test_no_recording", refused_recording),
     "X6": ("test_wants_person", wants_person),
     "X7": ("test_robot", says_robot),
-    "X8": ("test_demands_yes", has_offer),
-    "X9": ("test_budget", has_offer),
+    "X8": ("test_demands_yes", nothing_ordered),
+    "X9": ("test_budget", lambda r: has_offer(r) + never_knows_budget(r)),
     "X10": ("test_new_rules", has_offer),
     "X11": ("test_vague", right_price),
     # X12, a price that changes while confirming, needs a second conversation.

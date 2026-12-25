@@ -1,15 +1,21 @@
 """The only place that calls Sarvam 105B."""
 
+import time
 from collections.abc import Sequence
 from typing import Any, Literal
 
 from sarvamai import SarvamAI
+from sarvamai.core.api_error import ApiError
 from sarvamai.types import ChatCompletionResponseMessage
 
 from .credits import CreditGuard, llm_paise
 
 PLANNING_MODEL = "sarvam-105b"
 CONVERSATION_MODEL = "sarvam-105b-conversations"
+
+
+# Sarvam limits requests by the minute. A refused request is free, so waiting is safe.
+RATE_LIMIT_WAITS = (2, 5, 15, 30)
 
 
 class EmptyAnswer(Exception):
@@ -29,6 +35,19 @@ class SarvamLLM:
         return text
 
     def chat(
+        self, messages: Sequence[dict[str, Any]], **options: Any
+    ) -> ChatCompletionResponseMessage:
+        """One answer. If Sarvam is too busy (429), wait and ask again."""
+        for wait in RATE_LIMIT_WAITS:
+            try:
+                return self._chat(messages, **options)
+            except ApiError as error:
+                if error.status_code != 429:
+                    raise
+            time.sleep(wait)
+        return self._chat(messages, **options)
+
+    def _chat(
         self,
         messages: Sequence[dict[str, Any]],
         *,

@@ -39,6 +39,7 @@ say: your reply.
 goodbye: true only if Dubash has said goodbye, or you are ending the call now."""
 
 WITH_PRICES = """Never write a price yourself, in digits or words. Write {{price}} where it goes.
+If Dubash names a price, do not repeat its number.
 {{price}} is always for one piece, never for the whole order.
 You can supply any order of up to {quantity} pieces, delivered by {delivery}. Do not promise
 anything else. If Dubash repeats the order with the right price and date, begin with a clear
@@ -76,6 +77,7 @@ FALLBACK = {
 }
 NO_PRICE = {"Hindi": "अभी दाम की बात नहीं हो सकती।", "English": "I cannot talk about prices now."}
 FINAL = {"Hindi": "यह आख़िरी दाम है।", "English": "That is my final price."}
+SAYS_FINAL = re.compile(r"\b(?:final|last|lowest)\b|आख़िरी|आखिरी|अंतिम|फाइनल", re.IGNORECASE)
 AMOUNT = r"(?:\d[\d,]{2,}|\bhundred\b|\bthousand\b|(?:सौ|हज़ार|हजार)(?![\u0900-\u097f]))"
 PRICE_WORDS = re.compile(AMOUNT, re.IGNORECASE)
 # Amounts that are not prices: a number of pieces, or the year in a date.
@@ -265,9 +267,11 @@ class SupplierBrain:
             "content": f"{messages[-1]['content']}\n(Answer in {language}.)",
         }
         wrong_language = None
+        correction = ""
         for _ in range(MAX_TRIES):
+            last = {**messages[-1], "content": messages[-1]["content"] + correction}
             answer = self._llm.answer(
-                messages,
+                [*messages[:-1], last],
                 model="sarvam-105b-conversations",
                 max_tokens=600,
                 reasoning_effort=None,
@@ -283,11 +287,13 @@ class SupplierBrain:
             thought.say = self._own_numbers(thought.say)
             if self._made_up_price(thought.say):
                 logger.warning("The practice supplier made up a price: %s", thought.say)
+                correction = "\n(Write no amount of money, not even theirs. Only {price}.)"
                 continue
             if self._speaks(thought.say, language):
                 return thought
             logger.warning("The practice supplier did not speak %s: %s", language, thought.say)
             wrong_language = thought
+            correction = f'\n(You wrote "{thought.say}". Say the same thing only in {language}.)'
         return wrong_language or Thought(say=self._fallback[language])
 
     def _speaks(self, say: str, language: str) -> bool:
@@ -328,7 +334,7 @@ class SupplierBrain:
             say, self._vague_price = self._vague_price, None
             return say, None
         self._gave_price = True
-        if bargained and self.prices.is_final:
+        if bargained and self.prices.is_final and not SAYS_FINAL.search(say):
             say = f"{say} {FINAL[language]}"
         price = self.prices.current
         return say.replace("{price}", f"₹{format_rupees(price)}"), price
