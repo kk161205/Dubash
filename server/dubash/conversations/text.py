@@ -29,7 +29,16 @@ class Talker(Protocol):
 
 def agent_prompt(brief: AgentBrief | ConfirmBrief) -> str:
     name = "confirm_prompt.md" if isinstance(brief, ConfirmBrief) else "system_prompt.md"
-    text = (AGENT / name).read_text(encoding="utf-8")
+    return _fill((AGENT / name).read_text(encoding="utf-8"), brief)
+
+
+def agent_greeting(brief: AgentBrief | ConfirmBrief) -> str:
+    """The first words are fixed, so Dubash always says that it is an AI and records."""
+    greetings = json.loads((AGENT / "greeting.json").read_text(encoding="utf-8"))
+    return _fill(greetings[brief.start_language], brief)
+
+
+def _fill(text: str, brief: AgentBrief | ConfirmBrief) -> str:
     for name, value in brief.as_variables().items():
         text = text.replace("{{" + name + "}}", str(value))
     return text
@@ -73,15 +82,14 @@ class TextSession:
             db.close()
         self._messages = [
             {"role": "system", "content": agent_prompt(brief)},
-            {
-                "role": "user",
-                "content": f"(The supplier has answered. Begin in {brief.start_language}.)",
-            },
+            {"role": "user", "content": "(The supplier has answered.)"},
         ]
         ended_well = False
+        greeting: str | None = agent_greeting(brief)
+        self._messages.append({"role": "assistant", "content": greeting})
         try:
             while not self._stop.is_set():
-                said = self._dubash()
+                said, greeting = greeting or self._dubash(), None
                 self._add_turn("dubash", said, language_of(said))
                 if outcome_of(self._settings, self._id):
                     break

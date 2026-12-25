@@ -23,7 +23,8 @@ SWITCHED_TURNS = range(3, 6)
 
 PROMPT = """You are playing a person in a spoken conversation. Stay in character.
 {persona}
-You sell furniture. An assistant called Dubash is calling you about an order.
+You sell furniture. An assistant called Dubash is calling you about an order. Talk only about
+the thing that Dubash wants to buy.
 {directions}
 
 Speak {language} in this reply. Use 25 words or fewer, in natural spoken style.

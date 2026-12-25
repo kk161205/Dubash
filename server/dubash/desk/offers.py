@@ -162,7 +162,7 @@ def _terms(offer: Offer) -> tuple[int | None, int | None, date | None]:
     return offer.price_paise, offer.quantity, offer.delivery_date
 
 
-def _wording(move: Move, limits: Limits, offer: Offer, rival_paise: int | None) -> str:
+def _wording(move: Move, limits: Limits, offer: Offer, rival_paise: int | None, item: str) -> str:
     """What the agent is told. It must never hint at the user's limit."""
     if move is Move.ASK_MISSING:
         missing = [
@@ -178,7 +178,7 @@ def _wording(move: Move, limits: Limits, offer: Offer, rival_paise: int | None) 
     if move is Move.REPEAT_BACK:
         return (
             f"Repeat this back and ask if it is right: {format_rupees(offer.price_paise)} rupees"
-            f" for each piece, for an order of {offer.quantity} pieces,"
+            f" for each piece, for an order of {offer.quantity} {item},"
             f" by {spoken_date(offer.delivery_date)}."
             " They must clearly say yes. When they answer, call record_offer again."
         )
@@ -195,8 +195,14 @@ def _wording(move: Move, limits: Limits, offer: Offer, rival_paise: int | None) 
     if move is Move.ASK_LOWER:
         return "Ask politely, once, if a better price is possible."
     if move is Move.HOLD:
-        return "Thank them. Say you will tell the user and come back to them. Do not agree to buy."
-    return "Thank them warmly. Say it will not work this time, and give no reason."
+        return (
+            "Thank them, say you will tell the user and come back to them, and say goodbye."
+            ' Do not agree to buy. In the same reply, call finish_conversation with "offer".'
+        )
+    return (
+        "Thank them warmly, say it will not work this time without a reason, and say goodbye."
+        ' In the same reply, call finish_conversation with "no_offer".'
+    )
 
 
 def record_offer(
@@ -212,6 +218,9 @@ def record_offer(
         # "I have 200" means enough for this order. The repeat asks about the order itself.
         heard = replace(heard, quantity=limits.quantity)
     offer_id, offer = _save(db, conversation["id"], heard, original_words)
+    item = db.execute("SELECT item FROM tasks WHERE id = ?", (conversation["task_id"],)).fetchone()[
+        "item"
+    ]
     talk = Talk(
         conversation["terms_asks"], conversation["price_asks"], conversation["lowest_rival_told"]
     )
@@ -235,4 +244,4 @@ def record_offer(
         "INSERT INTO desk_moves VALUES (?, ?, ?, ?, ?, ?)",
         (new_id("move"), conversation["id"], offer_id, move.value, told, to_text(now())),
     )
-    return DeskReply(move, _wording(move, limits, offer, rival), told)
+    return DeskReply(move, _wording(move, limits, offer, rival, item), told)

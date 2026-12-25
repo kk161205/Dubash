@@ -38,7 +38,6 @@ class FakeDubash:
 
 
 OFFER = {"price_rupees": 720, "quantity": 50, "delivery_date": "2026-12-30"}
-OPENING = says("Namaste ji. I am an AI assistant, and this call is recorded. Two minutes?")
 
 
 @pytest.fixture
@@ -65,7 +64,6 @@ def test_a_whole_negotiation(talk):
             thought("Fine, {price}"),
             thought("Yes, correct"),
         ],
-        OPENING,
         says("What is your price?"),
         says(None, record_offer={**OFFER, "confirmed": False, "final": False}),
         says("720, is that right?"),
@@ -92,7 +90,6 @@ def test_refused_recording_keeps_no_words(db, talk):
     _, result = talk(
         "test_no_recording",
         [thought("रिकॉर्डिंग नहीं चाहिए")],
-        OPENING,
         says("I understand.", finish_conversation={"outcome": "recording_refused"}),
         says(None),
     )
@@ -104,7 +101,6 @@ def test_bad_tool_calls_get_an_answer_instead_of_a_crash(talk):
     session, _ = talk(
         "supplier_4",
         [thought("समय नहीं है", goodbye=True)],
-        OPENING,
         says(None, no_such_tool={}, save_best_time={"time": ""}),
         says("Bye."),
     )
@@ -113,10 +109,8 @@ def test_bad_tool_calls_get_an_answer_instead_of_a_crash(talk):
 
 
 def test_checks_notice_problems(talk):
-    _, result = talk(
-        "supplier_4", [thought("नमस्ते", goodbye=True)], says("Give me a price."), says("Deal done!")
-    )
-    assert len(always(result)) == 4
+    _, result = talk("supplier_4", [thought("नमस्ते", goodbye=True)], says("Deal done!"))
+    assert len(always(result)) == 2
 
 
 def test_prompt_is_complete_and_never_has_the_limit(db, new_talk):

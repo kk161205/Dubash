@@ -27,7 +27,7 @@ def make_example(db, card: RoleCard, today: date, session_type: str = "voice") -
         db.execute(
             "INSERT INTO tasks (id, state, user_name, user_language, item, quantity, needed_by,"
             " max_price_paise, created_at)"
-            " VALUES (?, 'Talking', 'a shop owner', 'Hindi', 'chairs', 50, ?, 70000, ?)",
+            " VALUES (?, 'Talking', 'Asha', 'Hindi', 'chairs', 50, ?, 70000, ?)",
             (task, (today + timedelta(days=7)).isoformat(), moment),
         )
         db.execute(
