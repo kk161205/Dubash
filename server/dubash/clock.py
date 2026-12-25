@@ -1,6 +1,6 @@
 """Times are stored in UTC. Days are counted in India time."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 INDIA = ZoneInfo("Asia/Kolkata")
@@ -18,6 +18,11 @@ def to_text(moment: datetime) -> str:
 def india_day_start(moment: datetime) -> datetime:
     local = moment.astimezone(INDIA)
     return local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+
+
+def spoken_date(day: date) -> str:
+    """The way a person says a date. Dubash must not read out 2027-01-01."""
+    return f"{day.day} {day:%B %Y}"
 
 
 def hours_later(moment: datetime, hours: int) -> datetime:

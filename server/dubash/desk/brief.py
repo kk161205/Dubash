@@ -4,7 +4,9 @@ import json
 import re
 import sqlite3
 from dataclasses import asdict, dataclass
+from datetime import date
 
+from ..clock import spoken_date
 from ..money import format_rupees, rupees_to_paise
 
 
@@ -65,7 +67,7 @@ def build_confirm_brief(db: sqlite3.Connection, conversation_id: str) -> Confirm
         item=row["item"],
         quantity=row["quantity"],
         price_rupees=format_rupees(row["price_paise"]),
-        needed_by=row["delivery_date"],
+        needed_by=spoken_date(date.fromisoformat(row["delivery_date"])),
     )
 
 
@@ -89,7 +91,7 @@ def build_brief(db: sqlite3.Connection, conversation_id: str) -> AgentBrief:
         start_language=row["preferred_language"] or "Hindi",
         item=row["item"],
         quantity=row["quantity"],
-        needed_by=row["needed_by"],
+        needed_by=spoken_date(date.fromisoformat(row["needed_by"])),
         shareable_facts=facts,
         last_price_rupees=format_rupees(last) if last else "",
     )

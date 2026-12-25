@@ -35,6 +35,39 @@ def test_agent_cannot_skip_repeating_back(new_talk, say_offer):
     assert say_offer(talk, 650, confirmed=True, final=True)["move"] == "HOLD"
 
 
+@pytest.mark.parametrize(
+    "words",
+    ["जी, एक का दाम ₹720 है।", "It is ₹720 for one piece.", "नहीं, ये सही नहीं है", "Not right", None],
+)
+def test_repeating_the_price_is_not_a_yes(db, new_talk, say_offer, words):
+    """From a real test: the agent claimed a yes and a last price that nobody had said."""
+    talk = new_talk("Supplier 1")
+    say_offer(talk, 720)
+    reply = say_offer(talk, 720, confirmed=True, final=True, original_words=words)
+    assert reply["move"] == "REPEAT_BACK"
+    assert tuple(db.execute("SELECT confirmed, final FROM offers").fetchone()) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    "words", ["Yes, that is correct.", "हाँ जी, इससे कम नहीं होगा", "ji haan sahi hai"]
+)
+def test_a_clear_yes_counts(new_talk, say_offer, words):
+    talk = new_talk("Supplier 1")
+    say_offer(talk, 680)
+    assert say_offer(talk, 680, confirmed=True, original_words=words)["move"] == "ASK_LOWER"
+
+
+def test_known_terms_are_kept_and_the_real_price_wins(db, new_talk, say_offer):
+    talk = new_talk("Supplier 1")
+    say_offer(talk, 72000, original_words="₹720 लगेगा")
+    said = "50 pieces for 680 rupees"
+    reply = say_offer(talk, 0, quantity=0, delivery_date="", original_words=said)
+    assert reply["move"] == "REPEAT_BACK" and "680 rupees" in reply["say"]
+    assert "1 January 2027" in reply["say"]
+    prices = [row[0] for row in db.execute("SELECT price_paise FROM offers ORDER BY rowid")]
+    assert prices == [72000, 68000]
+
+
 def test_changed_price_must_be_confirmed_again(db, task, new_talk, say_offer, confirmed_offer):
     talk = new_talk("Supplier 1")
     confirmed_offer(talk, 680)

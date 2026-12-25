@@ -5,14 +5,14 @@
     "parameters": {
       "type": "object",
       "properties": {
-        "price_rupees": { "type": "number", "description": "Price for one piece in rupees. Leave out if unclear." },
-        "quantity": { "type": "integer", "description": "Pieces they can supply for this order. Leave out if unknown." },
-        "delivery_date": { "type": "string", "description": "Exact delivery date as YYYY-MM-DD. Leave out if unknown." },
-        "confirmed": { "type": "boolean", "description": "True only after they said your repeat of these terms is right." },
+        "price_rupees": { "type": "number", "description": "Price for one piece in whole rupees, such as 720. Send 0 if they have not said it." },
+        "quantity": { "type": "integer", "description": "Pieces the supplier said they can supply. Send 0 if they have not said it." },
+        "delivery_date": { "type": "string", "description": "The delivery date the supplier said, as YYYY-MM-DD. Send \"\" if they have not said it." },
+        "confirmed": { "type": "boolean", "description": "True only after they clearly said yes to your repeat of these terms." },
         "final": { "type": "boolean", "description": "True only if they said it is their last price." },
-        "original_words": { "type": "string", "description": "What the supplier said, in their own words and language." }
+        "original_words": { "type": "string", "description": "The supplier's latest words, exactly as they said them." }
       },
-      "required": ["confirmed", "final", "original_words"]
+      "required": ["price_rupees", "quantity", "delivery_date", "confirmed", "final", "original_words"]
     }
   },
   {

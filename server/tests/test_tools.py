@@ -12,6 +12,7 @@ def offer_body(conversation, **values):
         "price_rupees": 720,
         "quantity": 50,
         "delivery_date": "2027-01-01",
+        "original_words": "हाँ, सही है।",
         **values,
     }
 

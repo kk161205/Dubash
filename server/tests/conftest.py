@@ -95,6 +95,7 @@ def say_offer(api: TestClient) -> Callable[..., dict]:
             "price_rupees": price,
             "quantity": 50,
             "delivery_date": NEEDED_BY,
+            "original_words": "Yes, that is right. It is my last price.",
             **values,
         }
         reply = api.post("/tools/record_offer", json=body)

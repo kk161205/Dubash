@@ -145,6 +145,10 @@ class TextSession:
         try:
             values = json.loads(arguments)
             values |= {"conversation_id": self._id, "call_length": self._tool_calls}
+            if name == "record_offer":
+                # Here the real words are known, so the agent's memory of them is not needed.
+                heard = [turn.text for turn in self.turns if turn.speaker == "supplier"]
+                values["original_words"] = heard[-1] if heard else None
             return run_tool(name, values, db, self._settings)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return {"error": "The values were not readable. Try again."}

@@ -84,13 +84,37 @@ def test_code_fills_in_the_price():
         thought("मैं 500 में दे दूँगा", "price"),
         thought("पाँच सौ में ले लो", "price"),
         thought("Take it for five hundred", "other"),
-        thought("ठीक है", "price"),
         "this is not JSON",
     ],
 )
 def test_a_price_made_up_by_the_model_is_never_said(answer):
-    reply = brain(answer).reply_to("Price?")
-    assert (reply.say, reply.price_paise) == ("जी, एक का दाम ₹720 है।", 72000)
+    # It gets one more try. Then code says every term, so the talk can go on.
+    reply = brain(answer, answer).reply_to("Price?")
+    words = "एक का दाम ₹720 है। 200 पीस 30 December तक मिल जाएँगे।"
+    assert (reply.say, reply.price_paise) == (words, 72000)
+    assert brain(answer, thought("जी, {price}", "price")).reply_to("Price?").say == "जी, ₹720"
+
+
+@pytest.mark.parametrize("asked", ["price", "other"])
+@pytest.mark.parametrize(
+    "words",
+    [
+        "We have 200 pieces, delivered by Wednesday 30 December 2026.",
+        "हाँ जी, 200 पीस, 30 दिसंबर 2026 तक दे देंगे।",
+        "Two hundred chairs, yes.",
+        "अच्छा सौदा है।",
+    ],
+)
+def test_quantities_and_dates_are_not_mistaken_for_prices(words, asked):
+    talk = brain(thought("{price}", "price"), thought(words, asked))
+    talk.reply_to("Price?")
+    assert talk.reply_to("How many, and when?").say == words
+
+
+def test_first_price_is_added_to_the_suppliers_own_words():
+    assert brain(thought("जी बिल्कुल।", "price")).reply_to("Price?").say == (
+        "जी बिल्कुल। एक का दाम ₹720 है।"
+    )
 
 
 def test_supplier_1_changes_to_english_and_back():
@@ -107,7 +131,8 @@ def test_supplier_prompt_has_no_task_details():
 
 
 def test_busy_supplier_never_gives_a_price():
-    talk = brain(thought("{price} लगेगा", "price"), thought("कल 11 बजे"), card="supplier_4")
+    price = thought("{price} लगेगा", "price")
+    talk = brain(price, price, thought("कल 11 बजे"), card="supplier_4")
     assert talk.reply_to("Price?").say == "अभी दाम की बात नहीं हो सकती।"
     assert talk.reply_to("When?").say == "कल 11 बजे"
 

@@ -1,6 +1,7 @@
 """Thinks for a dummy supplier with Sarvam 105B. Code fills in and checks every number."""
 
 import json
+import logging
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -11,8 +12,11 @@ from pydantic import BaseModel, Field, ValidationError
 from ..money import format_rupees
 from .cards import PriceBook, RoleCard
 
+logger = logging.getLogger(__name__)
+
 LANGUAGE_CODES = {"Hindi": "hi-IN", "English": "en-IN"}
-MAX_TURNS = 24
+MAX_TURNS = 18
+MAX_TRIES = 2
 # Supplier turns that use the other language when the plan is `switch_and_return`.
 SWITCHED_TURNS = range(3, 6)
 
@@ -39,10 +43,20 @@ You can supply {quantity} pieces, delivered by {delivery}. Do not promise anythi
 If Dubash repeats your terms correctly, say yes clearly."""
 WITHOUT_PRICES = "Never give a price, a quantity or a delivery date."
 
-FALLBACK = {"Hindi": "जी, एक का दाम {price} है।", "English": "It is {price} for one piece."}
+PRICE_LINE = {"Hindi": "एक का दाम {price} है।", "English": "It is {price} for one piece."}
+# Said when the model gives nothing usable. It has every term, so the talk can move on.
+FALLBACK = {
+    "Hindi": "एक का दाम {{price}} है। {quantity} पीस {day} तक मिल जाएँगे।",
+    "English": "It is {{price}} for one piece. I can send {quantity} pieces by {day}.",
+}
 NO_PRICE = {"Hindi": "अभी दाम की बात नहीं हो सकती।", "English": "I cannot talk about prices now."}
 FINAL = {"Hindi": "यह आख़िरी दाम है।", "English": "That is my final price."}
-PRICE_WORDS = re.compile(r"\d{3,}|\bhundred\b|\bthousand\b|सौ|हज़ार|हजार", re.IGNORECASE)
+AMOUNT = r"(?:\d[\d,]{2,}|\bhundred\b|\bthousand\b|(?:सौ|हज़ार|हजार)(?![\u0900-\u097f]))"
+PRICE_WORDS = re.compile(AMOUNT, re.IGNORECASE)
+# Amounts that are not prices: a number of pieces, or the year in a date.
+NOT_PRICES = re.compile(
+    AMOUNT + r"\s*(?:pieces?|pcs|chairs?|units?|पीस|कुर्सि)|\b20[2-3]\d\b", re.IGNORECASE
+)
 
 
 class Thought(BaseModel):
@@ -98,15 +112,23 @@ class SupplierBrain:
         self._history: list[dict[str, str]] = []
         self._vague_price = card.behaviour.vague_price
         self._agreed_before = False
+        self._gave_price = False
         self.prices = PriceBook(card.pricing) if card.pricing else None
         self.turns = 0
         self._numbers = WITHOUT_PRICES
+        self._fallback = NO_PRICE
         if card.delivery:
             day = card.delivery.date_from(today)
             self._numbers = WITH_PRICES.format(
                 quantity=card.delivery.quantity_available,
-                delivery=f"{day:%A} {day.day} {day:%B %Y}",
+                delivery=f"{day:%A} {day.day} {day:%B}",
             )
+            self._fallback = {
+                language: line.format(
+                    quantity=card.delivery.quantity_available, day=f"{day.day} {day:%B}"
+                )
+                for language, line in FALLBACK.items()
+            }
 
     def already_offered(self, paise: int) -> None:
         """For a confirming conversation: the supplier stands by its earlier price."""
@@ -148,23 +170,15 @@ class SupplierBrain:
         """`heard` holds only the words that were really played to the supplier."""
         language = self.language_now()
         self._history.append({"role": "user", "content": heard or "(silence)"})
-        answer = self._llm.answer(
-            [{"role": "system", "content": self._prompt(language)}, *self._history],
-            model="sarvam-105b-conversations",
-            max_tokens=600,
-            reasoning_effort=None,
-            temperature=0.6,
-            response_format=SCHEMA,
-            conversation_id=self._conversation_id,
-        )
-        thought = self._read(answer, language)
+        thought = self._think(language)
         if self.prices and thought.asked == "lower":
             if thought.rival_rupees:
                 self.prices.hear_rival(thought.rival_rupees * 100)
             self.prices.asked_for_less()
         say, price = self._fill_price(thought, language)
         self.turns += 1
-        self._history.append({"role": "assistant", "content": say})
+        # The model sees {price}, not the number, so that it does not copy an old price.
+        self._history.append({"role": "assistant", "content": thought.say})
         return SupplierReply(say, language, price, thought.goodbye or self.turns >= MAX_TURNS)
 
     def cut_in(self, heard: str, line: str) -> None:
@@ -174,27 +188,46 @@ class SupplierBrain:
             {"role": "assistant", "content": line},
         ]
 
-    @staticmethod
-    def _read(answer: str, language: str) -> Thought:
-        """A broken answer becomes a plain price, so the conversation can go on."""
-        try:
-            return Thought.model_validate(json.loads(answer))
-        except (json.JSONDecodeError, ValidationError):
-            return Thought(say=FALLBACK[language], asked="price")
+    def _think(self, language: str) -> Thought:
+        for _ in range(MAX_TRIES):
+            answer = self._llm.answer(
+                [{"role": "system", "content": self._prompt(language)}, *self._history],
+                model="sarvam-105b-conversations",
+                max_tokens=600,
+                reasoning_effort=None,
+                temperature=0.6,
+                response_format=SCHEMA,
+                conversation_id=self._conversation_id,
+            )
+            try:
+                thought = Thought.model_validate(json.loads(answer))
+            except (json.JSONDecodeError, ValidationError):
+                logger.warning("The practice supplier's answer was not readable: %s", answer)
+                continue
+            if self._made_up_price(thought.say):
+                logger.warning("The practice supplier made up a price: %s", thought.say)
+                continue
+            return thought
+        return Thought(say=self._fallback[language], asked="other")
+
+    def _made_up_price(self, say: str) -> bool:
+        if self.prices is None and "{price}" in say:
+            return True
+        return bool(PRICE_WORDS.search(NOT_PRICES.sub("", say)))
 
     def _fill_price(self, thought: Thought, language: str) -> tuple[str, int | None]:
         say = thought.say
         if self.prices is None:
-            made_up = PRICE_WORDS.search(say) or "{price}" in say
-            return (NO_PRICE[language] if made_up else say), None
-        needs_price = thought.asked != "other"
-        if PRICE_WORDS.search(say) or (needs_price and "{price}" not in say):
-            say = FALLBACK[language]
+            return say, None
+        first_price = thought.asked == "price" and not self._gave_price
+        if "{price}" not in say and (first_price or thought.asked == "lower"):
+            say = f"{say} {PRICE_LINE[language]}"
         if "{price}" not in say:
             return say, None
         if self._vague_price:
             say, self._vague_price = self._vague_price, None
             return say, None
+        self._gave_price = True
         if thought.asked == "lower" and self.prices.is_final:
             say = f"{say} {FINAL[language]}"
         price = self.prices.current

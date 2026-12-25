@@ -1,13 +1,33 @@
 """Saves what a supplier says and answers with one move."""
 
+import re
 import sqlite3
 from dataclasses import dataclass, replace
 from datetime import date
 
-from ..clock import now, to_text
+from ..clock import now, spoken_date, to_text
 from ..db import new_id
-from ..money import format_rupees
+from ..money import format_rupees, rupees_to_paise
 from .rules import Limits, Move, Offer, Talk, next_move
+
+# The agent says what it heard, and these check it. "जी" alone is only politeness.
+SAID_PRICE = re.compile(
+    r"(?:₹|\brs\.?)\s*(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s*(?:rupees|rupaye|रुपये|रुपए|रुपया)",
+    re.IGNORECASE,
+)
+SAID_YES = re.compile(
+    r"\b(?:yes|yeah|yep|right|correct|exactly|sure|ok|okay|haan|han|sahi|theek|thik|bilkul)\b"
+    r"|हाँ|हां|सही|ठीक|बिल्कुल|बिलकुल|पक्का",
+    re.IGNORECASE,
+)
+SAID_NO = re.compile(
+    r"\b(?:no|not|wrong|incorrect|nahi|nahin|galat)\b|n't\b|नहीं|नही|ग़लत|गलत", re.IGNORECASE
+)
+SAID_FINAL = re.compile(
+    r"\b(?:final|last|lowest|best|fixed|less|lower|aakhri|akhri)\b"
+    r"|आख़िरी|आखिरी|आख़री|अंतिम|फ़ाइनल|फाइनल|लास्ट|कम नहीं|कम नही",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -59,6 +79,24 @@ def best_offers(db: sqlite3.Connection, task_id: str) -> list[sqlite3.Row]:
     ).fetchall()
 
 
+def _said_yes(words: str) -> bool:
+    # "Yes, and it cannot be less" is still a yes.
+    return bool(SAID_YES.search(words)) and not SAID_NO.search(SAID_FINAL.sub("", words))
+
+
+def _only_what_was_said(heard: Offer, words: str | None) -> Offer:
+    """Check the agent's claims against the supplier's own words."""
+    if words is None:
+        return replace(heard, confirmed=False, final=False)
+    amounts = {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(words)}
+    return replace(
+        heard,
+        price_paise=amounts.pop() if len(amounts) == 1 else heard.price_paise,
+        confirmed=heard.confirmed and _said_yes(words),
+        final=heard.final and bool(SAID_FINAL.search(words)),
+    )
+
+
 def _save(
     db: sqlite3.Connection, conversation_id: str, heard: Offer, original_words: str | None
 ) -> tuple[str, Offer]:
@@ -71,6 +109,15 @@ def _save(
     previous = db.execute(
         "SELECT * FROM offers WHERE conversation_id = ? AND valid = 1", (conversation_id,)
     ).fetchone()
+    if previous and heard.has_missing_terms:
+        # "I can do 680" changes the price and leaves the other terms as they were.
+        known = date.fromisoformat(previous["delivery_date"]) if previous["delivery_date"] else None
+        heard = replace(
+            heard,
+            price_paise=heard.price_paise or previous["price_paise"],
+            quantity=heard.quantity or previous["quantity"],
+            delivery_date=heard.delivery_date or known,
+        )
     delivery = heard.delivery_date.isoformat() if heard.delivery_date else None
     terms = (heard.price_paise, heard.quantity, delivery)
     if previous and terms == tuple(
@@ -115,13 +162,13 @@ def _wording(move: Move, limits: Limits, offer: Offer, rival_paise: int | None) 
     if move is Move.REPEAT_BACK:
         return (
             f"Repeat this back and ask if it is right: {format_rupees(offer.price_paise)} rupees"
-            f" for each piece, {offer.quantity} pieces, by {offer.delivery_date.isoformat()}."
-            " When they answer, call record_offer again."
+            f" for each piece, {offer.quantity} pieces, by {spoken_date(offer.delivery_date)}."
+            " They must clearly say yes. When they answer, call record_offer again."
         )
     if move is Move.ASK_TERMS:
         return (
             f"Ask politely if they can supply {limits.quantity} pieces"
-            f" by {limits.needed_by.isoformat()}."
+            f" by {spoken_date(limits.needed_by)}."
         )
     if move is Move.MENTION_RIVAL:
         return (
@@ -143,6 +190,7 @@ def record_offer(
 ) -> DeskReply:
     """Call inside a transaction, so two suppliers cannot change the picture midway."""
     limits = load_limits(db, conversation["task_id"])
+    heard = _only_what_was_said(heard, original_words)
     if heard.quantity is not None and heard.quantity > limits.quantity:
         # "I have 200" means enough for this order. The repeat asks about the order itself.
         heard = replace(heard, quantity=limits.quantity)
