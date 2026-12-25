@@ -136,6 +136,13 @@ button:disabled {
 .ask textarea {
   font-size: 1.125rem;
 }
+.intro {
+  max-width: 44rem;
+}
+.examples button {
+  padding: 0.25rem 0.7rem;
+  font-weight: 400;
+}
 .plan {
   display: grid;
   gap: 1rem;

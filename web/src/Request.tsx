@@ -7,6 +7,18 @@ const EXAMPLE: Supplier[] = ["Sharma Furniture", "City Chairs", "Gupta Traders",
   (name) => ({ name, language: "Hindi" }),
 );
 
+const EXAMPLES = [
+  {
+    name: "हिन्दी में",
+    words:
+      "मुझे एक हफ़्ते में 50 प्लास्टिक की कुर्सियाँ चाहिए, एक के 700 रुपये से ज़्यादा नहीं।",
+  },
+  {
+    name: "In English",
+    words: "I need 50 plastic chairs within a week, at most 700 rupees for each one.",
+  },
+];
+
 type Props = { busy: boolean; run: (work: () => Promise<void>) => void; open: (id: string) => void };
 
 export function Request({ busy, run, open }: Props) {
@@ -43,6 +55,14 @@ export function Request({ busy, run, open }: Props) {
           placeholder="मुझे शुक्रवार तक 50 प्लास्टिक की कुर्सियाँ चाहिए, एक के 700 रुपये से ज़्यादा नहीं।"
           onChange={(event) => setWords(event.target.value)}
         />
+        <div className="row examples">
+          <span className="quiet">Try an example:</span>
+          {EXAMPLES.map((example) => (
+            <button key={example.name} disabled={busy} onClick={() => setWords(example.words)}>
+              {example.name}
+            </button>
+          ))}
+        </div>
         <div className="row">
           <Microphone busy={busy} run={run} heard={(text) => setWords(text)} />
           <button className="main" disabled={busy || !words.trim()} onClick={understand}>

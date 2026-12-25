@@ -41,9 +41,19 @@ export function App() {
         </h1>
         <p>You say it once. Dubash does the talking.</p>
       </header>
+      {status?.public_demo && !task && (
+        <p className="intro">
+          Try it here, free and without signing in. Four AI shopkeepers will bargain with Dubash in
+          front of you, and nobody is phoned. Your highest price stays secret from Dubash's voice.
+        </p>
+      )}
       {problem && <p role="alert">{problem}</p>}
       {status && !status.sarvam_key_set && (
-        <p role="alert">Set SARVAM_API_KEY in .env, then restart the server.</p>
+        <p role="alert">
+          {status.public_demo
+            ? "The demo is being set up. Come back soon."
+            : "Set SARVAM_API_KEY in .env, then restart the server."}
+        </p>
       )}
       {task ? (
         <TaskView key={task} id={task} busy={busy} run={run} leave={() => open("")} />
@@ -52,7 +62,7 @@ export function App() {
       )}
       <footer>
         {busy && <span role="status">Working… </span>}
-        {credits &&
+        {credits && !status?.public_demo &&
           `Estimated spending: ${rupees(credits.spent_today_paise)} of ${rupees(credits.budget_paise)} today, ${rupees(credits.spent_total_paise)} of ${rupees(credits.total_budget_paise)} in all.`}
       </footer>
     </main>

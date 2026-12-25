@@ -1,0 +1,104 @@
+"""The public website. Strangers try Dubash with practice suppliers and our own key.
+
+Each visitor gets a separate database, so nobody can see another person's task. All of
+them share one spending limit, which `CreditGuard` checks before every paid request.
+"""
+
+import logging
+import shutil
+import threading
+import time
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from fastapi import HTTPException
+
+from .clock import india_today
+from .config import Settings
+from .conversations.manager import ConversationManager
+from .credits import CreditGuard
+from .db import create_tables
+from .llm import SarvamLLM
+from .speech import SarvamSpeech
+
+logger = logging.getLogger(__name__)
+
+# What one visitor may do in a day.
+A_DAY = {"plan": 10, "speech": 10, "talk": 3, "deal": 6, "report": 6}
+# People who share an internet connection count together, but get more room.
+SAME_ADDRESS = 4
+MAX_VISITORS = 30
+MAX_TASKS_AT_ONCE = 3
+FORGET_AFTER_SECONDS = 2 * 60 * 60
+
+
+@dataclass
+class Visitor:
+    settings: Settings
+    manager: ConversationManager
+    seen: float = field(default_factory=time.monotonic)
+
+
+class Visitors:
+    def __init__(
+        self,
+        settings: Settings,
+        guard: CreditGuard,
+        llm: SarvamLLM | None,
+        speech: SarvamSpeech | None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._settings = settings
+        self._guard = guard
+        self._llm = llm
+        self._speech = speech
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._visitors: dict[str, Visitor] = {}
+        self._used: Counter[tuple[str, str, str]] = Counter()
+
+    def get(self, name: str) -> Visitor:
+        with self._lock:
+            visitor = self._visitors.get(name)
+            if visitor is None:
+                self._forget_old()
+                if len(self._visitors) >= MAX_VISITORS:
+                    raise HTTPException(503, "Many people are trying Dubash. Come back soon.")
+                settings = self._settings.model_copy(
+                    update={"data_dir": self._settings.data_path / "visitors" / name}
+                )
+                create_tables(settings.database_path)
+                manager = ConversationManager(settings, self._guard, self._llm, self._speech)
+                manager.watch()
+                visitor = self._visitors[name] = Visitor(settings, manager)
+            visitor.seen = self._clock()
+            return visitor
+
+    def _forget_old(self) -> None:
+        for name, visitor in list(self._visitors.items()):
+            if self._clock() - visitor.seen > FORGET_AFTER_SECONDS and not visitor.manager.busy:
+                visitor.manager.close()
+                shutil.rmtree(visitor.settings.data_path, ignore_errors=True)
+                del self._visitors[name]
+
+    def count(self, what: str, name: str, address: str) -> None:
+        """Refuse politely when a visitor has used up a day's share."""
+        today = india_today().isoformat()
+        with self._lock:
+            if what in ("talk", "deal"):
+                running = sum(visitor.manager.busy for visitor in self._visitors.values())
+                if running >= MAX_TASKS_AT_ONCE:
+                    raise HTTPException(429, "Dubash is busy for others. Try again in a minute.")
+            for who, limit in ((name, A_DAY[what]), (address, A_DAY[what] * SAME_ADDRESS)):
+                if self._used[today, what, who] >= limit:
+                    raise HTTPException(
+                        429,
+                        "You have reached today's limit for this free demo. Come back tomorrow.",
+                    )
+            for who in (name, address):
+                self._used[today, what, who] += 1
+
+    def close(self) -> None:
+        for visitor in self._visitors.values():
+            visitor.manager.close()

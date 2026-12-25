@@ -76,6 +76,16 @@ Real phone calls are a possible later step. The first version does not dial anyo
 
 The web app and its endpoints answer only the computer that runs them.
 
+### One address for everything
+
+Run `npm run build` in `web/` once. After that the server also serves the web app, at `http://localhost:8000`.
+
+## Public website
+
+The `Dockerfile` builds a public demo: anyone can try Dubash with AI suppliers in text, without a key. Each visitor has a separate database, a daily share, and one spending limit covers everyone. Voice and its tools are closed there.
+
+On [Render](https://render.com), choose **New > Blueprint** and this repository. `render.yaml` holds the settings, and Render asks for your `SARVAM_API_KEY`. The free plan forgets everything when it restarts, including what was spent, so keep the limits low.
+
 ## Live conversation
 
 Create the agent as described in [agent/README.md](agent/README.md) and a key under Voice Agents > Settings > API Key (it is separate from the model key). Fill in the Sarvam values in `.env`, and set `LIVE_VOICE_ENABLED=true`. Then run `python -m dubash.talk` in `server/`. This uses Sarvam credits.
@@ -84,7 +94,7 @@ Create the agent as described in [agent/README.md](agent/README.md) and a key un
 
 Run `pytest` in `server/`. These tests are free: they block the network and never contact Sarvam.
 
-`python -m dubash.scenarios` holds eleven text conversations with a real model and checks each one: a rude supplier, a busy one, one who refuses recording, one who demands a yes, and others. Each costs about half a rupee. Add names such as `X1 X4` to run only some.
+`python -m dubash.scenarios` holds text conversations with a real model and checks each one: a rude supplier, a busy one, one who refuses recording, one who demands a yes, and others. Each costs about half a rupee. Add names such as `X1 X4` to run only some.
 
 ## Spending limits
 

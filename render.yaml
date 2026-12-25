@@ -1,0 +1,15 @@
+# The public website on Render's free plan. Render asks for the key, which is never in Git.
+services:
+  - type: web
+    name: dubash
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    envVars:
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: SESSION_BUDGET_RUPEES
+        value: 40
+      - key: TOTAL_BUDGET_RUPEES
+        value: 120

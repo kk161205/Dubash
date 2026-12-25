@@ -24,6 +24,9 @@ class Settings(BaseSettings):
 
     data_dir: Path = Path("data")
 
+    # The website that anyone may use. Never set this on your own computer.
+    public_demo: bool = False
+
     live_voice_enabled: bool = False
     max_conversation_seconds: int = 115
     session_budget_rupees: int = 20

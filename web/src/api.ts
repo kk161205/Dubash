@@ -56,6 +56,7 @@ export type Status = {
   sarvam_key_set: boolean;
   voice_agent_set: boolean;
   live_voice_enabled: boolean;
+  public_demo: boolean;
 };
 export type Credits = {
   spent_today_paise: number;
@@ -71,7 +72,7 @@ export async function call(path: string, body?: unknown): Promise<Response> {
     headers: body === undefined || form ? undefined : { "Content-Type": "application/json" },
     body: body === undefined || form ? body : JSON.stringify(body),
   }).catch(() => {
-    throw new Error("The Dubash server is not answering. Start it, then try again.");
+    throw new Error("Dubash is not answering. Wait a minute, then try again.");
   });
   if (reply.ok) return reply;
   const detail = (await reply.json().catch(() => ({}))).detail;

@@ -109,6 +109,10 @@ class ConversationManager:
             stop.set()
         self._pool.shutdown(wait=True, cancel_futures=True)
 
+    @property
+    def busy(self) -> bool:
+        return any(not work.done() for works in self._work.values() for work in works)
+
     def turns_now(self, conversation_id: str) -> list[Turn] | None:
         """What was said so far in a running conversation."""
         session = self._sessions.get(conversation_id)

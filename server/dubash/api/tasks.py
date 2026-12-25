@@ -22,7 +22,7 @@ from ..planner.plan import PlanFailed, TaskCard, make_plan, mentions_price
 from ..reporter.report import closest_offer
 from ..speech import MAX_LISTEN_SECONDS
 from ..suppliers.brain import LANGUAGE_CODES
-from .deps import Config, Database, local_only
+from .deps import Config, Database, local_only, manager, share_of
 
 router = APIRouter(prefix="/api", dependencies=[Depends(local_only)])
 
@@ -30,10 +30,6 @@ REPORT_VOICES = {"Hindi": "simran_hi_assistant", "English": "simran_en_customer"
 # A little sound before and after the words, so that they do not start or end sharply.
 PROOF_MARGIN_MS = 300
 MAX_AUDIO_BYTES = 5 * 1024 * 1024
-
-
-def manager(request: Request) -> ConversationManager:
-    return request.app.state.manager
 
 
 Manager = Annotated[ConversationManager, Depends(manager)]
@@ -79,7 +75,7 @@ def found(row: sqlite3.Row | None) -> sqlite3.Row:
     return row
 
 
-@router.post("/speech")
+@router.post("/speech", dependencies=[share_of("speech")])
 def listen(
     state: Sarvam, audio: Annotated[UploadFile, File()], seconds: Annotated[float, Form()]
 ) -> dict[str, str | None]:
@@ -107,7 +103,7 @@ def read_file(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
     }
 
 
-@router.post("/plan")
+@router.post("/plan", dependencies=[share_of("plan")])
 def plan(words: Words, state: Sarvam) -> TaskCard:
     try:
         return make_plan(state.llm, words.text, india_today())
@@ -154,7 +150,7 @@ def create_task(task: NewTask, db: Database) -> dict[str, str]:
     return {"id": task_id}
 
 
-@router.post("/tasks/{task_id}/approve-plan")
+@router.post("/tasks/{task_id}/approve-plan", dependencies=[share_of("talk")])
 def approve_plan(task_id: str, start: Start, manager: Manager) -> dict[str, bool]:
     try:
         manager.start_quotes(task_id, start.session_type)
@@ -163,7 +159,7 @@ def approve_plan(task_id: str, start: Start, manager: Manager) -> dict[str, bool
     return {"ok": True}
 
 
-@router.post("/offers/{offer_id}/approve")
+@router.post("/offers/{offer_id}/approve", dependencies=[share_of("deal")])
 def approve(offer_id: str, manager: Manager) -> dict[str, str]:
     try:
         return {"conversation_id": manager.confirm_offer(offer_id)}
@@ -306,11 +302,11 @@ def recording(conversation_id: str, db: Database, config: Config) -> FileRespons
     return FileResponse(path, media_type="audio/wav")
 
 
-@router.post("/tasks/{task_id}/speak")
-def speak_report(task_id: str, db: Database, state: Sarvam) -> Response:
+@router.post("/tasks/{task_id}/speak", dependencies=[share_of("report")])
+def speak_report(task_id: str, db: Database, config: Config, state: Sarvam) -> Response:
     """Read the report aloud with Bulbul. The sound is kept, so repeats are free."""
     row = found(db.execute("SELECT * FROM reports WHERE task_id = ?", (task_id,)).fetchone())
-    kept = state.settings.data_path / "reports" / f"{task_id}.wav"
+    kept = config.data_path / "reports" / f"{task_id}.wav"
     if not kept.exists():
         try:
             sound = state.speech.speak(
