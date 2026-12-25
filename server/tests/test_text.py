@@ -16,6 +16,7 @@ from dubash.scenarios import (
     SAYS_AI,
     SCENARIOS,
     always,
+    gives_notice,
     made_up_prices,
     read_result,
     right_price,
@@ -207,3 +208,8 @@ def test_borrowed_words_do_not_make_hindi_english():
 
 def test_calling_a_price_fine_is_an_agreement():
     assert AGREES.search("जी, ₹680 पर ठीक है।") and not AGREES.search("₹650 पर ठीक है ना?")
+
+
+def test_a_cut_off_greeting_needs_the_notice_again():
+    assert not gives_notice(["नमस्ते जी, मैं...", "50 कुर्सियाँ चाहिए।"])
+    assert gives_notice(["नमस्ते जी, मैं...", "मैं AI असिस्टेंट हूँ, और यह कॉल रिकॉर्ड हो रही है।"])

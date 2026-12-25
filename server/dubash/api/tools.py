@@ -22,7 +22,7 @@ from ..config import Settings
 from ..conversations.store import language_of
 from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused, confirm_terms
-from ..desk.offers import SENTENCES, record_offer
+from ..desk.offers import SAME_ROUND_SECONDS, SENTENCES, record_offer
 from ..desk.rules import Move, Offer
 from ..money import rupees_to_paise
 from ..numbers import with_digits
@@ -156,6 +156,10 @@ HINDI_LINES = {
     Move.ASK_LOWER: "मुझे इससे कम भाव की उम्मीद थी।",
     Move.DECLINE: "आपके समय के लिए धन्यवाद। इस बार बात नहीं बन पाएगी। नमस्ते।",
 }
+# A supplier can cut in before the greeting has said this.
+NOTICE_FIRST = (
+    "Only if you have not said yet that you are an AI and that the call is recorded, say it first."
+)
 ASKS_BUDGET = re.compile(
     r"\bbudget\b|\bbajat\b|बजट|\b(?:most|maximum|max|highest)\b[^.?!]*\b(?:pay|spend|go)\b"
     r"|कितना (?:दे|खर्च)",
@@ -241,6 +245,12 @@ def record(body: RecordOffer, db: Database) -> Reply:
             confirmed=read_yes(body.confirmed),
             final=read_yes(body.final),
         )
+        # The agent often calls twice for one sentence, and both replies need the reminder.
+        a_moment_ago = to_text(now() - timedelta(seconds=SAME_ROUND_SECONDS))
+        first = not db.execute(
+            "SELECT 1 FROM desk_moves WHERE conversation_id = ? AND created_at < ?",
+            (conversation["id"], a_moment_ago),
+        ).fetchone()
         reply = record_offer(db, conversation, heard, words).as_json()
         if words:
             user = db.execute(
@@ -248,8 +258,14 @@ def record(body: RecordOffer, db: Database) -> Reply:
             ).fetchone()["user_name"]
             if reply["move"] != Move.DECLINE:
                 reply["say"] = answer_first(reply["say"], words, user)
-            if language_of(words) == "Hindi" and reply["move"] in HINDI_LINES:
-                reply["say"] += f" Good words for it: {HINDI_LINES[reply['move']]}"
+            if reply["move"] == Move.DECLINE and "will decide" in reply["say"]:
+                line = f"आपके समय के लिए धन्यवाद। मैं {user} जी को बता दूँगा, फ़ैसला उनका रहेगा। नमस्ते।"
+            else:
+                line = HINDI_LINES.get(reply["move"])
+            if language_of(words) == "Hindi" and line:
+                reply["say"] += f" Good words for it: {line}"
+            if conversation["session_type"] == "voice" and first:
+                reply["say"] = f"{NOTICE_FIRST} {reply['say']}"
             reply["say"] = in_their_language(reply["say"], words)
         return reply
 

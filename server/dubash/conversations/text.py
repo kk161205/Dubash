@@ -18,6 +18,8 @@ from ..suppliers.brain import SupplierBrain
 from .store import Turn, language_of, outcome_of, save_conversation
 
 AGENT = ROOT / "agent"
+# How much of the greeting a supplier hears when it cuts in at once.
+OPENING_WORDS = 3
 MAX_TOOL_ROUNDS = 5
 # Average speaking speed, used to give the turns believable times.
 MS_PER_CHARACTER = 70
@@ -86,6 +88,8 @@ class TextSession:
         ]
         ended_well = False
         greeting: str | None = agent_greeting(brief)
+        if self._brain.card.behaviour.cuts_opening:
+            greeting = " ".join(greeting.split()[:OPENING_WORDS]) + "..."
         self._messages.append({"role": "assistant", "content": greeting})
         try:
             while not self._stop.is_set():

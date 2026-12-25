@@ -84,12 +84,16 @@ def still_bargaining(talk: Talk, offer: Offer) -> bool:
     return talk.price_asks < MAX_PRICE_ASKS and talk.asks_at_this_price < MAX_ASKS_AT_ONE_PRICE
 
 
+def has_bad_terms(limits: Limits, offer: Offer) -> bool:
+    return (offer.quantity is not None and offer.quantity < limits.quantity) or (
+        offer.delivery_date is not None and offer.delivery_date > limits.needed_by
+    )
+
+
 def next_move(limits: Limits, talk: Talk, offer: Offer, rival_paise: int | None) -> Move:
     if offer.price_paise is None:
         return Move.ASK_MISSING
-    bad_terms = (offer.quantity is not None and offer.quantity < limits.quantity) or (
-        offer.delivery_date is not None and offer.delivery_date > limits.needed_by
-    )
+    bad_terms = has_bad_terms(limits, offer)
     if bad_terms and talk.terms_asks < MAX_TERMS_ASKS:
         return Move.ASK_TERMS
     if bad_terms:

@@ -3,6 +3,7 @@
 import asyncio
 import io
 import logging
+import math
 import threading
 import wave
 from collections.abc import AsyncIterator, Callable
@@ -23,7 +24,15 @@ from ..db import connect
 from ..desk.brief import AgentBrief, build_brief
 from ..speech import SarvamSpeech
 from ..suppliers.brain import SupplierBrain, SupplierReply
-from .bridge import SAMPLE_RATE, AudioBridge, Spoken, Utterance, heard_words
+from .bridge import (
+    BYTES_PER_SECOND,
+    SAMPLE_RATE,
+    WORDS_PER_SECOND,
+    AudioBridge,
+    Spoken,
+    Utterance,
+    heard_words,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +52,15 @@ CUT_IN_AFTER_MS = 1500
 
 class VoiceNotSetUp(Exception):
     pass
+
+
+def join_words(before: str, after: str) -> str:
+    """Sarvam often sends a longer version of the same sentence, so do not repeat it."""
+    if after.startswith(before):
+        return after
+    if before.endswith(after):
+        return before
+    return f"{before} {after}"
 
 
 def samples_from_wav(audio: bytes) -> bytes:
@@ -105,9 +123,11 @@ class VoiceSession:
         self._recording = settings.data_path / "recordings" / f"{conversation_id}.wav"
         self._words: list[tuple[datetime, str]] = []
         self._greeting = ""
+        self._greeting_ms = 0
         self._turns: list[Turn] = []
         self._spoken: list[tuple[Spoken, str, str]] = []
         self._last_reply: tuple[Spoken, SupplierReply] | None = None
+        self._answered = False
         self._cut_ins: list[tuple[str, bytes]] = []
         self._cutting_in: str | None = None
         self._finished: asyncio.Queue[tuple[Utterance, str]] = asyncio.Queue()
@@ -188,7 +208,10 @@ class VoiceSession:
         finally:
             db.close()
         spoken = [text for came, text in self._words if not called or to_text(came) > called]
-        return " ".join(spoken or [text for _, text in self._words])
+        joined = ""
+        for text in spoken or [text for _, text in self._words]:
+            joined = join_words(joined, text)
+        return joined
 
     async def _on_transcript(self, message: Any) -> None:
         if message.role == Role.BOT:
@@ -236,15 +259,15 @@ class VoiceSession:
             utterance, text = self._finished.get_nowait()
             if not text and not utterance.played_bytes:
                 continue
-            if not text and not self._turns:
-                # Sarvam sends no text for the greeting, but its words are fixed.
-                text = self._greeting
-            heard = heard_words(text, utterance)
+            if not text and (not self._turns or self._in_greeting(utterance)):
+                text, heard = self._heard_greeting(utterance)
+            else:
+                heard = heard_words(text, utterance)
             taken.append((utterance, heard))
             if self._goes_on(utterance):
                 last = self._turns[-1]
-                last.text = " ".join(filter(None, (last.text, text)))
-                last.heard_text = " ".join(filter(None, (last.heard_text, heard)))
+                last.text = join_words(last.text, text)
+                last.heard_text = join_words(last.heard_text, heard)
                 last.language = language_of(last.text) if last.text else None
                 last.end_ms, last.interrupted = utterance.end_ms, utterance.interrupted
                 continue
@@ -260,6 +283,25 @@ class VoiceSession:
                 )
             )
         return taken
+
+    def _in_greeting(self, utterance: Utterance) -> bool:
+        return (
+            len(self._turns) == 1
+            and self._turns[0].text == self._greeting
+            and self._goes_on(utterance)
+        )
+
+    def _heard_greeting(self, utterance: Utterance) -> tuple[str, str]:
+        """Sarvam sends no text for the greeting, but its words are fixed.
+
+        Whether the notice was heard matters, so count only what there was time to say.
+        """
+        words = self._greeting.split()
+        self._greeting_ms += utterance.played_bytes * 1000 // BYTES_PER_SECOND
+        count = math.ceil(self._greeting_ms / 1000 * WORDS_PER_SECOND)
+        if not utterance.interrupted and count >= len(words) * 0.8:
+            count = len(words)
+        return self._greeting, " ".join(words[:count])
 
     def _goes_on(self, utterance: Utterance) -> bool:
         """Dubash only paused, and the supplier said nothing in between."""
@@ -280,9 +322,9 @@ class VoiceSession:
                 if self.bridge.quiet_for_ms >= NOBODY_SPOKE_MS:
                     await self._speak(HELLO, "en-IN", "English")
                 await asyncio.sleep(0.02)
-                to_answer += self._not_cut_in(taken)
+                to_answer = self._not_cut_in(to_answer, taken)
                 continue
-            to_answer += self._not_cut_in(taken)
+            to_answer = self._not_cut_in(to_answer, taken)
             if not to_answer:
                 continue
             self._tell_what_was_heard()
@@ -293,6 +335,7 @@ class VoiceSession:
                 self._brain.take_back()
                 continue
             to_answer = []
+            self._answered = True
             self._last_reply = spoken, reply
             if reply.goodbye:
                 while self.bridge.supplier_speaking:
@@ -307,24 +350,25 @@ class VoiceSession:
             self._brain.was_cut(reply, heard_words(reply.say, spoken))
         self._last_reply = None
 
-    def _not_cut_in(self, taken: list[tuple[Utterance, str]]) -> list[str]:
+    def _not_cut_in(self, waiting: list[str], taken: list[tuple[Utterance, str]]) -> list[str]:
         """The words that still need an answer. Sound without any words needs none."""
-        to_answer = []
+        to_answer = list(waiting)
         for utterance, heard in taken:
             line, self._cutting_in = self._cutting_in, None
             if line and utterance.interrupted:
                 # The supplier has already spoken. Now Dubash should answer it.
-                self._brain.cut_in(heard, line)
+                self._brain.cut_in(" ".join(filter(None, (*to_answer, heard))), line)
+                to_answer = []
             elif heard:
                 to_answer.append(heard)
         return to_answer
 
     async def _interrupter(self) -> None:
-        """Speak over Dubash on purpose, but never during its opening words."""
+        """Speak over Dubash on purpose, but not over its opening words unless the card says so."""
         while self._cut_ins:
             await asyncio.sleep(0.02)
             if (
-                self._turns
+                (self._answered or self._brain.card.behaviour.cuts_opening)
                 and not self.bridge.supplier_speaking
                 and self.bridge.dubash_spoke_for_ms >= CUT_IN_AFTER_MS
             ):

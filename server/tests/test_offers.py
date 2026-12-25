@@ -259,7 +259,7 @@ def test_a_yes_to_something_else_does_not_confirm(new_talk, say_offer):
 
 def test_a_no_never_mentions_money(new_talk, confirmed_offer):
     said = confirmed_offer(new_talk("Supplier 3"), 760)
-    assert said["move"] == "DECLINE" and "Never mention a price" in said["say"]
+    assert said["move"] == "DECLINE" and "Never mention a budget" in said["say"]
 
 
 def test_terms_that_cannot_work_are_not_repeated_back(db, new_talk, say_offer):
@@ -275,3 +275,12 @@ def test_terms_that_cannot_work_are_not_repeated_back(db, new_talk, say_offer):
 def test_a_price_is_never_called_fine_while_terms_are_open(new_talk, say_offer):
     said = say_offer(new_talk("Supplier 1"), 680, delivery_date="", final=True)
     assert said["move"] == "ASK_MISSING" and "accept nothing" in said["say"]
+
+
+def test_a_price_above_the_limit_goes_to_the_user(new_talk, say_offer, confirmed_offer):
+    """From a real talk: the supplier gave the price that Dubash named, and got a flat no."""
+    said = confirmed_offer(new_talk("Supplier 3"), 760)["say"]
+    assert "will decide" in said and "will not work" not in said
+    late = new_talk("Supplier 4")
+    say_offer(late, 650, delivery_date="2027-01-20")
+    assert "will not work out" in say_offer(late, 650, delivery_date="2027-01-20")["say"]

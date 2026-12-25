@@ -57,6 +57,8 @@ class Behaviour(Strict):
     accepts_recording: bool = True
     # Extra directions for this role, such as being rude or asking for a person.
     scene: str = ""
+    # Speaks over Dubash's opening words, before they are complete.
+    cuts_opening: bool = False
     # Lines said over Dubash on purpose, in order.
     cut_ins: list[str] = []
     # Questions added by code, one in each reply from the second on.

@@ -12,6 +12,7 @@ from test_suppliers import FakeLLM, thought
 
 from dubash.clock import now, to_text
 from dubash.credits import CreditGuard, NotConnected, VoiceDisabled
+from dubash.scenarios import gives_notice
 from dubash.suppliers.brain import SupplierBrain
 from dubash.suppliers.cards import load_card
 from dubash.voice_agents import session as module
@@ -162,13 +163,42 @@ def test_refused_recording_leaves_no_audio(db, make, ready):
     assert db.execute("SELECT COUNT(*) FROM turns").fetchone()[0] == 0
 
 
-def test_greeting_without_text_is_filled_in(db, make):
-    live, _, _, _ = make(
-        fake_agent(["", "Dhanyavaad"]), thought("जी"), thought("नमस्ते", goodbye=True)
-    )
+class Greets(fake_agent([])):
+    """Says its greeting, for which Sarvam sends no text."""
+
+    seconds = 1
+
+    async def speak(self):
+        await self.bridge.output(SPEECH * (10 * self.seconds), 16000)
+
+
+def test_greeting_without_text_is_filled_in(db, make, monkeypatch):
+    monkeypatch.setattr(module, "WORDS_PER_SECOND", 30)
+    live, _, _, _ = make(Greets, thought("नमस्ते", goodbye=True))
     asyncio.run(live.run())
     first = db.execute("SELECT heard_text FROM turns ORDER BY start_ms").fetchone()[0]
-    assert "AI" in first and "रिकॉर्ड" in first
+    assert first == live._greeting and gives_notice([first])
+
+
+def test_a_greeting_that_was_cut_off_does_not_count_as_heard(db, make, monkeypatch):
+    """From a real talk: the whole greeting was saved, but the notice was never spoken."""
+    monkeypatch.setattr(module, "CUT_IN_AFTER_MS", 200)
+    live, _, _, _ = make(Greets, thought("नमस्ते", goodbye=True), card="test_cuts_opening")
+
+    async def notice():
+        while not live.bridge.supplier_speaking:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.3)
+        live.bridge.interrupt()
+        await asyncio.sleep(0.5)
+
+    async def both():
+        await asyncio.wait_for(asyncio.gather(live.run(), notice()), 12)
+
+    asyncio.run(both())
+    first = db.execute("SELECT * FROM turns ORDER BY start_ms").fetchone()
+    assert first["interrupted"] and first["heard_text"]
+    assert not gives_notice([first["heard_text"]])
 
 
 def test_a_sentence_dropped_for_a_tool_call_is_not_saved(db, make):

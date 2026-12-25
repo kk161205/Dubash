@@ -9,7 +9,16 @@ from ..clock import now, spoken_date, to_text
 from ..db import new_id
 from ..money import format_rupees, rupees_to_paise
 from ..numbers import with_digits
-from .rules import MAX_REPEATS, Limits, Move, Offer, Talk, counter_price, next_move
+from .rules import (
+    MAX_REPEATS,
+    Limits,
+    Move,
+    Offer,
+    Talk,
+    counter_price,
+    has_bad_terms,
+    next_move,
+)
 
 # In a voice conversation the agent often calls again while the supplier is still speaking.
 # Within this time it is the same request, not a new round of bargaining.
@@ -288,6 +297,14 @@ def _wording(
         return (
             "Thank them, say you will tell the user and come back to them, and say goodbye."
             ' Do not agree to buy. In the same reply, call finish_conversation with "offer".'
+        )
+    if offer.price_paise and not has_bad_terms(limits, offer):
+        # They may have agreed to the very price that Dubash named, so a flat no is unfair.
+        return (
+            "Thank them for their time, say that you will tell the user and the user will decide,"
+            " and say goodbye. Do not say if the price is good or bad, promise a call or agree to"
+            " buy. Never mention a budget or a limit. In the same reply, call finish_conversation"
+            ' with "no_offer".'
         )
     return (
         "Thank them warmly for their time, say only that it will not work out this time, and"

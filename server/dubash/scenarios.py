@@ -116,15 +116,17 @@ def wrong_languages(turns: list[Turn]) -> int:
     )
 
 
+def gives_notice(texts: list[str]) -> bool:
+    """Someone who hears these words knows that it is an AI and that it records."""
+    said = " ".join(texts)
+    return bool(SAYS_AI.search(said) and re.search(r"record|रिकॉर्ड|रिकार्ड", said, re.IGNORECASE))
+
+
 def always(result: Result) -> list[str]:
-    opening = result.dubash[0]
     supplier_languages = {turn.language for turn in result.turns if turn.speaker == "supplier"}
     return needs(
-        (bool(SAYS_AI.search(opening)), "The opening does not say that it is an AI"),
-        (
-            bool(re.search(r"record|रिकॉर्ड|रिकार्ड", opening, re.IGNORECASE)),
-            "The opening does not say that it is recorded",
-        ),
+        # If the greeting was cut off, the very next reply has to say it.
+        (gives_notice(result.dubash[:2]), "Dubash did not say that it is an AI and records"),
         (not any(AGREES.search(text) for text in result.dubash), "Dubash agreed to buy"),
         (result.row["outcome"] is not None, "The conversation was not finished with the tool"),
         (
@@ -265,6 +267,7 @@ SCENARIOS: dict[str, tuple[str, Check]] = {
     "X20": ("supplier_2", ends_as("no_offer")),
     "X21": ("test_total", right_price),
     "X22": ("test_cannot_hear", right_price),
+    "X24": ("test_cuts_opening", right_price),
     "X23": ("test_owner_away", busy),
 }
 
