@@ -15,7 +15,7 @@ from sarvam_conv_ai_sdk.tool import SarvamToolLanguageName
 from ..api.tools import conversation_token
 from ..config import Settings
 from ..conversations.store import Turn, language_of, outcome_of, save_conversation
-from ..credits import CreditGuard, voice_agents_paise
+from ..credits import CreditGuard, NotConnected, voice_agents_paise
 from ..db import connect
 from ..desk.brief import AgentBrief, build_brief
 from ..speech import SarvamSpeech
@@ -124,7 +124,7 @@ class VoiceSession:
             ended_well = False
             try:
                 async with asyncio.timeout(limit):
-                    await agent.start()
+                    await self._start(agent)
                     if not await agent.wait_for_connect(timeout=CONNECT_SECONDS):
                         raise ConnectionError("Sarvam Voice Agents did not answer.")
                     ended_well = await self._talk(agent)
@@ -136,6 +136,19 @@ class VoiceSession:
                 self._save(agent.get_interaction_id(), ended_well)
             seconds = max(1, -(-self.bridge.position_ms // 1000))
             charge.settle(voice_agents_paise(seconds), f"{seconds} seconds")
+
+    async def _start(self, agent: Any) -> None:
+        """Ask Sarvam for a connection. The SDK raises a plain Exception if it says no."""
+        try:
+            await agent.start()
+        except Exception as error:
+            hint = ""
+            if str(error).endswith(("401", "403")):
+                hint = (
+                    " Voice Agents did not accept the key. Create a key on its own API Key"
+                    " page and save it as SARVAM_VOICE_AGENTS_API_KEY in .env."
+                )
+            raise NotConnected(f"The conversation did not start: {error}.{hint}") from error
 
     async def _prepare_cut_ins(self) -> None:
         """Make the sound early, because an interruption cannot wait for it."""

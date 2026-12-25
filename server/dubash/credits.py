@@ -35,6 +35,10 @@ class OutOfCredits(SpendingRefused):
     """Sarvam answered 402. Nothing paid may run until the server restarts."""
 
 
+class NotConnected(Exception):
+    """Sarvam refused before a conversation began, so it cost nothing."""
+
+
 def _round_up(amount: int, per: int) -> int:
     return -(-amount // per)
 
@@ -167,13 +171,17 @@ class CreditGuard:
     ) -> Iterator[Charge]:
         """Reserve the cost first. If this raises before yielding, nothing was sent.
 
-        A request that Sarvam rejects (4xx) is recorded as free. After any other
-        failure we cannot tell, so the reserved cost stays.
+        A request that Sarvam rejects (4xx), or a conversation that never began, is
+        recorded as free. After any other failure we cannot tell, so the reserved cost
+        stays.
         """
         charge = Charge(paise, units)
         entry = self._reserve(product, charge, conversation_id)
         try:
             yield charge
+        except NotConnected:
+            self._update(entry, Charge(0, "never connected"))
+            raise
         except ApiError as error:
             if error.status_code is not None and 400 <= error.status_code < 500:
                 self._update(entry, Charge(0, f"rejected with {error.status_code}"))

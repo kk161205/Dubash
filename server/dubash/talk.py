@@ -9,7 +9,7 @@ from sarvamai import SarvamAI
 
 from .clock import india_today, now, to_text
 from .config import get_settings
-from .credits import CreditGuard, SpendingRefused
+from .credits import CreditGuard, NotConnected, SpendingRefused
 from .db import connect, create_tables, new_id, transaction
 from .llm import SarvamLLM
 from .money import format_rupees
@@ -84,7 +84,7 @@ def main() -> int:
         )
         try:
             asyncio.run(session.run())
-        except (SpendingRefused, VoiceNotSetUp, ConnectionError) as problem:
+        except (SpendingRefused, VoiceNotSetUp, NotConnected, ConnectionError) as problem:
             print(problem)
             return 1
         finally:

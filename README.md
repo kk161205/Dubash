@@ -78,7 +78,7 @@ The web app and its endpoints answer only the computer that runs them.
 
 ## Live conversation
 
-Create the agent as described in [agent/README.md](agent/README.md), fill in the Sarvam values in `.env`, and set `LIVE_VOICE_ENABLED=true`. Then run `python -m dubash.talk` in `server/`. This uses Sarvam credits.
+Create the agent as described in [agent/README.md](agent/README.md) and a key under Voice Agents > Settings > API Key (it is separate from the model key). Fill in the Sarvam values in `.env`, and set `LIVE_VOICE_ENABLED=true`. Then run `python -m dubash.talk` in `server/`. This uses Sarvam credits.
 
 ## Tests
 

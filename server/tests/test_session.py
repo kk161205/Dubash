@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from test_suppliers import FakeLLM, thought
 
-from dubash.credits import CreditGuard, VoiceDisabled
+from dubash.credits import CreditGuard, NotConnected, VoiceDisabled
 from dubash.suppliers.brain import SupplierBrain
 from dubash.suppliers.cards import load_card
 from dubash.voice_agents import session as module
@@ -192,6 +192,22 @@ def interrupted_agent(notices: bool):
                 await self.bridge.output(SPEECH, 16000)
 
     return Agent
+
+
+def test_refused_key_costs_nothing(db, make):
+    class Agent(fake_agent([])):
+        async def start(self):
+            raise Exception("Failed to get signed URL: 401")
+
+        async def stop(self):
+            pass
+
+    live, _, guard, talk = make(Agent)
+    with pytest.raises(NotConnected, match="SARVAM_VOICE_AGENTS_API_KEY"):
+        asyncio.run(live.run())
+    assert guard.spent_total_paise() == 0
+    row = db.execute("SELECT state FROM conversations WHERE id = ?", (talk,)).fetchone()
+    assert row["state"] == "interrupted"
 
 
 def test_planned_interruption(db, make, monkeypatch):
