@@ -28,6 +28,19 @@ CREATE TABLE IF NOT EXISTS contacts (
     last_price_paise INTEGER,
     last_spoken_at TEXT
 );
+CREATE TABLE IF NOT EXISTS task_contacts (
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    contact_id TEXT NOT NULL REFERENCES contacts(id),
+    position INTEGER NOT NULL,
+    card_id TEXT NOT NULL,
+    PRIMARY KEY (task_id, contact_id)
+);
+CREATE TABLE IF NOT EXISTS reports (
+    task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+    language TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS conversations (
     id TEXT PRIMARY KEY,
     task_id TEXT NOT NULL REFERENCES tasks(id),

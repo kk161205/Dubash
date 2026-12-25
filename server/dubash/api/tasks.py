@@ -1,0 +1,294 @@
+"""Endpoints for the web app."""
+
+import json
+import sqlite3
+from datetime import date
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from ..clock import INDIA, now, to_text
+from ..conversations.manager import MAX_AT_ONCE, ConversationManager, NotPossible
+from ..credits import SpendingRefused
+from ..db import new_id, transaction
+from ..desk.approvals import ApprovalRefused
+from ..desk.offers import best_offers
+from ..memory import find_or_add
+from ..money import rupees_to_paise
+from ..planner.files import MAX_BYTES, FileProblem, read_suppliers
+from ..planner.plan import PlanFailed, TaskCard, make_plan, mentions_price
+from ..reporter.report import closest_offer
+from ..speech import MAX_LISTEN_SECONDS
+from ..suppliers.brain import LANGUAGE_CODES
+from .deps import Config, Database, local_only
+
+router = APIRouter(prefix="/api", dependencies=[Depends(local_only)])
+
+REPORT_VOICES = {"Hindi": "simran_hi_assistant", "English": "simran_en_customer"}
+MAX_AUDIO_BYTES = 5 * 1024 * 1024
+
+
+def manager(request: Request) -> ConversationManager:
+    return request.app.state.manager
+
+
+Manager = Annotated[ConversationManager, Depends(manager)]
+
+
+def sarvam(request: Request) -> Any:
+    """The model and speech wrappers, if a key is set."""
+    if request.app.state.llm is None:
+        raise HTTPException(409, "Set SARVAM_API_KEY in .env, then restart the server.")
+    return request.app.state
+
+
+Sarvam = Annotated[Any, Depends(sarvam)]
+
+
+class Words(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class Supplier(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    language: Literal["Hindi", "English"] | None = None
+
+
+class NewTask(BaseModel):
+    user_name: str = Field(min_length=1, max_length=80)
+    user_language: Literal["Hindi", "English"]
+    item: str = Field(min_length=1, max_length=100)
+    quantity: int = Field(gt=0, le=1_000_000)
+    needed_by: date
+    max_price_rupees: str
+    shareable_facts: list[Annotated[str, Field(max_length=200)]] = Field(default=[], max_length=10)
+    suppliers: list[Supplier] = Field(min_length=1, max_length=MAX_AT_ONCE)
+
+
+class Start(BaseModel):
+    session_type: Literal["text", "voice"] = "text"
+
+
+def found(row: sqlite3.Row | None) -> sqlite3.Row:
+    if row is None:
+        raise HTTPException(404, "Not found.")
+    return row
+
+
+@router.post("/speech")
+def listen(
+    state: Sarvam, audio: Annotated[UploadFile, File()], seconds: Annotated[float, Form()]
+) -> dict[str, str | None]:
+    if not 0 < seconds <= MAX_LISTEN_SECONDS:
+        raise HTTPException(422, f"Speak for at most {MAX_LISTEN_SECONDS} seconds.")
+    sound = audio.file.read(MAX_AUDIO_BYTES + 1)
+    if len(sound) > MAX_AUDIO_BYTES:
+        raise HTTPException(413, "The recording is too large.")
+    try:
+        heard = state.speech.listen(sound, audio.filename or "task.webm", seconds)
+    except SpendingRefused as refused:
+        raise HTTPException(402, str(refused)) from None
+    return {"text": heard.text, "language_code": heard.language_code}
+
+
+@router.post("/files")
+def read_file(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+    try:
+        rows = read_suppliers(file.filename or "", file.file.read(MAX_BYTES + 1))
+    except FileProblem as problem:
+        raise HTTPException(422, str(problem)) from None
+    return {
+        "suppliers": [{"name": row.name, "language": row.language} for row in rows[:MAX_AT_ONCE]],
+        "left_out": max(0, len(rows) - MAX_AT_ONCE),
+    }
+
+
+@router.post("/plan")
+def plan(words: Words, state: Sarvam) -> TaskCard:
+    try:
+        return make_plan(state.llm, words.text, now().astimezone(INDIA).date())
+    except SpendingRefused as refused:
+        raise HTTPException(402, str(refused)) from None
+    except PlanFailed as failed:
+        raise HTTPException(422, str(failed)) from None
+
+
+@router.post("/tasks")
+def create_task(task: NewTask, db: Database) -> dict[str, str]:
+    limit = rupees_to_paise(task.max_price_rupees)
+    if limit is None:
+        raise HTTPException(422, "The highest price is not a clear amount.")
+    shared = [task.item, task.user_name, *task.shareable_facts]
+    shared += [supplier.name for supplier in task.suppliers]
+    if any(mentions_price(text, limit) for text in shared):
+        raise HTTPException(422, "Suppliers would hear your highest price. Remove it.")
+    names = {supplier.name.strip().lower() for supplier in task.suppliers}
+    if len(names) != len(task.suppliers) or "" in names:
+        raise HTTPException(422, "Each supplier needs a different name.")
+    task_id = new_id("task")
+    with transaction(db):
+        db.execute(
+            "INSERT INTO tasks VALUES (?, 'AwaitingPlanApproval', ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                task_id,
+                task.user_name,
+                task.user_language,
+                task.item,
+                task.quantity,
+                task.needed_by.isoformat(),
+                limit,
+                json.dumps(task.shareable_facts),
+                to_text(now()),
+            ),
+        )
+        for position, supplier in enumerate(task.suppliers, start=1):
+            contact = find_or_add(db, supplier.name.strip(), supplier.language)
+            db.execute(
+                "INSERT INTO task_contacts VALUES (?, ?, ?, ?)",
+                (task_id, contact, position, f"supplier_{position}"),
+            )
+    return {"id": task_id}
+
+
+@router.post("/tasks/{task_id}/approve-plan")
+def approve_plan(task_id: str, start: Start, manager: Manager) -> dict[str, bool]:
+    try:
+        manager.start_quotes(task_id, start.session_type)
+    except NotPossible as problem:
+        raise HTTPException(409, str(problem)) from None
+    return {"ok": True}
+
+
+@router.post("/offers/{offer_id}/approve")
+def approve(offer_id: str, manager: Manager) -> dict[str, str]:
+    try:
+        return {"conversation_id": manager.confirm_offer(offer_id)}
+    except (NotPossible, ApprovalRefused) as problem:
+        raise HTTPException(409, str(problem)) from None
+
+
+@router.post("/tasks/{task_id}/cancel")
+def cancel(task_id: str, manager: Manager) -> dict[str, bool]:
+    try:
+        manager.cancel(task_id)
+    except NotPossible as problem:
+        raise HTTPException(409, str(problem)) from None
+    return {"ok": True}
+
+
+@router.get("/tasks/{task_id}")
+def show_task(task_id: str, db: Database, manager: Manager) -> dict[str, Any]:
+    task = found(db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone())
+    good = [row["id"] for row in best_offers(db, task_id)]
+    closest = None if good else closest_offer(db, task_id)
+    conversations = []
+    for row in db.execute(
+        "SELECT conversations.*, contacts.name, contacts.best_time FROM conversations"
+        " JOIN contacts ON contacts.id = conversations.contact_id WHERE task_id = ?"
+        " ORDER BY conversations.started_at, conversations.rowid",
+        (task_id,),
+    ).fetchall():
+        conversations.append(show_conversation(db, manager, row))
+    report = db.execute("SELECT text FROM reports WHERE task_id = ?", (task_id,)).fetchone()
+    return {
+        "id": task_id,
+        "state": task["state"],
+        "item": task["item"],
+        "quantity": task["quantity"],
+        "needed_by": task["needed_by"],
+        "max_price_paise": task["max_price_paise"],
+        "user_language": task["user_language"],
+        "conversations": conversations,
+        "good_offers": good,
+        "closest_offer": closest["id"] if closest else None,
+        "report": report["text"] if report else None,
+    }
+
+
+def show_conversation(
+    db: sqlite3.Connection, manager: ConversationManager, row: sqlite3.Row
+) -> dict[str, Any]:
+    turns = manager.turns_now(row["id"])
+    if turns is None:
+        said = [
+            dict(turn)
+            for turn in db.execute(
+                "SELECT speaker, language, heard_text, interrupted FROM turns"
+                " WHERE conversation_id = ? ORDER BY start_ms, rowid",
+                (row["id"],),
+            )
+        ]
+    elif row["outcome"] == "recording_refused":
+        said = []
+    else:
+        said = [
+            {
+                "speaker": turn.speaker,
+                "language": turn.language,
+                "heard_text": turn.heard_text,
+                "interrupted": turn.interrupted,
+            }
+            for turn in turns
+        ]
+    offer = db.execute(
+        "SELECT id, price_paise, quantity, delivery_date, confirmed, final, original_words"
+        " FROM offers WHERE conversation_id = ? AND valid = 1",
+        (row["id"],),
+    ).fetchone()
+    moves = db.execute(
+        "SELECT move, rival_price_paise FROM desk_moves WHERE conversation_id = ?"
+        " ORDER BY created_at",
+        (row["id"],),
+    ).fetchall()
+    wants_person = db.execute(
+        "SELECT reason FROM human_requests WHERE conversation_id = ?", (row["id"],)
+    ).fetchone()
+    return {
+        "id": row["id"],
+        "supplier": row["name"],
+        "kind": row["kind"],
+        "state": row["state"],
+        "outcome": row["outcome"],
+        "best_time": row["best_time"] if row["outcome"] == "busy" else None,
+        "wants_person": wants_person["reason"] if wants_person else None,
+        "has_recording": row["recording_path"] is not None,
+        "problem": manager.problems.get(row["id"]),
+        "turns": said,
+        "offer": dict(offer) if offer else None,
+        "moves": [dict(move) for move in moves],
+    }
+
+
+@router.get("/conversations/{conversation_id}/recording")
+def recording(conversation_id: str, db: Database, config: Config) -> FileResponse:
+    row = found(
+        db.execute(
+            "SELECT recording_path FROM conversations WHERE id = ? AND recording_path IS NOT NULL",
+            (conversation_id,),
+        ).fetchone()
+    )
+    path = config.data_path / row["recording_path"]
+    if not path.is_file():
+        raise HTTPException(404, "Not found.")
+    return FileResponse(path, media_type="audio/wav")
+
+
+@router.post("/tasks/{task_id}/speak")
+def speak_report(task_id: str, db: Database, state: Sarvam) -> Response:
+    """Read the report aloud with Bulbul. The sound is kept, so repeats are free."""
+    row = found(db.execute("SELECT * FROM reports WHERE task_id = ?", (task_id,)).fetchone())
+    kept = state.settings.data_path / "reports" / f"{task_id}.wav"
+    if not kept.exists():
+        try:
+            sound = state.speech.speak(
+                row["text"],
+                language_code=LANGUAGE_CODES[row["language"]],
+                speaker=REPORT_VOICES[row["language"]],
+            )
+        except SpendingRefused as refused:
+            raise HTTPException(402, str(refused)) from None
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_bytes(sound)
+    return Response(kept.read_bytes(), media_type="audio/wav")

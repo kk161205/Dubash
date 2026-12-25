@@ -1,0 +1,100 @@
+export type Language = "Hindi" | "English";
+export type Supplier = { name: string; language: Language | null };
+export type Plan = {
+  item: string | null;
+  quantity: number | null;
+  needed_by: string | null;
+  max_price_rupees: string | null;
+  user_language: Language;
+  shareable_facts: string[];
+  missing: string[];
+};
+export type Turn = {
+  speaker: "dubash" | "supplier";
+  language: string | null;
+  heard_text: string;
+  interrupted: boolean | number;
+};
+export type Offer = {
+  id: string;
+  price_paise: number | null;
+  quantity: number | null;
+  delivery_date: string | null;
+  confirmed: number;
+  final: number;
+};
+export type Conversation = {
+  id: string;
+  supplier: string;
+  kind: "quote" | "confirm";
+  state: "live" | "finished" | "interrupted";
+  outcome: string | null;
+  best_time: string | null;
+  wants_person: string | null;
+  has_recording: boolean;
+  problem: string | null;
+  turns: Turn[];
+  offer: Offer | null;
+  moves: { move: string; rival_price_paise: number | null }[];
+};
+export type Task = {
+  id: string;
+  state: string;
+  item: string;
+  quantity: number;
+  needed_by: string;
+  max_price_paise: number;
+  user_language: Language;
+  conversations: Conversation[];
+  good_offers: string[];
+  closest_offer: string | null;
+  report: string | null;
+};
+export type Status = {
+  sarvam_key_set: boolean;
+  voice_agent_set: boolean;
+  live_voice_enabled: boolean;
+};
+export type Credits = {
+  spent_today_paise: number;
+  budget_paise: number;
+  spent_total_paise: number;
+  total_budget_paise: number;
+};
+
+export async function call(path: string, body?: unknown): Promise<Response> {
+  const form = body instanceof FormData;
+  const reply = await fetch(`/api${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: body === undefined || form ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined || form ? body : JSON.stringify(body),
+  }).catch(() => {
+    throw new Error("The Dubash server is not answering. Start it, then try again.");
+  });
+  if (reply.ok) return reply;
+  const detail = (await reply.json().catch(() => ({}))).detail;
+  throw new Error(
+    typeof detail === "string"
+      ? detail
+      : reply.status === 422
+        ? "Some details are missing or not valid."
+        : `The server answered ${reply.status}.`,
+  );
+}
+
+export const read = async <T,>(path: string, body?: unknown): Promise<T> =>
+  (await call(path, body)).json();
+
+export const rupees = (paise: number) =>
+  (paise / 100).toLocaleString("en-IN", {
+    style: "currency",
+    currency: "INR",
+    minimumFractionDigits: paise % 100 ? 2 : 0,
+  });
+
+export const day = (date: string) =>
+  new Date(`${date}T00:00`).toLocaleDateString("en-IN", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });

@@ -4,6 +4,7 @@ It checks manners, bargaining and safety. It does not prove that the voice versi
 """
 
 import json
+import threading
 from typing import Any, Protocol
 
 from fastapi import HTTPException
@@ -12,12 +13,11 @@ from pydantic import ValidationError
 from ..api.tools import run_tool
 from ..config import ROOT, Settings
 from ..db import connect
-from ..desk.brief import AgentBrief, build_brief
+from ..desk.brief import AgentBrief, ConfirmBrief, build_brief, build_confirm_brief
 from ..suppliers.brain import SupplierBrain
 from .store import Turn, language_of, outcome_of, save_conversation
 
-PROMPT_FILE = ROOT / "agent" / "system_prompt.md"
-TOOLS_FILE = ROOT / "agent" / "tools.json"
+AGENT = ROOT / "agent"
 MAX_TOOL_ROUNDS = 5
 # Average speaking speed, used to give the turns believable times.
 MS_PER_CHARACTER = 70
@@ -27,28 +27,39 @@ class Talker(Protocol):
     def chat(self, messages: list[dict[str, Any]], **options: Any) -> Any: ...
 
 
-def agent_prompt(brief: AgentBrief) -> str:
-    text = PROMPT_FILE.read_text(encoding="utf-8")
+def agent_prompt(brief: AgentBrief | ConfirmBrief) -> str:
+    name = "confirm_prompt.md" if isinstance(brief, ConfirmBrief) else "system_prompt.md"
+    text = (AGENT / name).read_text(encoding="utf-8")
     for name, value in brief.as_variables().items():
         text = text.replace("{{" + name + "}}", str(value))
     return text
 
 
-def agent_tools() -> list[dict[str, Any]]:
-    tools = json.loads(TOOLS_FILE.read_text(encoding="utf-8"))
+def agent_tools(confirming: bool = False) -> list[dict[str, Any]]:
+    name = "confirm_tools.json" if confirming else "tools.json"
+    tools = json.loads((AGENT / name).read_text(encoding="utf-8"))
     return [{"type": "function", "function": tool} for tool in tools]
 
 
 class TextSession:
     def __init__(
-        self, settings: Settings, llm: Talker, brain: SupplierBrain, conversation_id: str
+        self,
+        settings: Settings,
+        llm: Talker,
+        brain: SupplierBrain,
+        conversation_id: str,
+        *,
+        confirming: bool = False,
+        stop: threading.Event | None = None,
     ) -> None:
         self._settings = settings
         self._llm = llm
         self._brain = brain
         self._id = conversation_id
         self._messages: list[dict[str, Any]] = []
-        self._tools = agent_tools()
+        self._confirming = confirming
+        self._stop = stop or threading.Event()
+        self._tools = agent_tools(confirming)
         self._clock_ms = 0
         self._tool_calls = 0
         self.turns: list[Turn] = []
@@ -56,7 +67,8 @@ class TextSession:
     def run(self) -> None:
         db = connect(self._settings.database_path)
         try:
-            brief = build_brief(db, self._id)
+            build = build_confirm_brief if self._confirming else build_brief
+            brief = build(db, self._id)
         finally:
             db.close()
         self._messages = [
@@ -65,7 +77,7 @@ class TextSession:
         ]
         ended_well = False
         try:
-            while True:
+            while not self._stop.is_set():
                 said = self._dubash()
                 self._add_turn("dubash", said, language_of(said))
                 if outcome_of(self._settings, self._id):
@@ -77,7 +89,7 @@ class TextSession:
                     last = self._dubash()
                     self._add_turn("dubash", last, language_of(last))
                     break
-            ended_well = True
+            ended_well = not self._stop.is_set()
         finally:
             save_conversation(self._settings, self._id, self.turns, ended_well=ended_well)
 

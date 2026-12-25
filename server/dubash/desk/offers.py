@@ -1,7 +1,7 @@
 """Saves what a supplier says and answers with one move."""
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 from ..clock import now, to_text
@@ -143,6 +143,9 @@ def record_offer(
 ) -> DeskReply:
     """Call inside a transaction, so two suppliers cannot change the picture midway."""
     limits = load_limits(db, conversation["task_id"])
+    if heard.quantity is not None and heard.quantity > limits.quantity:
+        # "I have 200" means enough for this order. The repeat asks about the order itself.
+        heard = replace(heard, quantity=limits.quantity)
     offer_id, offer = _save(db, conversation["id"], heard, original_words)
     talk = Talk(
         conversation["terms_asks"], conversation["price_asks"], conversation["lowest_rival_told"]

@@ -3,6 +3,7 @@
 import asyncio
 import io
 import logging
+import threading
 import wave
 from collections.abc import Callable
 from typing import Any
@@ -77,6 +78,7 @@ class VoiceSession:
         speaker: str,
         conversation_id: str,
         make_agent: Callable[..., Any] = AsyncSamvaadAgent,
+        stop: threading.Event | None = None,
     ) -> None:
         self._settings = settings
         self._guard = guard
@@ -85,6 +87,7 @@ class VoiceSession:
         self._speaker = speaker
         self._id = conversation_id
         self._make_agent = make_agent
+        self._stop = stop or threading.Event()
         self._recording = settings.data_path / "recordings" / f"{conversation_id}.wav"
         self._words: list[str] = []
         self._turns: list[Turn] = []
@@ -148,17 +151,22 @@ class VoiceSession:
         supplier = asyncio.create_task(self._supplier())
         interrupter = asyncio.create_task(self._interrupter())
         dropped = asyncio.create_task(agent.wait_for_disconnect())
+        stopped = asyncio.create_task(self._wait_for_stop())
         try:
-            await asyncio.wait({supplier, dropped}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait({supplier, dropped, stopped}, return_when=asyncio.FIRST_COMPLETED)
             if supplier.done():
                 supplier.result()
                 return True
             return outcome_of(self._settings, self._id) is not None
         finally:
-            tasks = (supplier, interrupter, dropped)
+            tasks = (supplier, interrupter, dropped, stopped)
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _wait_for_stop(self) -> None:
+        while not self._stop.is_set():
+            await asyncio.sleep(0.2)
 
     async def _supplier(self) -> None:
         while True:
@@ -235,6 +243,18 @@ class VoiceSession:
         await self.bridge.stop()
 
     def _save(self, interaction_id: str | None, ended_well: bool) -> None:
+        save_conversation(
+            self._settings,
+            self._id,
+            self.turns,
+            ended_well=ended_well,
+            interaction_id=interaction_id,
+            recording=self._recording,
+        )
+
+    @property
+    def turns(self) -> list[Turn]:
+        """Everything said so far, in order."""
         supplier_turns = [
             Turn(
                 speaker="supplier",
@@ -245,14 +265,7 @@ class VoiceSession:
                 end_ms=spoken.end_ms,
                 interrupted=spoken.cut,
             )
-            for spoken, text, language in self._spoken
+            for spoken, text, language in list(self._spoken)
             if spoken.start_ms is not None
         ]
-        save_conversation(
-            self._settings,
-            self._id,
-            sorted([*self._turns, *supplier_turns], key=lambda turn: turn.start_ms),
-            ended_well=ended_well,
-            interaction_id=interaction_id,
-            recording=self._recording,
-        )
+        return sorted([*self._turns, *supplier_turns], key=lambda turn: turn.start_ms)

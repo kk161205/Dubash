@@ -1,0 +1,289 @@
+"""The user's side: request, plan, conversations, report and both approvals."""
+
+import io
+import json
+import threading
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from openpyxl import Workbook
+
+from dubash.conversations.manager import ConversationManager
+from dubash.db import new_id
+from dubash.main import create_app
+from dubash.memory import find_or_add, remember
+from dubash.planner.files import FileProblem, read_suppliers
+from dubash.planner.plan import PlanFailed, make_plan
+from dubash.reporter.report import gather_facts, write_report
+
+TODAY = date(2026, 12, 25)
+READ = {
+    "item": "plastic chairs",
+    "quantity": 50,
+    "needed_by": "2027-01-01",
+    "max_price_rupees": 700,
+    "user_language": "Hindi",
+    "shareable_facts": ["Deliver to the shop", "The budget is 700"],
+}
+
+
+def reply(text, **calls):
+    return SimpleNamespace(
+        content=text,
+        tool_calls=[
+            SimpleNamespace(
+                id=name, function=SimpleNamespace(name=name, arguments=json.dumps(values))
+            )
+            for name, values in calls.items()
+        ],
+    )
+
+
+class Scripted:
+    """Plays every part. Dubash takes the first price and repeats it."""
+
+    def __init__(self, price=680, confirm_price=680):
+        self.price, self.confirm_price = price, confirm_price
+        self.lock = threading.Lock()
+        self.active = self.most_active = 0
+        self.gate = None
+
+    def answer(self, messages, **options):
+        system = messages[0]["content"]
+        if system.startswith("Read a buying request"):
+            return json.dumps(READ)
+        if system.startswith("You are Dubash, a humble"):
+            return "No numbers here."
+        return json.dumps({"say": "जी", "asked": "other", "rival_rupees": None, "goodbye": False})
+
+    def chat(self, messages, **options):
+        if self.gate:
+            with self.lock:
+                self.active += 1
+                self.most_active = max(self.most_active, self.active)
+            self.gate.wait(5)
+            with self.lock:
+                self.active -= 1
+        confirming = "has approved their offer" in messages[0]["content"]
+        done = [m["tool_calls"][0]["id"] for m in messages if m.get("tool_calls")]
+        spoken = sum(m["role"] == "user" for m in messages)
+        terms = {"quantity": 50, "delivery_date": "2026-12-30"}
+        if spoken == 1:
+            return reply("Namaste, I am an AI and this is recorded.")
+        if confirming:
+            if not done:
+                return reply(None, confirm_terms={**terms, "price_rupees": self.confirm_price})
+        elif len(done) < 2:
+            if len(done) == spoken - 1:
+                return reply("Is that right?")
+            offer = {**terms, "price_rupees": self.price, "confirmed": bool(done), "final": True}
+            return reply(None, record_offer=offer)
+        if "finish_conversation" in done:
+            return reply("Thank you.")
+        return reply(None, finish_conversation={"outcome": "offer"})
+
+
+CARD = {
+    "user_name": "Asha",
+    "user_language": "English",
+    "item": "plastic chairs",
+    "quantity": 50,
+    "needed_by": "2027-01-01",
+    "max_price_rupees": "700",
+    "suppliers": [{"name": f"Shop {letter}", "language": "Hindi"} for letter in "ABCD"],
+}
+
+
+@pytest.fixture
+def web(settings, db):
+    app = create_app(settings)
+    llm = Scripted()
+    app.state.llm, app.state.speech = llm, object()
+    app.state.manager = ConversationManager(
+        settings, app.state.guard, llm, object(), head_start_seconds=0.1, today=lambda: TODAY
+    )
+    with TestClient(app, "http://localhost") as client:
+        client.llm, client.manager = llm, app.state.manager
+        yield client
+
+
+def start(web, card=CARD) -> str:
+    task = web.post("/api/tasks", json=card).json()["id"]
+    assert web.post(f"/api/tasks/{task}/approve-plan", json={}).status_code == 200
+    return task
+
+
+def test_from_request_to_agreed_deal(web, db):
+    plan = web.post("/api/plan", json={"text": "50 chairs, 700 tak"}).json()
+    assert plan["max_price_rupees"] == "700" and plan["missing"] == []
+    assert plan["shareable_facts"] == ["Deliver to the shop"]
+
+    task = start(web)
+    web.manager.wait(task)
+    seen = web.get(f"/api/tasks/{task}").json()
+    assert seen["state"] == "AwaitingDealApproval"
+    assert [c["outcome"] for c in seen["conversations"]] == ["offer"] * 4
+    assert len(seen["good_offers"]) == 4
+    # The model's report had no price, so the plain one replaced it.
+    assert "₹680" in seen["report"]
+    assert db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0
+
+    offer = seen["good_offers"][0]
+    assert web.post(f"/api/offers/{offer}/approve").status_code == 200
+    web.manager.wait(task)
+    assert web.get(f"/api/tasks/{task}").json()["state"] == "Agreed"
+    assert web.post(f"/api/offers/{offer}/approve").status_code == 409
+
+
+def test_changed_terms_return_to_the_user(web):
+    web.llm.confirm_price = 690
+    task = start(web)
+    web.manager.wait(task)
+    offer = web.get(f"/api/tasks/{task}").json()["good_offers"][0]
+    web.post(f"/api/offers/{offer}/approve")
+    web.manager.wait(task)
+    seen = web.get(f"/api/tasks/{task}").json()
+    assert seen["state"] == "AwaitingDealApproval" and offer not in seen["good_offers"]
+
+
+def test_too_expensive_is_not_a_good_offer(web):
+    web.llm.price = 720
+    task = start(web)
+    web.manager.wait(task)
+    seen = web.get(f"/api/tasks/{task}").json()
+    assert seen["state"] == "NoGoodOffer" and seen["good_offers"] == []
+    assert seen["closest_offer"]
+    assert web.post(f"/api/offers/{seen['closest_offer']}/approve").status_code == 409
+
+
+def test_four_run_together_and_cancel_stops_them(web):
+    web.llm.gate = threading.Event()
+    task = start(web)
+    for _ in range(100):
+        if web.llm.most_active == 4:
+            break
+        threading.Event().wait(0.05)
+    assert web.llm.most_active == 4
+    assert web.post(f"/api/tasks/{task}/cancel").status_code == 200
+    web.llm.gate.set()
+    web.manager.wait(task)
+    seen = web.get(f"/api/tasks/{task}").json()
+    assert seen["state"] == "Cancelled" and seen["report"] is None
+    assert {c["state"] for c in seen["conversations"]} == {"interrupted"}
+
+
+def test_one_failure_does_not_stop_the_others(web, monkeypatch):
+    from dubash.conversations import manager
+
+    real = manager.load_card
+    monkeypatch.setattr(
+        manager, "load_card", lambda name: real("missing" if name == "supplier_1" else name)
+    )
+    task = start(web)
+    web.manager.wait(task)
+    seen = web.get(f"/api/tasks/{task}").json()
+    assert seen["conversations"][0]["problem"] and len(seen["good_offers"]) == 3
+
+
+def test_refused_requests(web, api):
+    assert web.post("/api/tasks/none/approve-plan", json={}).status_code == 409
+    for change in (
+        {"max_price_rupees": "about 700"},
+        {"shareable_facts": ["My limit is ₹700"]},
+        {"suppliers": [{"name": "Shop"}, {"name": " shop"}]},
+        {"suppliers": []},
+        {"quantity": 0},
+    ):
+        assert web.post("/api/tasks", json={**CARD, **change}).status_code == 422, change
+    task = web.post("/api/tasks", json=CARD).json()["id"]
+    voice = web.post(f"/api/tasks/{task}/approve-plan", json={"session_type": "voice"})
+    assert voice.status_code == 409 and "Live voice is off" in voice.json()["detail"]
+    # Without a key nothing starts, and the task is unchanged.
+    assert api.post(f"/api/tasks/{task}/approve-plan", json={}).status_code == 409
+    assert web.get(f"/api/tasks/{task}").json()["state"] == "AwaitingPlanApproval"
+
+
+def test_only_this_computer_reaches_the_web_endpoints(web):
+    for headers in ({"Host": "abc.trycloudflare.com"}, {"Origin": "https://evil.example"}):
+        assert web.get("/api/health", headers=headers).status_code == 403
+        assert web.post("/api/plan", json={"text": "x"}, headers=headers).status_code == 403
+    assert web.get("/api/health", headers={"Origin": "http://localhost:5173"}).status_code == 200
+
+
+def test_restart_leaves_nothing_running(settings, db, task, new_talk):
+    new_talk("Shop")
+    ConversationManager(settings, None, None, None).recover()
+    assert db.execute("SELECT state FROM conversations").fetchone()[0] == "interrupted"
+    assert db.execute("SELECT state FROM tasks").fetchone()[0] == "NoGoodOffer"
+
+
+def excel(*rows) -> bytes:
+    book = Workbook()
+    for row in rows:
+        book.active.append(row)
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+def test_reads_supplier_files(web):
+    content = excel(
+        ["My list"],
+        ["No", "Supplier Name", "Language"],
+        [1, "Shop A", "hindi"],
+        [2, None],
+        [3, "B"],
+    )
+    rows = read_suppliers("list.XLSX", content)
+    assert [(row.name, row.language) for row in rows] == [("Shop A", "Hindi"), ("B", None)]
+    assert read_suppliers("a.csv", "नाम\nराम\n".encode())[0].name == "राम"
+    for name, bad in (("a.xlsx", b"junk"), ("a.csv", b"x\n1"), ("a.pdf", b""), ("a.csv", b"name")):
+        with pytest.raises(FileProblem):
+            read_suppliers(name, bad)
+    got = web.post("/api/files", files={"file": ("list.xlsx", content)}).json()
+    assert got["left_out"] == 0 and len(got["suppliers"]) == 2
+
+
+def test_planner_never_guesses():
+    class Model:
+        def __init__(self, text):
+            self.text = text
+
+        def answer(self, messages, **options):
+            return self.text
+
+    late = {**READ, "needed_by": "2020-01-01", "quantity": None, "max_price_rupees": None}
+    card = make_plan(Model(json.dumps(late)), "chairs", TODAY)
+    assert card.missing == ["quantity", "needed_by", "max_price_rupees"]
+    with pytest.raises(PlanFailed):
+        make_plan(Model("not json"), "chairs", TODAY)
+
+
+def test_report_must_have_the_real_price(db, task, new_talk, confirmed_offer):
+    confirmed_offer(new_talk("Shop A"), 650)
+    facts = gather_facts(db, task)
+
+    class Model:
+        def answer(self, messages, **options):
+            return self.text
+
+    model = Model()
+    model.text = "Shop A gave ₹600."
+    assert "₹650" in write_report(model, facts, "English")
+    model.text = "Shop A gave ₹650. Shall I go ahead?"
+    assert write_report(model, facts, "English") == model.text
+
+
+def test_memory_learns_the_language(db, new_talk):
+    talk = new_talk("Shop A")
+    db.execute(
+        "INSERT INTO turns (id, conversation_id, speaker, language, text, heard_text,"
+        " start_ms, end_ms, interrupted) VALUES (?, ?, 'supplier', 'English', 'Hi', 'Hi', 0, 1, 0)",
+        (new_id("turn"), talk),
+    )
+    remember(db, talk)
+    contact = find_or_add(db, "shop a", "Hindi")
+    row = db.execute("SELECT * FROM contacts WHERE id = ?", (contact,)).fetchone()
+    assert row["preferred_language"] == "English" and row["last_spoken_at"]

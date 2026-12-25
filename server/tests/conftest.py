@@ -51,7 +51,9 @@ def db(settings: Settings):
 
 @pytest.fixture
 def api(settings: Settings, db: sqlite3.Connection):
-    with TestClient(create_app(settings), headers={"X-Dubash-Secret": SECRET}) as client:
+    with TestClient(
+        create_app(settings), "http://localhost", headers={"X-Dubash-Secret": SECRET}
+    ) as client:
         yield client
 
 

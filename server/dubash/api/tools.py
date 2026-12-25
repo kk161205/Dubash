@@ -246,4 +246,6 @@ def run_tool(name: str, values: Reply, db: sqlite3.Connection, config: Settings)
         return request_human(RequestHuman.model_validate(values), db)
     if name == "finish_conversation":
         return finish_conversation(FinishConversation.model_validate(values), db, config)
+    if name == "confirm_terms":
+        return confirm(ConfirmTerms.model_validate(values), db)
     raise HTTPException(404, "There is no such tool.")

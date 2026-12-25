@@ -30,6 +30,45 @@ class AgentBrief:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class ConfirmBrief:
+    """The approved terms, for a confirming conversation."""
+
+    conversation_id: str
+    user_name: str
+    supplier_name: str
+    start_language: str
+    item: str
+    quantity: int
+    price_rupees: str
+    needed_by: str
+
+    def as_variables(self) -> dict[str, str | int]:
+        return asdict(self)
+
+
+def build_confirm_brief(db: sqlite3.Connection, conversation_id: str) -> ConfirmBrief:
+    row = db.execute(
+        "SELECT tasks.user_name, tasks.item, contacts.name, contacts.preferred_language,"
+        " offers.price_paise, offers.quantity, offers.delivery_date"
+        " FROM conversations JOIN tasks ON tasks.id = conversations.task_id"
+        " JOIN contacts ON contacts.id = conversations.contact_id"
+        " JOIN approvals ON approvals.id = conversations.approval_id"
+        " JOIN offers ON offers.id = approvals.offer_id WHERE conversations.id = ?",
+        (conversation_id,),
+    ).fetchone()
+    return ConfirmBrief(
+        conversation_id=conversation_id,
+        user_name=row["user_name"],
+        supplier_name=row["name"],
+        start_language=row["preferred_language"] or "Hindi",
+        item=row["item"],
+        quantity=row["quantity"],
+        price_rupees=format_rupees(row["price_paise"]),
+        needed_by=row["delivery_date"],
+    )
+
+
 def build_brief(db: sqlite3.Connection, conversation_id: str) -> AgentBrief:
     row = db.execute(
         "SELECT tasks.*, contacts.name, contacts.preferred_language, contacts.last_price_paise"

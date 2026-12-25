@@ -1,0 +1,26 @@
+[
+  {
+    "name": "confirm_terms",
+    "description": "Check the terms the supplier stands by now. Call it once, after they answer.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "price_rupees": { "type": "number", "description": "Price for one piece in rupees." },
+        "quantity": { "type": "integer", "description": "Number of pieces." },
+        "delivery_date": { "type": "string", "description": "Delivery date as YYYY-MM-DD." }
+      },
+      "required": ["price_rupees", "quantity", "delivery_date"]
+    }
+  },
+  {
+    "name": "finish_conversation",
+    "description": "Call once at the end, together with your goodbye.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "outcome": { "type": "string", "enum": ["offer", "no_offer", "recording_refused"] }
+      },
+      "required": ["outcome"]
+    }
+  }
+]

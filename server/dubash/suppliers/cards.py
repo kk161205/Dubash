@@ -99,6 +99,9 @@ class PriceBook:
     def is_final(self) -> bool:
         return self.current == self._lowest
 
+    def stand_by(self, paise: int) -> None:
+        self.current = self._lowest = paise
+
     def hear_rival(self, paise: int) -> None:
         pricing = self._pricing
         below = pricing.rival_must_be_below or pricing.opening

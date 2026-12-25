@@ -1,10 +1,10 @@
 """Health and spending."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from .deps import Config, Guard
+from .deps import Config, Guard, local_only
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", dependencies=[Depends(local_only)])
 
 
 @router.get("/health")

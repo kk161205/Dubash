@@ -1,63 +1,60 @@
-import { useEffect, useState } from "react";
-
-type Status = {
-  sarvam_key_set: boolean;
-  voice_agent_set: boolean;
-  live_voice_enabled: boolean;
-};
-type Credits = {
-  spent_today_paise: number;
-  budget_paise: number;
-  spent_total_paise: number;
-  total_budget_paise: number;
-};
-
-async function load<T>(path: string): Promise<T> {
-  const reply = await fetch(path);
-  if (!reply.ok) throw new Error(`The server answered ${reply.status}`);
-  return reply.json();
-}
-
-const rupees = (paise: number) =>
-  (paise / 100).toLocaleString("en-IN", { style: "currency", currency: "INR" });
+import { useCallback, useEffect, useState } from "react";
+import { read, rupees, type Credits, type Status } from "./api";
+import { Request } from "./Request";
+import { TaskView } from "./TaskView";
 
 export function App() {
+  const [task, setTask] = useState(location.hash.slice(1));
   const [status, setStatus] = useState<Status>();
   const [credits, setCredits] = useState<Credits>();
-  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  const run = useCallback((work: () => Promise<void>) => {
+    setBusy(true);
+    setProblem("");
+    work()
+      .catch((error: Error) => setProblem(error.message))
+      .finally(() => setBusy(false));
+  }, []);
+  const open = (id: string) => {
+    history.replaceState(null, "", id ? `#${id}` : location.pathname);
+    setProblem("");
+    setTask(id);
+  };
 
   useEffect(() => {
-    Promise.all([load<Status>("/api/health"), load<Credits>("/api/credits")])
+    if (busy) return;
+    Promise.all([read<Status>("/health"), read<Credits>("/credits")])
       .then(([newStatus, newCredits]) => {
         setStatus(newStatus);
         setCredits(newCredits);
       })
-      .catch(() => setFailed(true));
-  }, []);
+      .catch((error: Error) => setProblem(error.message));
+  }, [busy, task]);
 
   return (
     <main>
-      <h1>Dubash</h1>
-      <p>You say it once. Dubash makes the call.</p>
-      {failed && <p role="alert">The Dubash server is not answering. Start it, then reload.</p>}
-      {status && credits && (
-        <dl>
-          <dt>Sarvam key</dt>
-          <dd>{status.sarvam_key_set ? "Found" : "Missing"}</dd>
-          <dt>Voice agent</dt>
-          <dd>{status.voice_agent_set ? "Set up" : "Not set up yet"}</dd>
-          <dt>Live voice</dt>
-          <dd>{status.live_voice_enabled ? "On, uses credits" : "Off"}</dd>
-          <dt>Estimated spending today</dt>
-          <dd>
-            {rupees(credits.spent_today_paise)} of {rupees(credits.budget_paise)}
-          </dd>
-          <dt>Estimated spending in all</dt>
-          <dd>
-            {rupees(credits.spent_total_paise)} of {rupees(credits.total_budget_paise)}
-          </dd>
-        </dl>
+      <header className="top">
+        <h1>
+          Dubash <span lang="hi">दो भाषा</span>
+        </h1>
+        <p>You say it once. Dubash does the talking.</p>
+      </header>
+      {problem && <p role="alert">{problem}</p>}
+      {status && !status.sarvam_key_set && (
+        <p role="alert">Set SARVAM_API_KEY in .env, then restart the server.</p>
       )}
+      {task ? (
+        <TaskView key={task} id={task} busy={busy} run={run} leave={() => open("")} />
+      ) : (
+        <Request busy={busy} run={run} open={open} />
+      )}
+      <footer>
+        {busy && <span role="status">Working… </span>}
+        {credits &&
+          `Estimated spending: ${rupees(credits.spent_today_paise)} of ${rupees(credits.budget_paise)} today, ${rupees(credits.spent_total_paise)} of ${rupees(credits.total_budget_paise)} in all.`}
+      </footer>
     </main>
   );
 }

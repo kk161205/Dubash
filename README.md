@@ -6,7 +6,7 @@ Dubash is a multilingual AI assistant that talks to other people for you. You gi
 
 The name comes from *do bhasha*: two languages.
 
-> **Status: early build.** The bargaining rules, approvals and spending protection work and are tested. The live conversation is written and tested with simulated sound, but it has not run with Sarvam yet.
+> **Status: early build.** The whole path from request to approved deal works in tests with a scripted model. In the web app, the suppliers talk in text for now. The live voice conversation is written and tested with simulated sound, but it has not run with Sarvam yet.
 
 Built for the Sarvam Year-End Hackathon (25 to 30 December 2026), Stop Procrastinating track.
 
@@ -14,7 +14,7 @@ Built for the Sarvam Year-End Hackathon (25 to 30 December 2026), Stop Procrasti
 
 - Takes a spoken or typed task, such as "Use the supplier Excel and get me 50 chairs by Friday, at most ₹700 each."
 - Reads suppliers from an Excel or CSV file.
-- Holds live voice conversations with four **dummy suppliers**. Each is a second AI with its own voice, mood and hidden lowest price.
+- Holds conversations with up to four **dummy suppliers**. Each is a second AI with its own voice, mood and hidden lowest price.
 - Follows the other person from Hindi to English and back.
 - Stops when interrupted, stays kind, and records every conversation.
 - Uses a real offer from one supplier to bargain with another.
@@ -44,6 +44,10 @@ Real phone calls are a possible later step. The first version does not dial anyo
 | `server/dubash/desk/` | Offer rules, approvals, and the facts Dubash may know |
 | `server/dubash/voice_agents/` | Live conversations and the audio link |
 | `server/dubash/suppliers/` | Dummy suppliers |
+| `server/dubash/planner/` | Turning words and supplier files into a plan |
+| `server/dubash/conversations/` | Running up to four conversations at once |
+| `server/dubash/reporter/` | The report in your language |
+| `server/dubash/memory/` | What Dubash remembers about each supplier |
 | `server/dubash/credits.py` | Spending protection |
 | `agent/` | Dubash's instructions and tool list |
 | `web/` | The web app |
@@ -69,6 +73,8 @@ Real phone calls are a possible later step. The first version does not dial anyo
    npm ci
    npm run dev
    ```
+
+The web app and its endpoints answer only the computer that runs them.
 
 ## Live conversation
 

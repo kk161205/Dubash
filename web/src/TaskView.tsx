@@ -1,0 +1,222 @@
+import { useEffect, useRef, useState } from "react";
+import { call, day, read, rupees, type Conversation, type Task } from "./api";
+
+const HEADINGS: Record<string, string> = {
+  AwaitingPlanApproval: "The plan is waiting for you",
+  Talking: "Dubash is talking to your suppliers",
+  AwaitingDealApproval: "The offers are in. You decide.",
+  NoGoodOffer: "No offer met your terms",
+  Confirming: "Dubash is confirming the deal",
+  Agreed: "The deal is agreed",
+  Cancelled: "You cancelled this task",
+};
+const ENDINGS: Record<string, string> = {
+  offer: "Finished",
+  no_offer: "No offer",
+  busy: "Busy",
+  human: "Wants to talk to you",
+  recording_refused: "Refused recording. Nothing was kept.",
+};
+const RUNNING = ["Talking", "Confirming"];
+
+type Props = { id: string; busy: boolean; run: (work: () => Promise<void>) => void; leave: () => void };
+
+export function TaskView({ id, busy, run, leave }: Props) {
+  const [task, setTask] = useState<Task>();
+  const [lost, setLost] = useState("");
+  const [round, setRound] = useState(0);
+
+  useEffect(() => {
+    let timer = 0;
+    let stopped = false;
+    const look = async () => {
+      try {
+        const next = await read<Task>(`/tasks/${id}`);
+        if (stopped) return;
+        setTask(next);
+        setLost("");
+        // The report is written just after the talks end.
+        const waiting = !next.report && ["AwaitingDealApproval", "NoGoodOffer"].includes(next.state);
+        if (RUNNING.includes(next.state) || waiting || next.conversations.some((c) => c.state === "live"))
+          timer = window.setTimeout(look, 1000);
+      } catch (problem) {
+        if (stopped) return;
+        setLost((problem as Error).message);
+        timer = window.setTimeout(look, 3000);
+      }
+    };
+    look();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [id, round]);
+
+  if (!task)
+    return (
+      <p role={lost ? "alert" : "status"}>
+        {lost || "Loading…"} {lost && <button onClick={leave}>Start a new task</button>}
+      </p>
+    );
+
+  const act = (path: string) =>
+    run(async () => {
+      await call(path, {});
+      setRound(round + 1);
+    });
+  const owner = (offer: string) => task.conversations.find((c) => c.offer?.id === offer);
+  const best = task.good_offers.map(owner).filter((c) => c !== undefined);
+  const closest = task.closest_offer ? owner(task.closest_offer) : undefined;
+  const confirmed = task.conversations.filter((c) => c.kind === "confirm").pop();
+  const agreed =
+    task.state === "Agreed"
+      ? task.conversations.find((c) => c.kind === "quote" && c.supplier === confirmed?.supplier)
+      : undefined;
+  const talks = [...task.conversations].sort((a, b) => a.kind.localeCompare(b.kind));
+
+  return (
+    <>
+      <header className="state">
+        <h2 aria-live="polite">{HEADINGS[task.state] ?? task.state}</h2>
+        <p>
+          {task.quantity} {task.item} by {day(task.needed_by)}, at most{" "}
+          {rupees(task.max_price_paise)} each
+        </p>
+        {lost && <p role="alert">{lost}</p>}
+      </header>
+
+      {agreed?.offer && (
+        <p className="agreed">
+          {agreed.supplier}: <strong>{rupees(agreed.offer.price_paise!)}</strong> each,{" "}
+          {rupees(agreed.offer.price_paise! * task.quantity)} in all, delivered by{" "}
+          {day(agreed.offer.delivery_date!)}
+        </p>
+      )}
+
+      {task.report && ["AwaitingDealApproval", "NoGoodOffer"].includes(task.state) && (
+        <section className="report">
+          <p lang={task.user_language === "Hindi" ? "hi" : "en"}>{task.report}</p>
+          <ReadAloud id={id} busy={busy} run={run} />
+        </section>
+      )}
+
+      {task.state === "AwaitingDealApproval" && (
+        <ul className="offers">
+          {best.map((talk, index) => (
+            <li key={talk.id} className={index ? "" : "best"}>
+              <strong>{rupees(talk.offer!.price_paise!)}</strong>
+              <span>
+                {talk.supplier}
+                <small>
+                  {rupees(talk.offer!.price_paise! * task.quantity)} in all, by{" "}
+                  {day(talk.offer!.delivery_date!)}
+                </small>
+              </span>
+              <button
+                className={index ? "" : "main"}
+                disabled={busy}
+                onClick={() => act(`/offers/${talk.offer!.id}/approve`)}
+              >
+                Approve this deal
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {task.state === "NoGoodOffer" && closest && (
+        <p>
+          The closest was {closest.supplier} at {rupees(closest.offer!.price_paise!)}, which is{" "}
+          {rupees(closest.offer!.price_paise! - task.max_price_paise)} above your limit. To accept
+          that price, start a new task with a higher limit.
+        </p>
+      )}
+
+      <div className="talks">
+        {talks.map((talk) => (
+          <Talk key={talk.id} talk={talk} />
+        ))}
+      </div>
+
+      <div className="row">
+        {!["Agreed", "Cancelled"].includes(task.state) && (
+          <button disabled={busy} onClick={() => act(`/tasks/${id}/cancel`)}>
+            Cancel this task
+          </button>
+        )}
+        {!RUNNING.includes(task.state) && <button onClick={leave}>Start a new task</button>}
+      </div>
+    </>
+  );
+}
+
+function ReadAloud({ id, busy, run }: Pick<Props, "id" | "busy" | "run">) {
+  const [sound, setSound] = useState<string>();
+  useEffect(() => () => (sound ? URL.revokeObjectURL(sound) : undefined), [sound]);
+  if (sound) return <audio controls autoPlay src={sound} />;
+  return (
+    <button
+      disabled={busy}
+      onClick={() =>
+        run(async () => setSound(URL.createObjectURL(await (await call(`/tasks/${id}/speak`, {})).blob())))
+      }
+    >
+      Read it to me
+    </button>
+  );
+}
+
+function Talk({ talk }: { talk: Conversation }) {
+  const words = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (talk.state === "live") words.current?.scrollTo(0, words.current.scrollHeight);
+  }, [talk.turns.length, talk.state]);
+
+  const waiting = talk.state === "live" && !talk.turns.length;
+  const status = waiting
+    ? "Waiting to start"
+    : talk.state === "live"
+      ? "Talking now"
+      : talk.outcome
+        ? ENDINGS[talk.outcome]
+        : "Ended early";
+  const rival = talk.moves.find((move) => move.rival_price_paise)?.rival_price_paise;
+
+  return (
+    <article className={`talk ${talk.state}`}>
+      <header>
+        <h3>{talk.supplier}</h3>
+        <span className="quiet">{talk.kind === "confirm" ? `Confirming. ${status}` : status}</span>
+        {talk.offer?.price_paise != null && (
+          <strong>
+            {rupees(talk.offer.price_paise)}
+            {!talk.offer.confirmed && <small> not repeated back yet</small>}
+          </strong>
+        )}
+      </header>
+      {rival && <p className="rival">Told about another supplier's real offer of {rupees(rival)}</p>}
+      <div className="words" ref={words} tabIndex={0} aria-label={`Conversation with ${talk.supplier}`}>
+        {talk.turns.map((turn, index) => {
+          const before = talk.turns[index - 1]?.language;
+          return (
+            <div key={index}>
+              {before && turn.language && before !== turn.language && (
+                <p className="switch">Now in {turn.language}</p>
+              )}
+              <p className={turn.speaker} lang={turn.language === "Hindi" ? "hi" : "en"}>
+                <span className="who">{turn.speaker === "dubash" ? "Dubash: " : `${talk.supplier}: `}</span>
+                {turn.heard_text}
+                {!!turn.interrupted && <em> (cut off)</em>}
+              </p>
+            </div>
+          );
+        })}
+      </div>
+      {talk.problem && <p role="alert">{talk.problem}</p>}
+      {talk.best_time && <p>Better time to call: {talk.best_time}</p>}
+      {talk.wants_person && <p>Wants a person: {talk.wants_person}</p>}
+      {talk.has_recording && (
+        <audio controls preload="none" src={`/api/conversations/${talk.id}/recording`} />
+      )}
+    </article>
+  );
+}

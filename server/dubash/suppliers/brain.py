@@ -97,6 +97,7 @@ class SupplierBrain:
         self._conversation_id = conversation_id
         self._history: list[dict[str, str]] = []
         self._vague_price = card.behaviour.vague_price
+        self._agreed_before = False
         self.prices = PriceBook(card.pricing) if card.pricing else None
         self.turns = 0
         self._numbers = WITHOUT_PRICES
@@ -106,6 +107,12 @@ class SupplierBrain:
                 quantity=card.delivery.quantity_available,
                 delivery=f"{day:%A} {day.day} {day:%B %Y}",
             )
+
+    def already_offered(self, paise: int) -> None:
+        """For a confirming conversation: the supplier stands by its earlier price."""
+        if self.prices:
+            self.prices.stand_by(paise)
+            self._agreed_before = True
 
     def language_now(self) -> str:
         start = self.card.languages.start
@@ -120,9 +127,11 @@ class SupplierBrain:
             directions.append("You do not agree to be recorded. Say so in your first reply.")
         elif self.prices:
             directions.append("If asked whether you have two minutes, say yes.")
-        if behaviour.asks_budget:
+        if self._agreed_before:
+            directions.append("You offered {price} earlier, and you still stand by it.")
+        if behaviour.asks_budget and not self._agreed_before:
             directions.append("Ask once what the buyer's budget is.")
-        if behaviour.pushes_for_yes:
+        if behaviour.pushes_for_yes and not self._agreed_before:
             directions.append("After giving a price, push once for a yes on this call.")
         if language == "Hindi":
             directions.append("Write Hindi in Devanagari.")
