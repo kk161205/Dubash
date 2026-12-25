@@ -368,7 +368,9 @@ def asks_and_leaves(
     replies = [
         json.loads(row["reply"])
         for row in db.execute(
-            "SELECT reply FROM tool_requests WHERE conversation_id = ?", (conversation["id"],)
+            "SELECT reply FROM tool_requests WHERE conversation_id = ?"
+            " AND tool IN ('save_best_time', 'finish_conversation')",
+            (conversation["id"],),
         )
     ]
     if any(reply.get("status") == "SAVED" for reply in replies):

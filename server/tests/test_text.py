@@ -111,7 +111,7 @@ def test_refused_recording_keeps_no_words(db, talk):
 
 def test_bad_tool_calls_get_an_answer_instead_of_a_crash(talk):
     session, _ = talk(
-        "supplier_4",
+        "supplier_1",
         [thought("समय नहीं है", goodbye=True)],
         says(None, no_such_tool={}, save_best_time={"time": ""}),
         says("Bye."),
@@ -121,7 +121,7 @@ def test_bad_tool_calls_get_an_answer_instead_of_a_crash(talk):
 
 
 def test_checks_notice_problems(talk):
-    _, result = talk("supplier_4", [thought("नमस्ते", goodbye=True)], says("Deal done!"))
+    _, result = talk("supplier_1", [thought("नमस्ते", goodbye=True)], says("Deal done!"))
     assert len(always(result)) == 3
 
 

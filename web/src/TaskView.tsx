@@ -72,7 +72,10 @@ export function TaskView({ id, busy, run, leave }: Props) {
   const confirmed = task.conversations.filter((c) => c.kind === "confirm").pop();
   const agreed =
     task.state === "Agreed"
-      ? task.conversations.find((c) => c.kind === "quote" && c.supplier === confirmed?.supplier)
+      ? // A supplier may have been called twice. The newest offer is the one that was agreed.
+        task.conversations
+          .filter((c) => c.kind === "quote" && c.offer && c.supplier === confirmed?.supplier)
+          .pop()
       : undefined;
   const talks = [...task.conversations].sort((a, b) => a.kind.localeCompare(b.kind));
 
@@ -144,7 +147,7 @@ export function TaskView({ id, busy, run, leave }: Props) {
 
       <div className="talks">
         {talks.map((talk) => (
-          <Talk key={talk.id} talk={talk} />
+          <Talk key={talk.id} talk={talk} limit={task.max_price_paise} />
         ))}
       </div>
 
@@ -196,7 +199,7 @@ function Proof({ talk, proof }: { talk: Conversation; proof: NonNullable<Convers
   );
 }
 
-function Talk({ talk }: { talk: Conversation }) {
+function Talk({ talk, limit }: { talk: Conversation; limit: number }) {
   const words = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (talk.state === "live") words.current?.scrollTo(0, words.current.scrollHeight);
@@ -208,9 +211,11 @@ function Talk({ talk }: { talk: Conversation }) {
     : talk.state === "live"
       ? "Talking now"
       : talk.outcome
-        ? ENDINGS[talk.outcome]
+        ? talk.outcome === "no_offer" && talk.offer?.confirmed && talk.offer.price_paise! > limit
+          ? "Above your limit"
+          : ENDINGS[talk.outcome]
         : "Ended early";
-  const rival = talk.moves.find((move) => move.rival_price_paise)?.rival_price_paise;
+  const rivals = [...new Set(talk.moves.flatMap((move) => move.rival_price_paise ?? []))];
 
   return (
     <article className={`talk ${talk.state}`}>
@@ -224,7 +229,11 @@ function Talk({ talk }: { talk: Conversation }) {
           </strong>
         )}
       </header>
-      {rival && <p className="rival">Told about another supplier's real offer of {rupees(rival)}</p>}
+      {rivals.length > 0 && (
+        <p className="rival">
+          Told about another supplier's real offer of {rivals.map(rupees).join(", then ")}
+        </p>
+      )}
       <div className="words" ref={words} tabIndex={0} aria-label={`Conversation with ${talk.supplier}`}>
         {talk.turns.map((turn, index) => {
           const before = talk.turns[index - 1]?.language;

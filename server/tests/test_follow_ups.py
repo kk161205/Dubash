@@ -7,7 +7,7 @@ import pytest
 from dubash.clock import INDIA, now, spoken_time, to_text
 from dubash.desk.brief import build_brief
 from dubash.desk.follow_ups import due_follow_ups, plan_follow_up, read_time
-from dubash.reporter.report import CALL_AGAIN, gather_facts
+from dubash.reporter.report import CALL_AGAIN, gather_facts, in_hindi
 from dubash.suppliers.cards import load_card
 
 # Friday, 3 in the afternoon.
@@ -110,3 +110,8 @@ def test_the_second_call_knows_about_the_first(db, task, busy_talk):
 def test_the_busy_supplier_has_prices_the_second_time():
     assert load_card("supplier_4").pricing is None
     assert load_card("supplier_4", again=True).pricing.floor == 64000
+
+
+def test_hindi_reports_have_hindi_dates():
+    assert in_hindi("25 December, 6:55 pm") == "25 दिसंबर, शाम 6:55 बजे"
+    assert in_hindi("26 December, 11:00 am") == "26 दिसंबर, सुबह 11 बजे"

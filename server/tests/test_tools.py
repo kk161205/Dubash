@@ -210,6 +210,7 @@ def test_a_price_asked_as_a_question_is_only_an_offer(api, new_talk, words):
 def test_a_busy_supplier_can_answer_when_to_call_again(api, db, new_talk):
     """From real runs: "When can I call again? Goodbye." and the line was closed."""
     talk = new_talk("Supplier 4")
+    api.post("/tools/request_human", json={"conversation_id": talk, "reason": "busy"})
 
     def finish(seconds):
         body = {"conversation_id": talk, "outcome": "busy", "call_length": seconds}

@@ -3,6 +3,7 @@
 A model wrote this at first. It was told every fact, and still said that 680 is above 700.
 """
 
+import re
 import sqlite3
 from datetime import date
 from typing import Any
@@ -117,6 +118,40 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
     return facts
 
 
+HINDI_MONTHS = {
+    "January": "जनवरी",
+    "February": "फ़रवरी",
+    "March": "मार्च",
+    "April": "अप्रैल",
+    "May": "मई",
+    "June": "जून",
+    "July": "जुलाई",
+    "August": "अगस्त",
+    "September": "सितंबर",
+    "October": "अक्टूबर",
+    "November": "नवंबर",
+    "December": "दिसंबर",
+}
+
+
+def in_hindi(when: str) -> str:
+    """ "26 December, 6:55 pm" the way it is said in Hindi, because the report is read aloud."""
+
+    def clock(found: re.Match[str]) -> str:
+        hour, half = int(found[1]), found[3]
+        if half == "am":
+            part = "सुबह"
+        elif hour == 12 or hour < 4:
+            part = "दोपहर"
+        else:
+            part = "शाम" if hour < 8 else "रात"
+        minutes = "" if found[2] == "00" else f":{found[2]}"
+        return f"{part} {hour}{minutes} बजे"
+
+    when = re.sub(r"(\d+):(\d\d) (am|pm)", clock, when)
+    return re.sub("|".join(HINDI_MONTHS), lambda found: HINDI_MONTHS[found[0]], when)
+
+
 def _others(facts: dict[str, Any], language: str) -> str:
     """One short sentence for each supplier who did not make the best offer."""
     best = facts["best offer"]
@@ -130,9 +165,11 @@ def _others(facts: dict[str, Any], language: str) -> str:
         if language == "Hindi":
             if price:
                 extra = ", जो आपकी सीमा से ज़्यादा है" if above else ""
-                lines.append(f"{name} ने {price} का दाम दिया, {fact['delivery']} तक{extra}।")
+                lines.append(
+                    f"{name} ने {price} का दाम दिया, {in_hindi(fact['delivery'])} तक{extra}।"
+                )
             elif fact["result"] == OUTCOMES["busy"]:
-                again = f" मैं {time} पर फिर बात करूँगा।" if time else ""
+                again = f" मैं {in_hindi(time)} फिर बात करूँगा।" if time else ""
                 lines.append(f"{name} के पास समय नहीं था।{again}")
             else:
                 lines.append(f"{name} से कोई दाम नहीं मिला।")
@@ -155,7 +192,7 @@ def _first_and_last(facts: dict[str, Any], language: str) -> tuple[str, str]:
             return "आपकी सीमा के अंदर कोई दाम नहीं मिला।", "आप क्या करना चाहेंगे?"
         return (
             f"सबसे अच्छा दाम {best['name']} का है: एक का {best['price']}, कुल {best['total']}, "
-            f"{best['delivery']} तक।",
+            f"{in_hindi(best['delivery'])} तक।",
             "अभी कुछ पक्का नहीं हुआ है। क्या मैं आगे बढ़ूँ?",
         )
     if not best:

@@ -309,7 +309,10 @@ class SupplierBrain:
         self.turns += 1
         # The model sees {price}, not the number, so that it does not copy an old price.
         self._history.append({"role": "assistant", "content": thought.say})
-        return SupplierReply(say, language, price, thought.goodbye or self.turns >= MAX_TURNS)
+        # A busy supplier still answers "when can I call?". The model sometimes hangs up first.
+        asked = self.prices is None and heard.rstrip().endswith("?")
+        leaves = thought.goodbye and not asked
+        return SupplierReply(say, language, price, leaves or self.turns >= MAX_TURNS)
 
     def take_back(self) -> None:
         """Forget the last reply. Dubash went on speaking, so it was never said."""

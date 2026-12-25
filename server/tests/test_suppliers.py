@@ -281,3 +281,9 @@ def test_a_supplier_corrects_its_price_once():
     assert corrected.price_paise == 70000 and "आख़िरी" in corrected.say
     assert "wrong rate" in talk._llm.prompts[-1][0]["content"]
     assert talk.reply_to("So 700 rupees for each piece. Is that right?").price_paise is None
+
+
+def test_the_supplier_does_not_hang_up_on_a_question():
+    talk = brain(thought("बाद में।", True), thought("ठीक है।", True), card="test_later")
+    assert not talk.reply_to("मैं फिर कब कॉल करूँ?").goodbye
+    assert talk.reply_to("जी, नमस्ते।").goodbye
