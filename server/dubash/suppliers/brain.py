@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+from copy import copy
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Protocol
@@ -12,6 +13,7 @@ from pydantic import BaseModel, Field, ValidationError
 from ..conversations.store import language_of
 from ..desk.offers import CLAUSES, SAID_NO
 from ..money import format_rupees
+from ..numbers import with_digits
 from .cards import PriceBook, RoleCard
 
 logger = logging.getLogger(__name__)
@@ -68,6 +70,12 @@ that it is your last price."""
     + EXACTLY
 )
 STAYS = """Dubash asked for a better price. You cannot go below {price}. Say that.""" + EXACTLY
+WRONG_PRICE = """Dubash repeated a wrong price. Do not say yes. Say kindly that it is {price}."""
+UNHEARD_PRICE = (
+    """Dubash spoke over you and did not hear your price. Say again that it is {price}, and
+do not agree to any other price."""
+    + EXACTLY
+)
 SAME_PRICE = """Your price is still {price}. Say it only if Dubash asks.""" + EXACTLY
 
 PRICE_LINE = {"Hindi": "एक का दाम {price} है।", "English": "It is {price} for one piece."}
@@ -99,6 +107,12 @@ ASKS_LESS = re.compile(
 NOT_ABOUT_PRICE = re.compile(r"better time|बेहतर समय|behtar samay", re.IGNORECASE)
 REPEATS_BACK = re.compile(
     r"\b(?:correct|is (?:that|this|it) right|sahi hai|theek hai)\b|सही है|ठीक है", re.IGNORECASE
+)
+# Stronger than REPEATS_BACK, because "is 650 all right?" is still bargaining.
+CHECKS_TERMS = re.compile(
+    r"\b(?:is (?:that|this|it) (?:right|correct)|did i (?:hear|get)|just to confirm|repeat|"
+    r"yeh sahi hai|sahi hai na)\b|(?:यह|ये|सब) (?:सब )?सही है|सही है ना|दोहरा|रिपीट",
+    re.IGNORECASE,
 )
 ASKS_PRICE = re.compile(
     r"\b(?:price|rate|cost|how much|daam|dam|bhaa?v|kitn\w*)\b|दाम|भाव|कीमत|क़ीमत|रेट|कितने",
@@ -170,6 +184,9 @@ class SupplierBrain:
         self._vague_price = card.behaviour.vague_price
         self._agreed_before = False
         self._gave_price = False
+        # Dubash spoke over the last price, so it still has to be said.
+        self._owes_price = False
+        self._before: tuple[Any, ...] | None = None
         self.prices = PriceBook(card.pricing) if card.pricing else None
         self.turns = 0
         self._numbers = WITHOUT_PRICES
@@ -227,21 +244,39 @@ class SupplierBrain:
 
     def reply_to(self, heard: str) -> SupplierReply:
         """`heard` holds only the words that were really played to the supplier."""
+        self._before = (
+            len(self._history),
+            copy(self.prices),
+            self._gave_price,
+            self._vague_price,
+            self._owes_price,
+            self.turns,
+        )
         language = self.language_now()
         self._history.append({"role": "user", "content": heard or "(silence)"})
-        asked_less = self._bargain(heard)
+        owed, wrong = self._owes_price, self._repeats_wrongly(heard)
+        asked_less = None if owed or wrong else self._bargain(heard)
         about_price = FIRST_PRICE
-        if self._gave_price:
+        if owed:
+            about_price = UNHEARD_PRICE
+        elif wrong:
+            about_price = WRONG_PRICE
+        elif self._gave_price:
             about_price = {None: SAME_PRICE, True: COMES_DOWN, False: STAYS}[asked_less]
             if asked_less is False and not self.prices.is_final:
                 about_price = REFUSES
         if self.prices:
             about_price = about_price.replace("NUMBER", format_rupees(self.prices.current))
         thought = self._think(language, about_price)
-        must_say = asked_less is not None or (
-            not self._gave_price and bool(ASKS_PRICE.search(heard))
+        must_say = (
+            owed
+            or wrong
+            or asked_less is not None
+            or (not self._gave_price and bool(ASKS_PRICE.search(heard)))
         )
-        say, price = self._fill_price(thought.say, language, must_say, asked_less is not None)
+        bargained = asked_less is not None or (owed and self.prices.is_final)
+        say, price = self._fill_price(thought.say, language, must_say, bargained)
+        self._owes_price = False
         asks = self.card.behaviour.asks
         if 1 <= self.turns <= len(asks) and not thought.goodbye:
             say = f"{say} {asks[self.turns - 1]}"
@@ -250,13 +285,40 @@ class SupplierBrain:
         self._history.append({"role": "assistant", "content": thought.say})
         return SupplierReply(say, language, price, thought.goodbye or self.turns >= MAX_TURNS)
 
+    def take_back(self) -> None:
+        """Forget the last reply. Dubash went on speaking, so it was never said."""
+        if self._before is None:
+            return
+        length, prices, gave, vague, owes, turns = self._before
+        del self._history[length:]
+        self.prices, self._gave_price, self._vague_price = prices, gave, vague
+        self._owes_price, self.turns, self._before = owes, turns, None
+
+    def was_cut(self, reply: SupplierReply, heard: str) -> None:
+        """Dubash spoke over the last reply and heard only this much of it."""
+        if self._history and self._history[-1]["role"] == "assistant":
+            shown = self._own_numbers(heard) if heard else ""
+            self._history[-1]["content"] = f"{shown}... (Dubash spoke over the rest)"
+        if reply.price_paise is not None and f"₹{format_rupees(reply.price_paise)}" not in heard:
+            self._owes_price = True
+
+    def _amounts(self, heard: str) -> list[int]:
+        numbers = RIVAL.findall(NOT_PRICES.sub("", with_digits(heard)))
+        return [int(number.replace(",", "")) * 100 for number in numbers]
+
+    def _repeats_wrongly(self, heard: str) -> bool:
+        """ "So 650 rupees, is that right?", when the price is 680."""
+        if self.prices is None or not self._gave_price or OTHER_OFFER.search(heard):
+            return False
+        amounts = self._amounts(heard)
+        return bool(CHECKS_TERMS.search(heard) and amounts and self.prices.current not in amounts)
+
     def _bargain(self, heard: str) -> bool | None:
         """None if Dubash did not bargain. Otherwise, whether the price came down."""
         if self.prices is None or not self._gave_price:
             return None
         before = self.prices.current
-        amounts = [int(number.replace(",", "")) * 100 for number in RIVAL.findall(heard)]
-        rivals = [paise for paise in amounts if paise < before]
+        rivals = [paise for paise in self._amounts(heard) if paise < before]
         told_rival = bool(rivals and OTHER_OFFER.search(heard))
         if not rivals and REPEATS_BACK.search(heard):
             return None

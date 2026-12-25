@@ -218,3 +218,44 @@ def test_planned_questions_are_asked_one_by_one():
     talk = SupplierBrain(card, FakeLLM(*answers), date(2026, 12, 25))
     said = [talk.reply_to(words).say for words in ("Hello", "The price?", "Can you do less?")]
     assert "?" not in said[0][4:] and "address?" in said[1] and "pay?" in said[2]
+
+
+def test_a_price_that_dubash_spoke_over_is_said_again():
+    """From a real talk: 700 was cut off, and then the supplier agreed to 650."""
+    talk = brain(
+        thought("{price}"), thought("अच्छा, पचास ज़्यादा हैं, तो {price}"), thought("Yes, that works.")
+    )
+    talk.reply_to("What is the price?")
+    reply = talk.reply_to("Is 650 possible? That is too high for us.")
+    assert reply.price_paise == 70000
+    talk.was_cut(reply, "अच्छा, पचास")
+    again = talk.reply_to("Is 650 rupees possible?")
+    # It has not come down once more, because Dubash never heard the last step.
+    assert again.price_paise == 70000 and "₹700" in again.say
+    shown = [message["content"] for message in talk._llm.prompts[-1]]
+    assert any(content.startswith("अच्छा, पचास...") for content in shown)
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "साढ़े छह सौ रुपये प्रति piece, तीस दिसंबर तक। क्या यह सही है?",
+        "So 650 rupees for each piece. Is that right?",
+    ],
+)
+def test_a_wrong_repeat_is_corrected(words):
+    talk = brain(thought("{price}"), thought("जी हाँ, सही है।"))
+    talk.reply_to("What is the price?")
+    reply = talk.reply_to(words)
+    assert reply.price_paise == 72000
+    assert "wrong price" in talk._llm.prompts[-1][0]["content"]
+
+
+def test_a_reply_that_was_never_said_leaves_no_trace():
+    talk = brain(thought("{price}"), thought("{price}"), thought("{price}"))
+    talk.reply_to("What is the price?")
+    before = list(talk._history)
+    talk.reply_to("Can you do better?")
+    talk.take_back()
+    assert talk._history == before and talk.turns == 1
+    assert talk.reply_to("Can you do better, for 50?").price_paise == 70000

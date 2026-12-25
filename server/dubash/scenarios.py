@@ -22,6 +22,7 @@ from .desk.offers import SAID_PRICE
 from .desk.rules import counter_price
 from .llm import SarvamLLM
 from .money import format_rupees, rupees_to_paise
+from .numbers import with_digits
 from .suppliers.brain import SupplierBrain
 from .suppliers.cards import load_card
 from .talk import make_example
@@ -93,13 +94,15 @@ def made_up_prices(turns: list[Turn]) -> list[int]:
     made_up = []
     for turn in turns:
         if turn.speaker == "supplier":
-            if re.search(r"सौ|हज़ार|हजार|hundred|thousand", turn.text, re.IGNORECASE):
-                return made_up  # Prices in words cannot be compared.
-            for number in re.findall(r"\d[\d,]*", turn.text):
+            words = with_digits(turn.text)
+            if re.search(r"सौ|हज़ार|हजार|hundred|thousand", words, re.IGNORECASE):
+                return made_up  # An unclear amount cannot be compared.
+            for number in re.findall(r"\d[\d,]*", words):
                 price = int(number.replace(",", "") or 0) * 100
                 known |= {price, *(counter_price(price, asks) for asks in range(2))}
         else:
-            said = {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(turn.text)}
+            words = with_digits(turn.text)
+            said = {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(words)}
             made_up += sorted(said - known)
     return made_up
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import time
 import wave
 from datetime import date
 from types import SimpleNamespace
@@ -319,3 +320,34 @@ def test_small_sound_that_dubash_ignores(db, make, monkeypatch):
         "हम्म।",
         "ठीक है",
     ]
+
+
+def test_a_pause_inside_a_sentence_is_not_the_end(db, make):
+    """From a real talk: Dubash paused for half a second, and the supplier answered twice."""
+
+    class Agent(fake_agent([])):
+        async def speak(self):
+            await self.words(SimpleNamespace(role="bot", content="That is a lot."))
+            await self.bridge.output(SPEECH, 16000)
+            await asyncio.sleep(0.62)
+            await self.words(SimpleNamespace(role="bot", content="Is 650 possible?"))
+            await self.bridge.output(SPEECH, 16000)
+
+    live, speech, _, _ = make(
+        Agent, thought("जल्दी"), thought("नमस्ते", goodbye=True), thought("नमस्ते", goodbye=True)
+    )
+    slow, answer = live._brain._llm.answer, 0.3
+
+    def think(*args, **options):
+        time.sleep(answer)
+        return slow(*args, **options)
+
+    live._brain._llm.answer = think
+    asyncio.run(live.run())
+    turns = db.execute("SELECT speaker, text FROM turns ORDER BY start_ms").fetchall()
+    assert [tuple(turn) for turn in turns] == [
+        ("dubash", "That is a lot. Is 650 possible?"),
+        ("supplier", "नमस्ते"),
+    ]
+    heard = live._brain._llm.prompts[-1][-1]["content"]
+    assert heard.startswith("That is a lot. Is 650 possible?")

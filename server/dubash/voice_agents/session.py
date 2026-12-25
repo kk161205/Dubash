@@ -22,7 +22,7 @@ from ..credits import CreditGuard, NotConnected, voice_agents_paise
 from ..db import connect
 from ..desk.brief import AgentBrief, build_brief
 from ..speech import SarvamSpeech
-from ..suppliers.brain import SupplierBrain
+from ..suppliers.brain import SupplierBrain, SupplierReply
 from .bridge import SAMPLE_RATE, AudioBridge, Spoken, Utterance, heard_words
 
 logger = logging.getLogger(__name__)
@@ -33,6 +33,8 @@ GOODBYE_SECONDS = 4
 # The longest that Dubash's last words may play after Sarvam closes the line.
 LAST_WORDS_SECONDS = 10
 HELLO = "Hello?"
+# Two pieces of Dubash's speech this close together are one sentence with a pause.
+SAME_SENTENCE_MS = 1000
 # Start the supplier's voice once this much sound is here: 200 milliseconds.
 START_BYTES = SAMPLE_RATE * 2 // 5
 # A planned interruption starts this far into one of Dubash's sentences.
@@ -105,6 +107,7 @@ class VoiceSession:
         self._greeting = ""
         self._turns: list[Turn] = []
         self._spoken: list[tuple[Spoken, str, str]] = []
+        self._last_reply: tuple[Spoken, SupplierReply] | None = None
         self._cut_ins: list[tuple[str, bytes]] = []
         self._cutting_in: str | None = None
         self._finished: asyncio.Queue[tuple[Utterance, str]] = asyncio.Queue()
@@ -237,6 +240,14 @@ class VoiceSession:
                 # Sarvam sends no text for the greeting, but its words are fixed.
                 text = self._greeting
             heard = heard_words(text, utterance)
+            taken.append((utterance, heard))
+            if self._goes_on(utterance):
+                last = self._turns[-1]
+                last.text = " ".join(filter(None, (last.text, text)))
+                last.heard_text = " ".join(filter(None, (last.heard_text, heard)))
+                last.language = language_of(last.text) if last.text else None
+                last.end_ms, last.interrupted = utterance.end_ms, utterance.interrupted
+                continue
             self._turns.append(
                 Turn(
                     speaker="dubash",
@@ -248,35 +259,65 @@ class VoiceSession:
                     interrupted=utterance.interrupted,
                 )
             )
-            taken.append((utterance, heard))
         return taken
 
+    def _goes_on(self, utterance: Utterance) -> bool:
+        """Dubash only paused, and the supplier said nothing in between."""
+        if not self._turns or self._turns[-1].interrupted:
+            return False
+        end = self._turns[-1].end_ms
+        return utterance.start_ms - end < SAME_SENTENCE_MS and not any(
+            spoken.start_ms is not None and end <= spoken.start_ms <= utterance.start_ms
+            for spoken, _, _ in self._spoken
+        )
+
     async def _supplier(self) -> None:
+        # What Dubash has said since the supplier's last answer.
+        to_answer: list[str] = []
         while True:
             taken = self._take_finished()
-            if not taken:
+            if self.bridge.dubash_speaking or not (taken or to_answer):
                 if self.bridge.quiet_for_ms >= NOBODY_SPOKE_MS:
-                    await self._speak(HELLO, "en-IN", "English", only_if_quiet=True)
+                    await self._speak(HELLO, "en-IN", "English")
                 await asyncio.sleep(0.02)
+                to_answer += self._not_cut_in(taken)
                 continue
-            to_answer = []
-            for utterance, heard in taken:
-                line, self._cutting_in = self._cutting_in, None
-                if line and utterance.interrupted:
-                    # The supplier has already spoken. Now Dubash should answer it.
-                    self._brain.cut_in(heard, line)
-                else:
-                    to_answer.append(heard)
+            to_answer += self._not_cut_in(taken)
             if not to_answer:
                 continue
-            heard = " ".join(filter(None, to_answer))
-            reply = await asyncio.to_thread(self._brain.reply_to, heard)
-            await self._speak(reply.say, reply.language_code, reply.language)
+            self._tell_what_was_heard()
+            reply = await asyncio.to_thread(self._brain.reply_to, " ".join(to_answer))
+            spoken = await self._speak(reply.say, reply.language_code, reply.language)
+            if spoken is None:
+                # It was only a pause. Answer the whole sentence when it is complete.
+                self._brain.take_back()
+                continue
+            to_answer = []
+            self._last_reply = spoken, reply
             if reply.goodbye:
                 while self.bridge.supplier_speaking:
                     await asyncio.sleep(0.05)
                 await asyncio.sleep(GOODBYE_SECONDS)
                 return
+
+    def _tell_what_was_heard(self) -> None:
+        """The supplier must not believe that it said words which Dubash spoke over."""
+        if self._last_reply and self._last_reply[0].cut:
+            spoken, reply = self._last_reply
+            self._brain.was_cut(reply, heard_words(reply.say, spoken))
+        self._last_reply = None
+
+    def _not_cut_in(self, taken: list[tuple[Utterance, str]]) -> list[str]:
+        """The words that still need an answer. Sound without any words needs none."""
+        to_answer = []
+        for utterance, heard in taken:
+            line, self._cutting_in = self._cutting_in, None
+            if line and utterance.interrupted:
+                # The supplier has already spoken. Now Dubash should answer it.
+                self._brain.cut_in(heard, line)
+            elif heard:
+                to_answer.append(heard)
+        return to_answer
 
     async def _interrupter(self) -> None:
         """Speak over Dubash on purpose, but never during its opening words."""
@@ -303,21 +344,19 @@ class VoiceSession:
         )
         return samples_from_wav(audio)
 
-    async def _speak(
-        self, text: str, language_code: str, language: str, only_if_quiet: bool = False
-    ) -> None:
+    async def _speak(self, text: str, language_code: str, language: str) -> Spoken | None:
+        """Returns None, and says nothing, if Dubash has started to speak again."""
         pieces = self._live_sound(text, language_code)
         start = b""
         async for piece in pieces:
             start += piece
             if len(start) >= START_BYTES:
                 break
-        if only_if_quiet and (self.bridge.dubash_speaking or not self._finished.empty()):
-            return
-        # Dubash may have started again while the supplier was thinking. Let it finish,
-        # and never speak over the supplier's own last sentence.
-        while self.bridge.dubash_speaking or self.bridge.supplier_speaking:
+        # Never speak over the supplier's own last sentence.
+        while self.bridge.supplier_speaking and not self.bridge.dubash_speaking:
             await asyncio.sleep(0.02)
+        if self.bridge.dubash_speaking or not self._finished.empty():
+            return None
         spoken = self.bridge.say(start, more=True)
         self._spoken.append((spoken, text, language))
         try:
@@ -325,6 +364,7 @@ class VoiceSession:
                 self.bridge.add(spoken, piece)
         finally:
             self.bridge.end(spoken)
+        return spoken
 
     async def _live_sound(self, text: str, language_code: str) -> AsyncIterator[bytes]:
         """Bulbul's sound while it is still being made. The SDK's stream blocks, so a

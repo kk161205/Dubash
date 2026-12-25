@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 from ..clock import now, spoken_date, to_text
 from ..db import new_id
 from ..money import format_rupees, rupees_to_paise
+from ..numbers import with_digits
 from .rules import MAX_REPEATS, Limits, Move, Offer, Talk, counter_price, next_move
 
 # In a voice conversation the agent often calls again while the supplier is still speaking.
@@ -131,7 +132,7 @@ def _only_what_was_said(heard: Offer, words: str | None, pieces: int) -> Offer:
     """Check the agent's claims against the supplier's own words."""
     if words is None:
         return replace(heard, confirmed=False, final=False)
-    words = words.replace("’", "'")
+    words = with_digits(words.replace("’", "'"))
     said, refused = _amounts(words)
     price = heard.price_paise
     if price is not None and price * pieces in said:
