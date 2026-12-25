@@ -6,7 +6,7 @@ Dubash is a multilingual AI assistant that talks to other people for you. You gi
 
 The name comes from *do bhasha*: two languages.
 
-> **Status: early build.** The whole path from request to approved deal works in tests with a scripted model. In the web app, the suppliers talk in text for now. The live voice conversation is written and tested with simulated sound, but it has not run with Sarvam yet.
+> **Status: working prototype.** The whole path from request to approved deal runs with Sarvam in text: four practice suppliers, real offers used against each other, a report, and your approval. Live voice conversations run through Sarvam Voice Agents with AI suppliers, over simulated phone sound. In the latest talks Dubash brought ₹720 down to ₹680 while the supplier changed from Hindi to English and back. Nobody is really phoned yet.
 
 Built for the Sarvam Year-End Hackathon (25 to 30 December 2026), Stop Procrastinating track.
 
