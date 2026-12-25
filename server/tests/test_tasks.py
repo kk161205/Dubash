@@ -14,9 +14,11 @@ from dubash.conversations.manager import ConversationManager
 from dubash.db import new_id
 from dubash.main import create_app
 from dubash.memory import find_or_add, remember
+from dubash.money import with_commas
+from dubash.planner.days import day_within
 from dubash.planner.files import FileProblem, read_suppliers
 from dubash.planner.plan import PlanFailed, make_plan
-from dubash.reporter.report import gather_facts, write_report
+from dubash.reporter.report import gather_facts, plain_report, write_report
 
 TODAY = date(2026, 12, 25)
 READ = {
@@ -276,6 +278,8 @@ def test_report_must_have_the_real_price(db, task, new_talk, confirmed_offer):
     model = Model()
     model.text = "Shop A gave ₹600."
     assert "₹650" in write_report(model, facts, "English")
+    model.text = "Shop A gave ₹650. Shop B wanted ₹900."
+    assert "900" not in write_report(model, facts, "English")
     model.text = "Shop A gave ₹650. Shall I go ahead?"
     assert write_report(model, facts, "English") == model.text
 
@@ -299,3 +303,49 @@ def test_the_report_shows_an_offer_above_the_limit(db, task, new_talk, confirmed
     db.execute("UPDATE conversations SET outcome = 'no_offer', state = 'finished'")
     [fact] = gather_facts(db, task)["suppliers"]
     assert fact["result"] == "gave an offer above the limit" and "760" in fact["price"]
+
+
+@pytest.mark.parametrize(
+    ("words", "day"),
+    [
+        ("50 कुर्सियाँ चाहिए, एक हफ़्ते के अंदर", date(2027, 1, 1)),
+        ("50 कुर्सियाँ एक हफ्ते में", date(2027, 1, 1)),
+        ("Asha ke liye 50 chairs, do hafte mein", date(2027, 1, 8)),
+        ("50 chairs within a week", date(2027, 1, 1)),
+        ("50 chairs in 5 days", date(2026, 12, 30)),
+        ("पाँच दिन के भीतर भेज दो", date(2026, 12, 30)),
+        ("50 chairs by Friday", None),
+        ("पचास कुर्सियाँ दुकान में", None),
+    ],
+)
+def test_within_a_week_is_counted_in_code(words, day):
+    assert day_within(words, date(2026, 12, 25)) == day
+
+
+def test_the_plain_report_mentions_everyone():
+    facts = {
+        "best offer": {
+            "name": "Shop A",
+            "price": "₹650",
+            "total": "₹32,500",
+            "delivery": "28 December",
+        },
+        "suppliers": [
+            {"name": "Shop A", "result": "gave an offer", "price": "₹650 for each piece"},
+            {"name": "Shop B", "result": "gave an offer above the limit", "price": "₹760 for each"},
+            {"name": "Shop C", "result": "was busy", "better time to call": "tomorrow at 11 am"},
+        ],
+    }
+    english = plain_report(facts, "English")
+    assert "Shop B offered ₹760, which is above your limit." in english
+    assert "Shop C was busy and asked for a call tomorrow at 11 am." in english
+    hindi = plain_report(facts, "Hindi")
+    assert "₹760" in hindi and "Shop C के पास समय नहीं था।" in hindi
+
+
+def test_large_amounts_have_commas():
+    assert [with_commas(paise) for paise in (65000, 3250000, 12345600)] == [
+        "650",
+        "32,500",
+        "1,23,456",
+    ]

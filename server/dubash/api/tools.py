@@ -265,7 +265,7 @@ def record(body: RecordOffer, db: Database) -> Reply:
             if "very last price" in reply["say"]:
                 line = "अच्छा, तो इस ऑर्डर के लिए आपका आख़िरी भाव क्या होगा?"
             if language_of(words) == "Hindi" and line:
-                reply["say"] += f" Good words for it: {line}"
+                reply["say"] += f" Say it like this: {line}"
             if conversation["session_type"] == "voice" and first:
                 reply["say"] = f"{NOTICE_FIRST} {reply['say']}"
             reply["say"] = in_their_language(reply["say"], words)
@@ -364,7 +364,10 @@ def confirm(body: ConfirmTerms, db: Database) -> Reply:
         except ApprovalRefused:
             raise HTTPException(409, "There is nothing to confirm here.") from None
         if result == "MATCH":
-            say = "Tell them the order is confirmed, and thank them."
+            say = (
+                "Tell them the order is confirmed, thank them and say goodbye."
+                " Never say sir or madam, or ji in English."
+            )
         else:
             say = "Say you must check this first and will come back. Do not agree to anything."
         return {"result": result, "say": say}

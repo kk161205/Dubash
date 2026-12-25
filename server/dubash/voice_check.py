@@ -9,7 +9,7 @@ import sys
 from dataclasses import replace
 
 from .config import get_settings
-from .conversations.store import Turn
+from .conversations.store import Turn, language_of
 from .db import connect
 from .desk.offers import prices_given
 from .money import format_rupees
@@ -70,7 +70,11 @@ def quick_enough(result: Result) -> list[str]:
 
 def judge(result: Result) -> list[str]:
     """Only words that were really heard count."""
-    heard = [replace(turn, text=turn.heard_text) for turn in result.turns]
+    heard = [
+        replace(turn, text=turn.heard_text, language=language_of(turn.heard_text))
+        for turn in result.turns
+        if turn.heard_text
+    ]
     result = replace(result, turns=heard)
     return always(result) + right_price(result) + quick_enough(result)
 

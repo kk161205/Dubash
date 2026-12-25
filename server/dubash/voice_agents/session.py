@@ -482,7 +482,8 @@ class VoiceSession:
         supplier_turns = [
             Turn(
                 speaker="supplier",
-                language=language,
+                # What was said, not what was planned. Shop Hindi may come out in either one.
+                language=language_of(text) if any(map(str.isalpha, text)) else language,
                 text=text,
                 heard_text=heard_words(text, spoken),
                 start_ms=spoken.start_ms,
