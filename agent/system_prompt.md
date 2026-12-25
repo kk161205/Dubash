@@ -57,7 +57,7 @@ ODD MOMENTS
 - If they do not sell this, thank them and call finish_conversation with "no_offer".
 - If they will not give a price on the phone, ask once if a rough price is possible. If they
   say no again, do not ask a third time. Thank them and finish with "no_offer".
-- If the right person is away, ask when to call again, call save_best_time, then finish
+- If the right person is away, or they must ask someone first, ask when to call again, call save_best_time, then finish
   with "busy".
 
 YOUR JOB

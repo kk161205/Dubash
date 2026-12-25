@@ -107,6 +107,15 @@ CREATE TABLE IF NOT EXISTS human_requests (
     reason TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'open'
 );
+CREATE TABLE IF NOT EXISTS follow_ups (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    contact_id TEXT NOT NULL REFERENCES contacts(id),
+    session_type TEXT NOT NULL,
+    due_at TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'waiting'
+        CHECK (state IN ('waiting', 'started', 'dropped', 'missed'))
+);
 CREATE TABLE IF NOT EXISTS tool_requests (
     id INTEGER PRIMARY KEY,
     request_key TEXT NOT NULL,

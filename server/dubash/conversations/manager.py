@@ -14,6 +14,7 @@ from ..config import Settings
 from ..credits import CreditGuard, SpendingRefused
 from ..db import connect, new_id, transaction
 from ..desk.approvals import approve_offer, cancel_approvals, start_confirming
+from ..desk.follow_ups import due_follow_ups
 from ..desk.offers import best_offers
 from ..llm import SarvamLLM
 from ..memory import remember
@@ -30,6 +31,8 @@ logger = logging.getLogger(__name__)
 MAX_AT_ONCE = 4
 # The first supplier starts alone, so that a real offer can exist for the others to hear.
 HEAD_START_SECONDS = 40.0
+# How often it looks for suppliers who asked to be called again.
+LOOK_SECONDS = 5.0
 
 
 class NotPossible(Exception):
@@ -64,6 +67,8 @@ class ConversationManager:
         self._stops: dict[str, threading.Event] = {}
         self._work: dict[str, list[Future[None]]] = {}
         self.problems: dict[str, str] = {}
+        self._closing = threading.Event()
+        self._watcher: threading.Thread | None = None
 
     def recover(self) -> None:
         """After a restart, nothing resumes on its own. Confirmed offers stay valid."""
@@ -83,7 +88,23 @@ class ConversationManager:
         finally:
             db.close()
 
+    def watch(self) -> None:
+        """Call back the suppliers who asked for it, without being told."""
+
+        def look() -> None:
+            while not self._closing.wait(LOOK_SECONDS):
+                try:
+                    self.follow_up()
+                except Exception:
+                    logger.exception("Could not look for follow-ups")
+
+        self._watcher = threading.Thread(target=look, name="follow-ups", daemon=True)
+        self._watcher.start()
+
     def close(self) -> None:
+        self._closing.set()
+        if self._watcher:
+            self._watcher.join()
         for stop in self._stops.values():
             stop.set()
         self._pool.shutdown(wait=True, cancel_futures=True)
@@ -196,6 +217,50 @@ class ConversationManager:
         state = "AwaitingDealApproval" if best_offers(db, task_id) else "NoGoodOffer"
         db.execute("UPDATE tasks SET state = ? WHERE id = ?", (state, task_id))
 
+    # Calling again
+
+    def follow_up(self) -> None:
+        """Start every follow-up that is due. The user's first approval covers these suppliers."""
+        if self._llm is None or self._speech is None:
+            return
+        db = connect(self._settings.database_path)
+        try:
+            due = due_follow_ups(db, now())
+            for row in due:
+                self._call_again(db, row)
+        finally:
+            db.close()
+
+    def _call_again(self, db: sqlite3.Connection, row: sqlite3.Row) -> None:
+        task_id, conversation = row["task_id"], new_id("conv")
+        try:
+            self._check_ready(row["session_type"])
+        except NotPossible as problem:
+            logger.warning("A follow-up was not made: %s", problem)
+            db.execute("UPDATE follow_ups SET state = 'missed' WHERE id = ?", (row["id"],))
+            return
+        try:
+            with transaction(db):
+                self._move(db, task_id, ("AwaitingDealApproval", "NoGoodOffer"), "Talking")
+                db.execute("UPDATE follow_ups SET state = 'started' WHERE id = ?", (row["id"],))
+                db.execute(
+                    "INSERT INTO conversations"
+                    " (id, task_id, contact_id, kind, session_type, state, started_at)"
+                    " VALUES (?, ?, ?, 'quote', ?, 'live', ?)",
+                    (conversation, task_id, row["contact_id"], row["session_type"], to_text(now())),
+                )
+        except NotPossible:
+            return  # Another supplier of this task is being called. It comes after that.
+        stop = self._stops[task_id] = threading.Event()
+
+        def run() -> None:
+            try:
+                self._talk(conversation, row["card_id"], row["session_type"], stop, again=True)
+            finally:
+                self._finish_quotes(task_id)
+
+        self._work[task_id] = [self._pool.submit(run)]
+
     # The second approval
 
     def confirm_offer(self, offer_id: str) -> str:
@@ -273,9 +338,10 @@ class ConversationManager:
         session_type: str,
         stop: threading.Event,
         confirm_paise: int | None = None,
+        again: bool = False,
     ) -> None:
         try:
-            card = load_card(card_id)
+            card = load_card(card_id, again)
             brain = SupplierBrain(card, self._llm, self._today(), conversation)
             if confirm_paise is not None:
                 brain.already_offered(confirm_paise)

@@ -46,6 +46,7 @@ export type Task = {
   max_price_paise: number;
   user_language: Language;
   conversations: Conversation[];
+  follow_ups: { supplier: string; due_at: string; state: "waiting" | "missed" }[];
   good_offers: string[];
   closest_offer: string | null;
   report: string | null;
@@ -90,6 +91,14 @@ export const rupees = (paise: number) =>
     style: "currency",
     currency: "INR",
     minimumFractionDigits: paise % 100 ? 2 : 0,
+  });
+
+export const clock = (moment: string) =>
+  new Date(moment).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    weekday: "short",
+    hour: "numeric",
+    minute: "2-digit",
   });
 
 export const day = (date: string) =>

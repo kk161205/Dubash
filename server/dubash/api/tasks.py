@@ -191,6 +191,12 @@ def show_task(task_id: str, db: Database, manager: Manager) -> dict[str, Any]:
         (task_id,),
     ).fetchall():
         conversations.append(show_conversation(db, manager, row))
+    follow_ups = db.execute(
+        "SELECT contacts.name AS supplier, due_at, state FROM follow_ups"
+        " JOIN contacts ON contacts.id = follow_ups.contact_id"
+        " WHERE task_id = ? AND state IN ('waiting', 'missed') ORDER BY due_at",
+        (task_id,),
+    ).fetchall()
     report = db.execute("SELECT text FROM reports WHERE task_id = ?", (task_id,)).fetchone()
     return {
         "id": task_id,
@@ -201,6 +207,7 @@ def show_task(task_id: str, db: Database, manager: Manager) -> dict[str, Any]:
         "max_price_paise": task["max_price_paise"],
         "user_language": task["user_language"],
         "conversations": conversations,
+        "follow_ups": [dict(row) for row in follow_ups],
         "good_offers": good,
         "closest_offer": closest["id"] if closest else None,
         "report": report["text"] if report else None,

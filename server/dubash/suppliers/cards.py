@@ -79,6 +79,14 @@ class Behaviour(Strict):
     vague_price: str | None = None
 
 
+class Later(Strict):
+    """How the same supplier is when Dubash calls again at the time it asked for."""
+
+    pricing: Pricing
+    delivery: Delivery
+    behaviour: Behaviour = Behaviour()
+
+
 class RoleCard(Strict):
     id: str
     display_name: str
@@ -88,6 +96,7 @@ class RoleCard(Strict):
     pricing: Pricing | None = None
     delivery: Delivery | None = None
     behaviour: Behaviour = Behaviour()
+    later: Later | None = None
 
     @model_validator(mode="after")
     def check_parts(self) -> "RoleCard":
@@ -98,11 +107,21 @@ class RoleCard(Strict):
         return self
 
 
-def load_card(card_id: str) -> RoleCard:
+def load_card(card_id: str, again: bool = False) -> RoleCard:
     cards = {path.stem: path for path in CARDS.glob("*.yaml")}
     if card_id not in cards:
         raise KeyError(f"There is no supplier card called {card_id}.")
-    return RoleCard.model_validate(yaml.safe_load(cards[card_id].read_text(encoding="utf-8")))
+    card = RoleCard.model_validate(yaml.safe_load(cards[card_id].read_text(encoding="utf-8")))
+    if again and card.later:
+        later = card.later
+        return card.model_copy(
+            update={
+                "pricing": later.pricing,
+                "delivery": later.delivery,
+                "behaviour": later.behaviour,
+            }
+        )
+    return card
 
 
 class PriceBook:

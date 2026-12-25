@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { call, day, read, rupees, type Conversation, type Task } from "./api";
+import { call, clock, day, read, rupees, type Conversation, type Task } from "./api";
 
 const HEADINGS: Record<string, string> = {
   AwaitingPlanApproval: "The plan is waiting for you",
@@ -39,6 +39,8 @@ export function TaskView({ id, busy, run, leave }: Props) {
         const waiting = !next.report && ["AwaitingDealApproval", "NoGoodOffer"].includes(next.state);
         if (RUNNING.includes(next.state) || waiting || next.conversations.some((c) => c.state === "live"))
           timer = window.setTimeout(look, 1000);
+        else if (["AwaitingDealApproval", "NoGoodOffer"].includes(next.state) && next.follow_ups.length)
+          timer = window.setTimeout(look, 3000);
       } catch (problem) {
         if (stopped) return;
         setLost((problem as Error).message);
@@ -130,6 +132,15 @@ export function TaskView({ id, busy, run, leave }: Props) {
           that price, start a new task with a higher limit.
         </p>
       )}
+
+      {!["Agreed", "Cancelled"].includes(task.state) &&
+        task.follow_ups.map((next) => (
+          <p key={next.supplier + next.due_at}>
+            {next.state === "waiting"
+              ? `Dubash will call ${next.supplier} again on its own: ${clock(next.due_at)}.`
+              : `Dubash missed the call to ${next.supplier} planned for ${clock(next.due_at)}. Voice was off or Dubash was not running.`}
+          </p>
+        ))}
 
       <div className="talks">
         {talks.map((talk) => (

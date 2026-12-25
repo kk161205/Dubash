@@ -81,7 +81,15 @@ def build_brief(db: sqlite3.Connection, conversation_id: str) -> AgentBrief:
         " JOIN contacts ON contacts.id = conversations.contact_id WHERE conversations.id = ?",
         (conversation_id,),
     ).fetchone()
-    facts = "; ".join(json.loads(row["shareable_facts"]))
+    shared = json.loads(row["shareable_facts"])
+    if db.execute(
+        "SELECT 1 FROM conversations AS now JOIN conversations AS before"
+        " ON before.task_id = now.task_id AND before.contact_id = now.contact_id"
+        " AND before.kind = 'quote' AND before.rowid < now.rowid WHERE now.id = ?",
+        (conversation_id,),
+    ).fetchone():
+        shared.append("You called them earlier, and they asked you to call again now")
+    facts = "; ".join(shared)
     for text in (row["item"], facts, row["name"], row["user_name"]):
         numbers = re.findall(r"\d[\d,]*(?:\.\d+)?", text)
         if row["max_price_paise"] in {rupees_to_paise(number) for number in numbers}:

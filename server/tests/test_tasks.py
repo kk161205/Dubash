@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
+from dubash.clock import now, to_text
 from dubash.conversations.manager import ConversationManager
 from dubash.db import new_id
 from dubash.main import create_app
@@ -18,7 +19,7 @@ from dubash.money import with_commas
 from dubash.planner.days import day_within
 from dubash.planner.files import FileProblem, read_suppliers
 from dubash.planner.plan import PlanFailed, make_plan
-from dubash.reporter.report import gather_facts, plain_report, write_report
+from dubash.reporter.report import CALL_AGAIN, gather_facts, plain_report, write_report
 
 TODAY = date(2026, 12, 25)
 READ = {
@@ -181,7 +182,9 @@ def test_one_failure_does_not_stop_the_others(web, monkeypatch):
 
     real = manager.load_card
     monkeypatch.setattr(
-        manager, "load_card", lambda name: real("missing" if name == "supplier_1" else name)
+        manager,
+        "load_card",
+        lambda name, again: real("missing" if name == "supplier_1" else name, again),
     )
     task = start(web)
     web.manager.wait(task)
@@ -347,12 +350,12 @@ def test_the_plain_report_mentions_everyone():
         "suppliers": [
             {"name": "Shop A", "result": "gave an offer", "price": "₹650 for each piece"},
             {"name": "Shop B", "result": "gave an offer above the limit", "price": "₹760 for each"},
-            {"name": "Shop C", "result": "was busy", "better time to call": "tomorrow at 11 am"},
+            {"name": "Shop C", "result": "was busy", CALL_AGAIN: "26 December, 11:00 am"},
         ],
     }
     english = plain_report(facts, "English")
     assert "Shop B offered ₹760, which is above your limit." in english
-    assert "Shop C was busy and asked for a call tomorrow at 11 am." in english
+    assert "Shop C was busy. I will call again at 26 December, 11:00 am." in english
     hindi = plain_report(facts, "Hindi")
     assert "₹760" in hindi and "Shop C के पास समय नहीं था।" in hindi
 
@@ -363,3 +366,42 @@ def test_large_amounts_have_commas():
         "32,500",
         "1,23,456",
     ]
+
+
+def test_dubash_calls_again_on_its_own(web, db):
+    task = start(web)
+    web.manager.wait(task)
+    seen = web.get(f"/api/tasks/{task}").json()
+    supplier = seen["conversations"][3]
+    contact = db.execute(
+        "SELECT contact_id FROM conversations WHERE id = ?", (supplier["id"],)
+    ).fetchone()[0]
+    db.execute(
+        "INSERT INTO follow_ups (id, task_id, contact_id, session_type, due_at)"
+        " VALUES ('f', ?, ?, 'text', ?)",
+        (task, contact, to_text(now())),
+    )
+    assert web.get(f"/api/tasks/{task}").json()["follow_ups"][0]["state"] == "waiting"
+    web.llm.price = 640
+    web.manager.follow_up()
+    web.manager.wait(task)
+    seen = web.get(f"/api/tasks/{task}").json()
+    assert seen["state"] == "AwaitingDealApproval" and seen["follow_ups"] == []
+    assert len(seen["conversations"]) == 5
+    assert "₹640" in seen["report"] and seen["report"].count(supplier["supplier"]) == 1
+    # Nothing is due any more.
+    web.manager.follow_up()
+    assert len(web.get(f"/api/tasks/{task}").json()["conversations"]) == 5
+
+
+def test_a_voice_follow_up_is_missed_while_voice_is_off(web, db):
+    task = start(web)
+    web.manager.wait(task)
+    contact = db.execute("SELECT contact_id FROM conversations").fetchone()[0]
+    db.execute(
+        "INSERT INTO follow_ups (id, task_id, contact_id, session_type, due_at)"
+        " VALUES ('f', ?, ?, 'voice', ?)",
+        (task, contact, to_text(now())),
+    )
+    web.manager.follow_up()
+    assert web.get(f"/api/tasks/{task}").json()["follow_ups"][0]["state"] == "missed"

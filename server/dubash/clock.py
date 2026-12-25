@@ -29,5 +29,12 @@ def spoken_date(day: date) -> str:
     return f"{day.day} {day:%B}"
 
 
+def spoken_time(moment: datetime) -> str:
+    """Such as "26 December, 11:00 am", in India time."""
+    local = moment.astimezone(INDIA)
+    half = "am" if local.hour < 12 else "pm"
+    return f"{spoken_date(local.date())}, {local.hour % 12 or 12}:{local:%M} {half}"
+
+
 def hours_later(moment: datetime, hours: int) -> datetime:
     return moment + timedelta(hours=hours)

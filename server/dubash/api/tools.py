@@ -22,6 +22,7 @@ from ..config import Settings
 from ..conversations.store import language_of
 from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused, confirm_terms
+from ..desk.follow_ups import plan_follow_up
 from ..desk.offers import SAME_ROUND_SECONDS, SENTENCES, record_offer
 from ..desk.rules import Move, Offer
 from ..money import rupees_to_paise
@@ -303,6 +304,8 @@ def save_best_time(body: SaveBestTime, db: Database) -> Reply:
             "UPDATE contacts SET best_time = ? WHERE id = ?",
             (body.time, conversation["contact_id"]),
         )
+        if conversation["kind"] == "quote":
+            plan_follow_up(db, conversation, body.time)
         return {"status": "SAVED"}
 
     return answer_once(db, "save_best_time", body, act)
