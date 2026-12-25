@@ -127,6 +127,39 @@ def test_supplier_sentence_cut_by_the_end_is_not_saved_as_heard(line):
     assert heard_words("a b c d", asyncio.run(go())) == "a b"
 
 
+def test_quiet_counts_from_the_last_sound(line):
+    async def go():
+        line.bridge.say(tone(10))
+        await line.ticks(5)
+        assert line.bridge.quiet_for_ms == 0
+        await line.ticks(8)
+        assert line.bridge.quiet_for_ms == 60
+
+    asyncio.run(go())
+
+
+def test_replaced_sentence_is_marked_as_cut(line):
+    first = line.bridge.say(tone(10))
+    line.bridge.say(tone(1))
+    assert first.cut
+
+
+def test_dubash_is_still_heard_after_the_line_closes(tmp_path):
+    async def go():
+        bridge = AudioBridge(tmp_path / "closed.wav")
+
+        async def send(audio, frames):
+            raise ConnectionError("closed")
+
+        bridge.open(send)
+        await bridge.output(tone(2), 16000)
+        for _ in range(3):
+            await bridge.tick()
+        return bridge.position_ms
+
+    assert asyncio.run(go()) == 60
+
+
 def test_real_clock_keeps_time(tmp_path):
     async def go():
         bridge = AudioBridge(tmp_path / "clock.wav")

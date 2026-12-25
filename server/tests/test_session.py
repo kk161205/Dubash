@@ -164,6 +164,31 @@ def test_greeting_without_text_is_filled_in(db, make):
     assert "AI" in first and "रिकॉर्ड" in first
 
 
+def test_goodbye_is_saved_when_dubash_hangs_up(db, make):
+    class Agent(fake_agent([])):
+        async def speak(self):
+            await self.words(SimpleNamespace(role="bot", content="Hello"))
+            await self.bridge.output(SPEECH, 16000)
+            await self.heard.wait()
+            await self.words(SimpleNamespace(role="bot", content="Namaste ji"))
+            await self.bridge.output(SPEECH * 3, 16000)
+            self.gone.set()
+
+    live, _, _, _ = make(Agent, thought("जी"))
+    asyncio.run(live.run())
+    last = db.execute("SELECT * FROM turns ORDER BY start_ms DESC").fetchone()
+    assert (last["heard_text"], last["interrupted"]) == ("Namaste ji", 0)
+
+
+def test_hello_after_real_quiet(make, ready, monkeypatch):
+    monkeypatch.setattr(module, "NOBODY_SPOKE_MS", 300)
+    live, speech, _, _ = make(
+        fake_agent([]), config=ready.model_copy(update={"max_conversation_seconds": 1})
+    )
+    asyncio.run(live.run())
+    assert ("Hello?", "en-IN") in speech.said
+
+
 def test_time_limit_ends_the_conversation(db, make, ready):
     short = ready.model_copy(update={"max_conversation_seconds": 1})
     live, _, guard, talk = make(fake_agent([]), config=short)

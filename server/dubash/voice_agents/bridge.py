@@ -103,6 +103,7 @@ class AudioBridge(AsyncAudioInterface):
         self._utterance: Utterance | None = None
         self._spoken: Spoken | None = None
         self._quiet_ms = 0
+        self._last_sound_ms = 0
         self._ticks = 0
         self.other_sound: dict[int, OtherSound] = {}
 
@@ -123,6 +124,13 @@ class AudioBridge(AsyncAudioInterface):
         """How long the current speech has been playing."""
         return self.position_ms - self._utterance.start_ms if self._utterance else 0
 
+    @property
+    def quiet_for_ms(self) -> int:
+        """How long nobody has spoken."""
+        if self.dubash_speaking or self.supplier_speaking:
+            return 0
+        return self.position_ms - self._last_sound_ms
+
     # What the SDK calls
 
     async def start(self, input_callback: Callable[[bytes, int], Awaitable[None]]) -> None:
@@ -142,7 +150,8 @@ class AudioBridge(AsyncAudioInterface):
             self._from_supplier.clear()
             self._spoken = None
         for rate, sound in self.other_sound.items():
-            logger.warning("Not played, at %d Hz: %s", rate, sound)
+            level = logging.WARNING if sound.loud_ms else logging.INFO
+            logger.log(level, "Not played, at %d Hz: %s", rate, sound)
         self.other_sound = {}
         self._send = None
         if self._wave:
@@ -165,7 +174,7 @@ class AudioBridge(AsyncAudioInterface):
         self._quiet_ms = 0
 
     def _measure(self, audio: bytes, rate: int) -> None:
-        """Voice Agents sends some extra pieces at 8,000 Hz beside its real speech."""
+        """Voice Agents sends silence at 8,000 Hz between its sentences."""
         sound = self.other_sound.setdefault(rate, OtherSound(first_ms=self.position_ms))
         length = len(audio) // 2 * 1000 // rate
         sound.last_ms = self.position_ms
@@ -186,6 +195,8 @@ class AudioBridge(AsyncAudioInterface):
 
     def say(self, audio: bytes, on_purpose: bool = False) -> Spoken:
         """Play the supplier's speech: 16-bit mono at 16,000 Hz, without a WAV header."""
+        if self._spoken and self._from_supplier:
+            self._spoken.cut = True
         self._from_supplier = bytearray(audio)
         self._spoken = Spoken(len(audio), on_purpose)
         return self._spoken
@@ -218,6 +229,8 @@ class AudioBridge(AsyncAudioInterface):
         if not self._from_supplier:
             self._spoken = None
         self._ticks += 1
+        if played or said:
+            self._last_sound_ms = self.position_ms
         if self._utterance:
             if played:
                 self._utterance.played_bytes += played
@@ -230,7 +243,12 @@ class AudioBridge(AsyncAudioInterface):
         if self._on_sound:
             self._on_sound(left, right)
         if self._send:
-            await self._send(right, SAMPLES)
+            try:
+                await self._send(right, SAMPLES)
+            except Exception as error:
+                # The line is closed. Keep playing what Dubash has already sent.
+                logger.info("Sarvam no longer takes sound: %s", error)
+                self._send = None
 
     @staticmethod
     def _take(queue: bytearray) -> tuple[bytes, int]:

@@ -38,6 +38,7 @@ say: your reply.
 goodbye: true only if Dubash has said goodbye, or you are ending the call now."""
 
 WITH_PRICES = """Never write a price yourself, in digits or words. Write {{price}} where it goes.
+{{price}} is always for one piece, never for the whole order.
 You can supply any order of up to {quantity} pieces, delivered by {delivery}. Do not promise
 anything else. If Dubash repeats the order with the right price and date, begin with a clear
 yes. An order for fewer pieces is fine, so never correct the number."""
@@ -274,6 +275,10 @@ class SupplierBrain:
         words = say.replace("{price}", "")
         if self.card.languages.plan == "mixed" or not any(map(str.isalpha, words)):
             return True
+        if language == "Hindi":
+            # Shop Hindi is full of English words, so one word in three is enough.
+            hindi = len(re.findall(r"[\u0900-\u0963]+", words))
+            return hindi * 3 >= hindi + len(re.findall(r"[A-Za-z]+", words))
         return language_of(words) == language
 
     def _made_up_price(self, say: str) -> bool:
