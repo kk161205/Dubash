@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
 
     live_voice_enabled: bool = False
-    max_conversation_seconds: int = 55
+    max_conversation_seconds: int = 115
     session_budget_rupees: int = 20
     total_budget_rupees: int = 300
 

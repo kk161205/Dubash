@@ -15,6 +15,7 @@ from sarvam_conv_ai_sdk.tool import SarvamToolLanguageName
 from ..api.tools import conversation_token
 from ..config import Settings
 from ..conversations.store import Turn, language_of, outcome_of, save_conversation
+from ..conversations.text import agent_greeting
 from ..credits import CreditGuard, NotConnected, voice_agents_paise
 from ..db import connect
 from ..desk.brief import AgentBrief, build_brief
@@ -95,6 +96,7 @@ class VoiceSession:
         self._stop = stop or threading.Event()
         self._recording = settings.data_path / "recordings" / f"{conversation_id}.wav"
         self._words: list[str] = []
+        self._greeting = ""
         self._turns: list[Turn] = []
         self._spoken: list[tuple[Spoken, str, str]] = []
         self._cut_ins: list[tuple[str, bytes]] = []
@@ -111,6 +113,7 @@ class VoiceSession:
         finally:
             db.close()
         config = make_config(self._settings, brief)
+        self._greeting = agent_greeting(brief)
         limit = self._settings.max_conversation_seconds
         with self._guard.paid_request(
             "voice_agents", voice_agents_paise(limit), f"up to {limit} seconds", self._id
@@ -195,6 +198,9 @@ class VoiceSession:
                 if not (self.bridge.dubash_speaking or self.bridge.supplier_speaking):
                     await self._speak(HELLO, "en-IN", "English")
                 continue
+            if not text and not self._turns:
+                # Sarvam sends no text for the greeting, but its words are fixed.
+                text = self._greeting
             heard = heard_words(text, utterance)
             self._turns.append(
                 Turn(

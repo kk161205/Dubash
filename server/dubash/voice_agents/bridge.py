@@ -8,6 +8,7 @@ import asyncio
 import logging
 import time
 import wave
+from array import array
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,8 @@ CHUNK = SAMPLES * 2
 SILENCE = bytes(CHUNK)
 # Dubash has finished speaking after this much quiet. It includes the supplier's pause.
 QUIET_MS = 400
+# Sound with no sample above this is silence or faint noise.
+LOUD = 500
 
 
 @dataclass
@@ -38,6 +41,19 @@ class Utterance:
     @property
     def heard_share(self) -> float:
         return self.played_bytes / self.received_bytes if self.received_bytes else 0.0
+
+
+@dataclass
+class OtherSound:
+    """What arrived at another sample rate. It is measured, not played."""
+
+    first_ms: int
+    last_ms: int = 0
+    pieces: int = 0
+    sound_ms: int = 0
+    loud_ms: int = 0
+    # Loud pieces that arrived while Dubash was already speaking, so perhaps a copy.
+    loud_while_speaking_ms: int = 0
 
 
 @dataclass
@@ -88,6 +104,7 @@ class AudioBridge(AsyncAudioInterface):
         self._spoken: Spoken | None = None
         self._quiet_ms = 0
         self._ticks = 0
+        self.other_sound: dict[int, OtherSound] = {}
 
     @property
     def position_ms(self) -> int:
@@ -120,6 +137,13 @@ class AudioBridge(AsyncAudioInterface):
             self._loop = None
         if self._utterance:
             self._finish_utterance(interrupted=bool(self._from_dubash))
+        if self._spoken and self._from_supplier:
+            self._spoken.cut = True
+            self._from_supplier.clear()
+            self._spoken = None
+        for rate, sound in self.other_sound.items():
+            logger.warning("Not played, at %d Hz: %s", rate, sound)
+        self.other_sound = {}
         self._send = None
         if self._wave:
             self._wave.close()
@@ -128,7 +152,8 @@ class AudioBridge(AsyncAudioInterface):
     async def output(self, audio: bytes, sample_rate: int | None = None) -> None:
         """Sound from Dubash. It may arrive much faster than it is spoken."""
         if sample_rate not in (None, SAMPLE_RATE):
-            raise ValueError(f"Expected {SAMPLE_RATE} Hz from Voice Agents, got {sample_rate}")
+            self._measure(audio, sample_rate)
+            return
         if self._utterance is None:
             self._utterance = Utterance(start_ms=self.position_ms)
             if self._spoken and not self._spoken.on_purpose:
@@ -138,6 +163,18 @@ class AudioBridge(AsyncAudioInterface):
         self._utterance.received_bytes += len(audio)
         self._from_dubash += audio
         self._quiet_ms = 0
+
+    def _measure(self, audio: bytes, rate: int) -> None:
+        """Voice Agents sends some extra pieces at 8,000 Hz beside its real speech."""
+        sound = self.other_sound.setdefault(rate, OtherSound(first_ms=self.position_ms))
+        length = len(audio) // 2 * 1000 // rate
+        sound.last_ms = self.position_ms
+        sound.pieces += 1
+        sound.sound_ms += length
+        if max(map(abs, array("h", audio[: len(audio) // 2 * 2])), default=0) > LOUD:
+            sound.loud_ms += length
+            if self.dubash_speaking:
+                sound.loud_while_speaking_ms += length
 
     def interrupt(self) -> None:
         """Sarvam heard the supplier speak over Dubash, so drop what was not played."""

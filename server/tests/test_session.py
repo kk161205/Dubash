@@ -155,6 +155,15 @@ def test_refused_recording_leaves_no_audio(db, make, ready):
     assert db.execute("SELECT COUNT(*) FROM turns").fetchone()[0] == 0
 
 
+def test_greeting_without_text_is_filled_in(db, make):
+    live, _, _, _ = make(
+        fake_agent(["", "Dhanyavaad"]), thought("जी"), thought("नमस्ते", goodbye=True)
+    )
+    asyncio.run(live.run())
+    first = db.execute("SELECT heard_text FROM turns ORDER BY start_ms").fetchone()[0]
+    assert "AI" in first and "रिकॉर्ड" in first
+
+
 def test_time_limit_ends_the_conversation(db, make, ready):
     short = ready.model_copy(update={"max_conversation_seconds": 1})
     live, _, guard, talk = make(fake_agent([]), config=short)

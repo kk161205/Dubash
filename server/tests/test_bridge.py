@@ -105,9 +105,26 @@ def test_recording_keeps_the_two_sides_apart(line):
     assert frames[-4:] == bytes(4)
 
 
-def test_wrong_sample_rate_is_refused(line):
-    with pytest.raises(ValueError):
-        asyncio.run(line.bridge.output(tone(1), 8000))
+def test_sound_at_another_rate_is_measured_but_not_played(line, caplog):
+    async def go():
+        await line.bridge.output(SILENCE, 8000)
+        await line.bridge.output(tone(1, 127) + b"\x00\x7f", 8000)
+        assert not line.bridge.dubash_speaking
+        await line.bridge.stop()
+
+    asyncio.run(go())
+    assert "8000 Hz" in caplog.text
+    assert "pieces=2, sound_ms=80, loud_ms=40, loud_while_speaking_ms=0" in caplog.text
+
+
+def test_supplier_sentence_cut_by_the_end_is_not_saved_as_heard(line):
+    async def go():
+        spoken = line.bridge.say(tone(10))
+        await line.ticks(5)
+        await line.bridge.stop()
+        return spoken
+
+    assert heard_words("a b c d", asyncio.run(go())) == "a b"
 
 
 def test_real_clock_keeps_time(tmp_path):
