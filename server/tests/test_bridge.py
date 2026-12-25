@@ -127,6 +127,56 @@ def test_supplier_sentence_cut_by_the_end_is_not_saved_as_heard(line):
     assert heard_words("a b c d", asyncio.run(go())) == "a b"
 
 
+def loud(ticks: int) -> bytes:
+    return b"\x00\x10" * (CHUNK // 2) * ticks
+
+
+def test_dubash_gives_way_before_sarvam_notices(line):
+    async def go():
+        await line.bridge.output(loud(200), 16000)
+        await line.ticks(50)
+        line.bridge.say(loud(100), on_purpose=True)
+        await line.ticks(30)
+        assert not line.bridge.dubash_speaking
+        await line.bridge.output(loud(5), 16000)  # late pieces of the same sentence
+        assert not line.bridge.dubash_speaking
+        line.bridge.interrupt()
+        await line.bridge.output(loud(5), 16000)  # the new answer
+        assert line.bridge.dubash_speaking
+
+    asyncio.run(go())
+    assert (line.finished[0].end_ms, line.finished[0].interrupted) == (1600, True)
+
+
+def test_dubash_may_speak_again_if_sarvam_never_reports_it(line):
+    async def go():
+        await line.bridge.output(loud(200), 16000)
+        line.bridge.say(loud(40), on_purpose=True)
+        await line.ticks(80)
+        await line.bridge.output(loud(1), 16000)
+        assert not line.bridge.dubash_speaking
+        await line.ticks(15)
+        await line.bridge.output(loud(1), 16000)
+        assert line.bridge.dubash_speaking
+
+    asyncio.run(go())
+
+
+def test_short_haan_does_not_stop_dubash(line):
+    async def go():
+        await line.bridge.output(loud(200), 16000)
+        line.bridge.say(loud(25), on_purpose=True)
+        await line.ticks(60)
+        assert line.bridge.dubash_speaking
+
+    asyncio.run(go())
+
+
+def test_time_limits_the_words_that_were_heard():
+    repeated = Utterance(0, 2000, played_bytes=64000, received_bytes=64000, interrupted=True)
+    assert len(heard_words("word " * 60, repeated).split()) == 7
+
+
 def test_quiet_counts_from_the_last_sound(line):
     async def go():
         line.bridge.say(tone(10))

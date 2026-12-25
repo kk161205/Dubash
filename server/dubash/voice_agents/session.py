@@ -210,6 +210,8 @@ class VoiceSession:
         taken = []
         while not self._finished.empty():
             utterance, text = self._finished.get_nowait()
+            if not text and not utterance.played_bytes:
+                continue
             if not text and not self._turns:
                 # Sarvam sends no text for the greeting, but its words are fixed.
                 text = self._greeting

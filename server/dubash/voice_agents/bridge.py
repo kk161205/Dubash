@@ -6,6 +6,7 @@ and the sound sent to Sarvam all use it, so their times always agree.
 
 import asyncio
 import logging
+import math
 import time
 import wave
 from array import array
@@ -26,6 +27,15 @@ SILENCE = bytes(CHUNK)
 QUIET_MS = 400
 # Sound with no sample above this is silence or faint noise.
 LOUD = 500
+# Dubash gives way after the supplier has spoken over it for this long. A short "haan"
+# does not count.
+GIVE_WAY_MS = 600
+# After giving way, late pieces of the same sentence are dropped until the supplier has
+# been quiet for this long, or until Sarvam reports the interruption.
+STAY_QUIET_MS = 1000
+# Nobody speaks faster than this, so it limits how much of a cut sentence was heard.
+WORDS_PER_SECOND = 3.5
+BYTES_PER_SECOND = SAMPLE_RATE * 2
 
 
 @dataclass
@@ -78,11 +88,23 @@ class Spoken:
 
 
 def heard_words(text: str, speech: Utterance | Spoken) -> str:
-    """The part of the text that was played. An estimate, cut at a whole word."""
+    """The part of the text that was played. An estimate, cut at a whole word.
+
+    Sarvam sends Dubash's sound little by little but its text early, and sometimes several
+    versions of it. So for Dubash, the time played limits the words too.
+    """
     if not speech.interrupted:
         return text
     words = text.split()
-    return " ".join(words[: int(len(words) * speech.heard_share)])
+    count = int(len(words) * speech.heard_share)
+    if isinstance(speech, Utterance):
+        seconds = speech.played_bytes / BYTES_PER_SECOND
+        count = min(count, math.ceil(seconds * WORDS_PER_SECOND))
+    return " ".join(words[:count])
+
+
+def is_loud(audio: bytes) -> bool:
+    return max(map(abs, array("h", audio[: len(audio) // 2 * 2])), default=0) > LOUD
 
 
 class AudioBridge(AsyncAudioInterface):
@@ -104,6 +126,9 @@ class AudioBridge(AsyncAudioInterface):
         self._spoken: Spoken | None = None
         self._quiet_ms = 0
         self._last_sound_ms = 0
+        self._overlap_ms = 0
+        self._gave_way = False
+        self._supplier_quiet_ms = 0
         self._ticks = 0
         self.other_sound: dict[int, OtherSound] = {}
 
@@ -163,6 +188,8 @@ class AudioBridge(AsyncAudioInterface):
         if sample_rate not in (None, SAMPLE_RATE):
             self._measure(audio, sample_rate)
             return
+        if self._gave_way:
+            return
         if self._utterance is None:
             self._utterance = Utterance(start_ms=self.position_ms)
             if self._spoken and not self._spoken.on_purpose:
@@ -180,13 +207,18 @@ class AudioBridge(AsyncAudioInterface):
         sound.last_ms = self.position_ms
         sound.pieces += 1
         sound.sound_ms += length
-        if max(map(abs, array("h", audio[: len(audio) // 2 * 2])), default=0) > LOUD:
+        if is_loud(audio):
             sound.loud_ms += length
             if self.dubash_speaking:
                 sound.loud_while_speaking_ms += length
 
     def interrupt(self) -> None:
-        """Sarvam heard the supplier speak over Dubash, so drop what was not played."""
+        """Sarvam heard the supplier speak over Dubash. What comes next is a new answer."""
+        self._gave_way = False
+        self._drop_the_rest()
+
+    def _drop_the_rest(self) -> None:
+        self._overlap_ms = 0
         self._from_dubash.clear()
         if self._utterance:
             self._finish_utterance(interrupted=True)
@@ -240,6 +272,7 @@ class AudioBridge(AsyncAudioInterface):
                 self._quiet_ms += TICK_MS
                 if self._quiet_ms >= QUIET_MS:
                     self._finish_utterance(interrupted=False)
+        self._give_way(bool(played), is_loud(right))
         if self._on_sound:
             self._on_sound(left, right)
         if self._send:
@@ -249,6 +282,19 @@ class AudioBridge(AsyncAudioInterface):
                 # The line is closed. Keep playing what Dubash has already sent.
                 logger.info("Sarvam no longer takes sound: %s", error)
                 self._send = None
+
+    def _give_way(self, dubash: bool, supplier: bool) -> None:
+        """Stop Dubash at once when it is spoken over. Sarvam takes a second or two."""
+        self._supplier_quiet_ms = 0 if self._spoken else self._supplier_quiet_ms + TICK_MS
+        if self._gave_way and self._supplier_quiet_ms >= STAY_QUIET_MS:
+            self._gave_way = False
+        if not self._spoken:
+            self._overlap_ms = 0
+        elif dubash and supplier:
+            self._overlap_ms += TICK_MS
+        if self._overlap_ms >= GIVE_WAY_MS and self._utterance:
+            self._gave_way = True
+            self._drop_the_rest()
 
     @staticmethod
     def _take(queue: bytearray) -> tuple[bytes, int]:
