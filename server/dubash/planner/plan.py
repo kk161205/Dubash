@@ -7,6 +7,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field, ValidationError
 
+from ..conversations.store import language_of
 from ..money import format_rupees, rupees_to_paise
 from .days import day_within
 
@@ -113,11 +114,14 @@ def make_plan(llm: Thinker, words: str, today: date) -> TaskCard:
     }
     return TaskCard(
         **values,
-        user_language=read.user_language,
+        # The words themselves show the language better than the model does.
+        user_language=language_of(words),
         shareable_facts=[
             fact.strip()[:200]
             for fact in read.shareable_facts
-            if fact.strip() and not mentions_price(fact, paise)
+            if fact.strip()
+            and not mentions_price(fact, paise)
+            and not re.fullmatch(r"for \w+\.?", fact.strip(), re.IGNORECASE)
         ],
         missing=[name for name, value in values.items() if value is None],
     )

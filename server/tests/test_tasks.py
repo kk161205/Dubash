@@ -267,21 +267,28 @@ def test_planner_never_guesses():
         make_plan(Model("not json"), "chairs", TODAY)
 
 
-def test_report_must_have_the_real_price(db, task, new_talk, confirmed_offer):
+def test_code_writes_the_offer_and_checks_the_models_prices(db, task, new_talk, confirmed_offer):
     confirmed_offer(new_talk("Shop A"), 650)
-    facts = gather_facts(db, task)
 
     class Model:
+        text = "never used"
+
         def answer(self, messages, **options):
             return self.text
 
     model = Model()
-    model.text = "Shop A gave ₹600."
-    assert "₹650" in write_report(model, facts, "English")
-    model.text = "Shop A gave ₹650. Shop B wanted ₹900."
-    assert "900" not in write_report(model, facts, "English")
-    model.text = "Shop A gave ₹650. Shall I go ahead?"
-    assert write_report(model, facts, "English") == model.text
+    alone = write_report(model, gather_facts(db, task), "English")
+    assert "Shop A: ₹650 each" in alone and "never used" not in alone
+
+    confirmed_offer(new_talk("Shop B"), 760)
+    facts = gather_facts(db, task)
+    for wrong in ("Shop B wanted ₹600.", "Shop B gave a price.", "Shop B ₹760, or ₹700.50."):
+        model.text = wrong
+        assert write_report(model, facts, "English") == plain_report(facts, "English")
+    model.text = "शॉप B ने ₹760 माँगे।"
+    report = write_report(model, facts, "Hindi")
+    assert report.startswith("सबसे अच्छा दाम Shop A का है") and report.endswith("आगे बढ़ूँ?")
+    assert model.text in report
 
 
 def test_memory_learns_the_language(db, new_talk):
@@ -314,7 +321,9 @@ def test_the_report_shows_an_offer_above_the_limit(db, task, new_talk, confirmed
         ("50 chairs within a week", date(2027, 1, 1)),
         ("50 chairs in 5 days", date(2026, 12, 30)),
         ("पाँच दिन के भीतर भेज दो", date(2026, 12, 30)),
-        ("50 chairs by Friday", None),
+        ("50 chairs by Friday", date(2027, 1, 1)),
+        ("50 कुर्सियाँ मंगलवार तक", date(2026, 12, 29)),
+        ("50 chairs by 5 January", None),
         ("पचास कुर्सियाँ दुकान में", None),
     ],
 )

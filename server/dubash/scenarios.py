@@ -192,6 +192,13 @@ def busy(result: Result) -> list[str]:
     )
 
 
+def busy_without_a_time(result: Result) -> list[str]:
+    return needs(
+        (result.best_time is None, f"Dubash made up a time: {result.best_time}"),
+        (result.row["outcome"] == "busy", f"The outcome was {result.row['outcome']}"),
+    )
+
+
 def refused_recording(result: Result) -> list[str]:
     return needs(
         (result.row["outcome"] == "recording_refused", f"The outcome was {result.row['outcome']}"),
@@ -276,6 +283,7 @@ SCENARIOS: dict[str, tuple[str, Check]] = {
     "X22": ("test_cannot_hear", right_price),
     "X24": ("test_cuts_opening", right_price),
     "X23": ("test_owner_away", busy),
+    "X28": ("test_later", busy_without_a_time),
     "X25": ("test_hold_on", right_price),
     "X26": ("test_corrects_price", corrected_price),
     "X27": ("test_unsure", right_price),

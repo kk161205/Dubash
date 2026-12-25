@@ -1,4 +1,4 @@
-"""Works out "within a week" in code, because the model sometimes counts wrongly."""
+"""Works out "within a week" and "by Friday" in code, because the model sometimes counts wrongly."""
 
 import re
 import unicodedata
@@ -59,8 +59,24 @@ WITHIN = [
 ]
 
 
+WEEKDAYS = [
+    r"monday|somvaar|somwar|सोमवार",
+    r"tuesday|mangalvaar|mangalwar|मंगलवार",
+    r"wednesday|budhvaar|budhwar|बुधवार",
+    r"thursday|guruvaar|guruwar|गुरुवार|गुरूवार|बृहस्पतिवार",
+    r"friday|shukravaar|shukrawar|शुक्रवार",
+    r"saturday|shanivaar|shaniwar|शनिवार",
+    r"sunday|ravivaar|raviwar|itvaar|itwar|रविवार|इतवार",
+]
+BY_WEEKDAY = [
+    re.compile(rf"\b(?:by|before)\s+(?:{names})\b|(?:{names})\s+(?:तक|tak|se pehle|से पहले)", re.I)
+    for names in WEEKDAYS
+]
+
+
 def day_within(words: str, today: date) -> date | None:
-    """The last day of "within 5 days" or "एक हफ़्ते में", or None if nothing like it was said."""
+    """The last day of "within 5 days", "एक हफ़्ते में" or "by Friday", or None if nothing like
+    it was said. "By Friday", said on a Friday, means the next one."""
     words = unicodedata.normalize("NFC", words)
     for pattern in WITHIN:
         found = pattern.search(words)
@@ -68,4 +84,7 @@ def day_within(words: str, today: date) -> date | None:
             count = found[1].lower()
             number = int(count) if count.isdecimal() else COUNTS[count]
             return today + timedelta(days=number * (7 if found[2] else 1))
+    for weekday, pattern in enumerate(BY_WEEKDAY):
+        if pattern.search(words):
+            return today + timedelta(days=(weekday - today.weekday() - 1) % 7 + 1)
     return None

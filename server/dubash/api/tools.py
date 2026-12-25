@@ -153,13 +153,17 @@ def in_their_language(say: object, words: str) -> object:
 
 # Hindi that the model gets wrong when it translates by itself.
 HINDI_LINES = {
-    Move.ASK_LOWER: "मुझे इससे कम भाव की उम्मीद थी।",
     Move.DECLINE: "आपके समय के लिए धन्यवाद। इस बार बात नहीं बन पाएगी। नमस्ते।",
 }
+ASKS_IN_HINDI = (
+    "जी, मुझे इससे कम भाव की उम्मीद थी। एक का {price} रुपये हो पाएगा?",
+    "समझता हूँ जी, पर पूरा ऑर्डर एक साथ है। क्या {price} रुपये तक आ सकते हैं?",
+)
 # A supplier can cut in before the greeting has said this.
 NOTICE_FIRST = (
     "Only if you have not said yet that you are an AI and that the call is recorded, say it first."
 )
+NEXT_PRICE = re.compile(r"(\d+(?:\.\d+)?) rupees for each piece")
 ASKS_BUDGET = re.compile(
     r"\bbudget\b|\bbajat\b|बजट|\b(?:most|maximum|max|highest)\b[^.?!]*\b(?:pay|spend|go)\b"
     r"|कितना (?:दे|खर्च)",
@@ -264,6 +268,8 @@ def record(body: RecordOffer, db: Database) -> Reply:
                 line = HINDI_LINES.get(reply["move"])
             if "very last price" in reply["say"]:
                 line = "अच्छा, तो इस ऑर्डर के लिए आपका आख़िरी भाव क्या होगा?"
+            if reply["move"] == Move.ASK_LOWER and (price := NEXT_PRICE.search(reply["say"])):
+                line = ASKS_IN_HINDI["Keep" in reply["say"]].format(price=price[1])
             if language_of(words) == "Hindi" and line:
                 reply["say"] += f" Say it like this: {line}"
             if conversation["session_type"] == "voice" and first:
