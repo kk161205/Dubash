@@ -212,6 +212,10 @@ def test_only_this_computer_reaches_the_web_endpoints(web):
     assert web.get("/api/health", headers={"Origin": "http://localhost:5173"}).status_code == 200
 
 
+def test_there_are_no_public_api_pages(web):
+    assert [web.get(page).status_code for page in ("/docs", "/redoc", "/openapi.json")] == [404] * 3
+
+
 def test_restart_leaves_nothing_running(settings, db, task, new_talk):
     new_talk("Shop")
     ConversationManager(settings, None, None, None).recover()

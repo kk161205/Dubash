@@ -25,7 +25,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         app.state.manager.close()
 
-    app = FastAPI(title="Dubash", lifespan=lifespan)
+    # No API pages: the tools address is public while a voice conversation runs.
+    app = FastAPI(title="Dubash", lifespan=lifespan, openapi_url=None)
     guard = CreditGuard(settings.database_path, settings)
     app.state.settings = settings
     app.state.guard = guard
