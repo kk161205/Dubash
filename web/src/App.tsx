@@ -44,7 +44,8 @@ export function App() {
       {status?.public_demo && !task && (
         <p className="intro">
           Try it here, free and without signing in. Four AI suppliers will bargain with Dubash in
-          front of you, and nobody is phoned. Your highest price stays secret from Dubash's voice.
+          front of you, and nobody is phoned. Your highest price stays secret from Dubash's voice. Please
+          leave out private details, such as phone numbers.
         </p>
       )}
       {problem && <p role="alert">{problem}</p>}

@@ -25,7 +25,7 @@ from .speech import SarvamSpeech
 logger = logging.getLogger(__name__)
 
 # What one visitor may do in a day.
-A_DAY = {"plan": 10, "speech": 10, "talk": 3, "deal": 6, "report": 6}
+A_DAY = {"plan": 10, "speech": 10, "talk": 3, "deal": 6, "report": 6, "game": 5}
 # People who share an internet connection count together, but get more room.
 SAME_ADDRESS = 4
 MAX_VISITORS = 30
@@ -87,7 +87,7 @@ class Visitors:
         today = india_today().isoformat()
         with self._lock:
             if what in ("talk", "deal"):
-                running = sum(visitor.manager.busy for visitor in self._visitors.values())
+                running = sum(visitor.manager.busy_alone for visitor in self._visitors.values())
                 if running >= MAX_TASKS_AT_ONCE:
                     raise HTTPException(429, "Dubash is busy for others. Try again in a minute.")
             for who, limit in ((name, A_DAY[what]), (address, A_DAY[what] * SAME_ADDRESS)):

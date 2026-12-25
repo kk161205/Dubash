@@ -34,6 +34,7 @@ export type Conversation = {
   best_time: string | null;
   wants_person: string | null;
   has_recording: boolean;
+  waits_for_you: boolean;
   proof: { words: string; from_seconds: number; to_seconds: number } | null;
   problem: string | null;
   turns: Turn[];
@@ -47,7 +48,9 @@ export type Task = {
   item: string;
   quantity: number;
   needed_by: string;
-  max_price_paise: number;
+  // Hidden while someone plays the shopkeeper.
+  max_price_paise: number | null;
+  game: { cost_paise: number } | null;
   user_language: Language;
   conversations: Conversation[];
   follow_ups: { supplier: string; due_at: string; state: "waiting" | "missed" }[];

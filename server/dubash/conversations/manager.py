@@ -22,6 +22,7 @@ from ..reporter.report import gather_facts, write_report
 from ..speech import SarvamSpeech
 from ..suppliers.brain import SupplierBrain
 from ..suppliers.cards import RoleCard, fit_to_task, load_card
+from ..suppliers.person import PERSON, PersonBrain, PersonLeft
 from ..voice_agents.session import VoiceSession
 from .store import Turn
 from .text import TextSession
@@ -64,6 +65,7 @@ class ConversationManager:
         self._pool = ThreadPoolExecutor(MAX_AT_ONCE, thread_name_prefix="conversation")
         self._lock = threading.Lock()
         self._sessions: dict[str, Session] = {}
+        self._people: dict[str, PersonBrain] = {}
         self._stops: dict[str, threading.Event] = {}
         self._work: dict[str, list[Future[None]]] = {}
         self.problems: dict[str, str] = {}
@@ -112,6 +114,21 @@ class ConversationManager:
     @property
     def busy(self) -> bool:
         return any(not work.done() for works in self._work.values() for work in works)
+
+    @property
+    def busy_alone(self) -> bool:
+        """Working without a person. A game mostly waits for someone to type."""
+        return self.busy and not self._people
+
+    def answer(self, conversation_id: str, words: str) -> None:
+        """The person who plays the supplier has typed something."""
+        person = self._people.get(conversation_id)
+        if person is None or not person.answer(words):
+            raise NotPossible("Dubash is not waiting for an answer now.")
+
+    def waits_for_person(self, conversation_id: str) -> bool:
+        person = self._people.get(conversation_id)
+        return person is not None and person.waiting.is_set()
 
     def turns_now(self, conversation_id: str) -> list[Turn] | None:
         """What was said so far in a running conversation."""
@@ -283,6 +300,8 @@ class ConversationManager:
                 ).fetchone()
                 if row is None:
                     raise NotPossible("This offer does not exist.")
+                if row["card_id"] == PERSON:
+                    raise NotPossible("This was a practice game, so there is nothing to approve.")
                 approval = approve_offer(db, row["task_id"], offer_id)
                 conversation = start_confirming(db, approval, "text")
         finally:
@@ -361,8 +380,12 @@ class ConversationManager:
         again: bool = False,
     ) -> None:
         try:
-            card = self._fitted(load_card(card_id, again), conversation)
-            brain = SupplierBrain(card, self._llm, self._today(), conversation)
+            if card_id == PERSON:
+                brain = self._people[conversation] = PersonBrain(stop)
+                card = brain.card
+            else:
+                card = self._fitted(load_card(card_id, again), conversation)
+                brain = SupplierBrain(card, self._llm, self._today(), conversation)
             if confirm_paise is not None:
                 brain.already_offered(confirm_paise)
             if session_type == "voice":
@@ -393,7 +416,7 @@ class ConversationManager:
                 remember(db, conversation)
             finally:
                 db.close()
-        except SpendingRefused as refused:
+        except (SpendingRefused, PersonLeft) as refused:
             self.problems[conversation] = str(refused)
             self._interrupted(conversation)
         except Exception:
@@ -402,6 +425,7 @@ class ConversationManager:
             self._interrupted(conversation)
         finally:
             self._sessions.pop(conversation, None)
+            self._people.pop(conversation, None)
 
     def _fitted(self, card: RoleCard, conversation: str) -> RoleCard:
         db = connect(self._settings.database_path)

@@ -139,6 +139,25 @@ button:disabled {
 .intro {
   max-width: 44rem;
 }
+.play {
+  max-width: 44rem;
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line);
+}
+.game {
+  max-width: 44rem;
+}
+.game .words {
+  height: min(26rem, 50vh);
+}
+.answer {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.5rem;
+}
 .examples button {
   padding: 0.25rem 0.7rem;
   font-weight: 400;

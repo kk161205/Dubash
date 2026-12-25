@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Game } from "./Game";
 import { call, clock, day, read, rupees, type Conversation, type Task } from "./api";
 
 const HEADINGS: Record<string, string> = {
@@ -61,6 +62,11 @@ export function TaskView({ id, busy, run, leave }: Props) {
       </p>
     );
 
+  if (task.game)
+    return <Game task={task} game={task.game} busy={busy} run={run} lost={lost} leave={leave} />;
+  // Only a game hides it.
+  const limit = task.max_price_paise!;
+
   const act = (path: string) =>
     run(async () => {
       await call(path, {});
@@ -90,7 +96,7 @@ export function TaskView({ id, busy, run, leave }: Props) {
         <h2 aria-live="polite">{HEADINGS[task.state] ?? task.state}</h2>
         <p>
           {repair ? `${task.item}, visit` : `${task.quantity} ${task.item}`} by{" "}
-          {day(task.needed_by)}, at most {rupees(task.max_price_paise)} {repair ? "in all" : "each"}
+          {day(task.needed_by)}, at most {rupees(limit)} {repair ? "in all" : "each"}
         </p>
         {lost && <p role="alert">{lost}</p>}
       </header>
@@ -133,7 +139,7 @@ export function TaskView({ id, busy, run, leave }: Props) {
       {task.state === "NoGoodOffer" && closest && (
         <p>
           The closest was {closest.supplier} at {rupees(closest.offer!.price_paise!)}, which is{" "}
-          {rupees(closest.offer!.price_paise! - task.max_price_paise)} above your limit. To accept
+          {rupees(closest.offer!.price_paise! - limit)} above your limit. To accept
           that price, start a new task with a higher limit.
         </p>
       )}
@@ -149,7 +155,7 @@ export function TaskView({ id, busy, run, leave }: Props) {
 
       <div className="talks">
         {talks.map((talk) => (
-          <Talk key={talk.id} talk={talk} limit={task.max_price_paise} />
+          <Talk key={talk.id} talk={talk} limit={limit} />
         ))}
       </div>
 

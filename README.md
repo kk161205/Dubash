@@ -15,6 +15,7 @@ Built for the Sarvam Year-End Hackathon (25 to 30 December 2026), Stop Procrasti
 - Does two chores: buying something, and getting something repaired, with a visit booked.
 - Takes a spoken or typed task, such as "Use the supplier Excel and get me 50 chairs by Friday, at most ₹700 each."
 - Reads suppliers from an Excel or CSV file.
+- Lets you be the shopkeeper: Dubash calls you, and you bargain against it by typing.
 - Holds conversations with up to four **dummy suppliers**. Each is a second AI with its own voice, mood and hidden lowest price.
 - Follows the other person from Hindi to English and back.
 - Stops when interrupted, stays kind, and records every conversation.

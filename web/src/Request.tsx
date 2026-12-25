@@ -60,6 +60,9 @@ export function Request({ busy, run, open }: Props) {
       );
     });
 
+  const play = () =>
+    run(async () => open((await read<{ id: string }>("/game", {})).id));
+
   return (
     <>
       <section className="ask">
@@ -87,6 +90,19 @@ export function Request({ busy, run, open }: Props) {
           </button>
         </div>
       </section>
+
+      {!plan && (
+        <section className="play">
+          <h2>Or be the shopkeeper</h2>
+          <p>
+            Dubash calls your shop to buy for someone else. Bargain in Hindi or English, and try to
+            get the highest price. At the end you see what the buyer would have paid.
+          </p>
+          <button disabled={busy} onClick={play}>
+            Answer the call
+          </button>
+        </section>
+      )}
 
       {plan && (
         <PlanForm

@@ -1,8 +1,9 @@
 """Endpoints for the web app."""
 
 import json
+import secrets
 import sqlite3
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
@@ -23,6 +24,7 @@ from ..planner.plan import PlanFailed, TaskCard, make_plan, mentions_price
 from ..reporter.report import closest_offer
 from ..speech import MAX_LISTEN_SECONDS
 from ..suppliers.brain import LANGUAGE_CODES
+from ..suppliers.person import PERSON, ROUNDS, Round
 from .deps import Config, Database, local_only, manager, share_of
 
 router = APIRouter(prefix="/api", dependencies=[Depends(local_only)])
@@ -157,6 +159,55 @@ def create_task(task: NewTask, db: Database) -> dict[str, str]:
     return {"id": task_id}
 
 
+@router.post("/game", dependencies=[share_of("game")])
+def play(db: Database, manager: Manager) -> dict[str, str]:
+    """The visitor is the shopkeeper, and Dubash calls them for an invented buyer."""
+    chosen = secrets.choice(ROUNDS)
+    task_id = new_id("task")
+    with transaction(db):
+        db.execute(
+            "INSERT INTO tasks (id, state, user_name, user_language, item, quantity, needed_by,"
+            " max_price_paise, shareable_facts, created_at)"
+            " VALUES (?, 'AwaitingPlanApproval', 'Asha', 'English', ?, ?, ?, ?, '[]', ?)",
+            (
+                task_id,
+                chosen.item,
+                chosen.quantity,
+                (india_today() + timedelta(days=7)).isoformat(),
+                chosen.limit_paise,
+                to_text(now()),
+            ),
+        )
+        contact = find_or_add(db, "Your shop", None)
+        db.execute("INSERT INTO task_contacts VALUES (?, ?, 1, ?)", (task_id, contact, PERSON))
+    try:
+        manager.start_quotes(task_id, "text")
+    except NotPossible as problem:
+        raise HTTPException(409, str(problem)) from None
+    return {"id": task_id}
+
+
+class Answer(BaseModel):
+    text: str = Field(min_length=1, max_length=300)
+
+
+@router.post("/conversations/{conversation_id}/say")
+def say(conversation_id: str, answer: Answer, manager: Manager) -> dict[str, bool]:
+    try:
+        manager.answer(conversation_id, answer.text)
+    except NotPossible as problem:
+        raise HTTPException(409, str(problem)) from None
+    return {"ok": True}
+
+
+def game_of(db: sqlite3.Connection, task: sqlite3.Row) -> Round | None:
+    """What the player may see. The buyer's limit stays hidden while they talk."""
+    played = db.execute(
+        "SELECT 1 FROM task_contacts WHERE task_id = ? AND card_id = ?", (task["id"], PERSON)
+    ).fetchone()
+    return next((one for one in ROUNDS if played and one.item == task["item"]), None)
+
+
 @router.post("/tasks/{task_id}/approve-plan", dependencies=[share_of("talk")])
 def approve_plan(task_id: str, start: Start, manager: Manager) -> dict[str, bool]:
     try:
@@ -203,14 +254,17 @@ def show_task(task_id: str, db: Database, manager: Manager) -> dict[str, Any]:
         (task_id,),
     ).fetchall()
     report = db.execute("SELECT text FROM reports WHERE task_id = ?", (task_id,)).fetchone()
+    game = game_of(db, task)
+    playing = game is not None and task["state"] == "Talking"
     return {
         "id": task_id,
+        "game": {"cost_paise": game.cost_paise} if game else None,
         "state": task["state"],
         "job": task["job"],
         "item": task["item"],
         "quantity": task["quantity"],
         "needed_by": task["needed_by"],
-        "max_price_paise": task["max_price_paise"],
+        "max_price_paise": None if playing else task["max_price_paise"],
         "user_language": task["user_language"],
         "conversations": conversations,
         "follow_ups": [dict(row) for row in follow_ups],
@@ -289,6 +343,7 @@ def show_conversation(
         "wants_person": wants_person["reason"] if wants_person else None,
         "has_recording": row["recording_path"] is not None,
         "proof": proof,
+        "waits_for_you": manager.waits_for_person(row["id"]),
         "problem": manager.problems.get(row["id"]),
         "turns": said,
         "offer": dict(offer) if offer else None,
