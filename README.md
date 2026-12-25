@@ -1,0 +1,79 @@
+# Dubash
+
+**You say it once. Dubash makes the call.**
+
+Dubash is a multilingual AI assistant that talks to other people for you. You give it a task in your language. It reads your file, speaks to several suppliers at once in their languages, bargains within your limit, and reports back in your language. It agrees to nothing until you say yes.
+
+The name comes from *do bhasha*: two languages.
+
+> **Status: early build.** The bargaining rules, approvals and spending protection work and are tested. The live conversation is written and tested with simulated sound, but it has not run with Sarvam yet.
+
+Built for the Sarvam Year-End Hackathon (25 to 30 December 2026), Stop Procrastinating track.
+
+## What the first version does
+
+- Takes a spoken or typed task, such as "Use the supplier Excel and get me 50 chairs by Friday, at most ₹700 each."
+- Reads suppliers from an Excel or CSV file.
+- Holds live voice conversations with four **dummy suppliers**. Each is a second AI with its own voice, mood and hidden lowest price.
+- Follows the other person from Hindi to English and back.
+- Stops when interrupted, stays kind, and records every conversation.
+- Uses a real offer from one supplier to bargain with another.
+- Shows the best offer with proof, and confirms only after your approval.
+
+## Built with Sarvam
+
+| Product | Its job |
+| --- | --- |
+| Voice Agents | Dubash's side of each live conversation |
+| Sarvam 105B | Plans, reports and the dummy suppliers' thinking |
+| Bulbul | The suppliers' voices and the spoken report |
+| Saaras | Turning the user's spoken task into text |
+
+Real phone calls are a possible later step. The first version does not dial anyone.
+
+## How it works
+
+1. You approve a plan before Dubash talks to anyone.
+2. Dubash holds each conversation through Sarvam Voice Agents. It sends every price it hears to the **offer desk**.
+3. The offer desk is ordinary code, not AI. It checks the price against your limit and tells Dubash what to do next: ask again, mention a real rival offer, hold the offer or decline.
+4. Dubash never learns your limit, so it cannot reveal it.
+5. You approve one exact offer. If any term changes while confirming, Dubash comes back to you.
+
+| Folder | What is in it |
+| --- | --- |
+| `server/dubash/desk/` | Offer rules, approvals, and the facts Dubash may know |
+| `server/dubash/voice_agents/` | Live conversations and the audio link |
+| `server/dubash/suppliers/` | Dummy suppliers |
+| `server/dubash/credits.py` | Spending protection |
+| `agent/` | Dubash's instructions and tool list |
+| `web/` | The web app |
+
+## Setup
+
+1. Install Python 3.11 or later and Node.js 22.
+2. Copy `.env.example` to `.env` and fill in your own values. `.env` is ignored by Git.
+3. Install and start the server:
+
+   ```bash
+   cd server
+   python -m venv .venv
+   source .venv/bin/activate      # on Windows: .venv\Scripts\activate
+   pip install -e ".[dev]"
+   uvicorn --factory dubash.main:create_app --port 8000
+   ```
+
+4. In a second terminal, install and start the web app, then open the address it prints:
+
+   ```bash
+   cd web
+   npm ci
+   npm run dev
+   ```
+
+## Live conversation
+
+Create the agent as described in [agent/README.md](agent/README.md), fill in the Sarvam values in `.env`, and set `LIVE_VOICE_ENABLED=true`. Then run `python -m dubash.talk` in `server/`. This uses Sarvam credits.
+
+## Tests
+
+Run `pytest` in `server/`. These tests are free: they block the network and never contact Sarvam.

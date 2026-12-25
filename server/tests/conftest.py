@@ -1,0 +1,113 @@
+import json
+import socket
+import sqlite3
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from dubash.clock import now, to_text
+from dubash.config import Settings
+from dubash.db import connect, create_tables, new_id
+from dubash.main import create_app
+
+SECRET = "test-secret"
+LIMIT_PAISE = 70000
+NEEDED_BY = "2027-01-01"
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """Free tests must never reach Sarvam, or anything else."""
+    real_connect = socket.socket.connect
+
+    def local_only(self, address):
+        if self.family in (socket.AF_INET, socket.AF_INET6) and address[0] not in (
+            "127.0.0.1",
+            "::1",
+        ):
+            raise AssertionError(f"A free test tried to reach {address}")
+        return real_connect(self, address)
+
+    monkeypatch.setattr(socket.socket, "connect", local_only)
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *a, **k: pytest.fail(f"A free test looked up {a[0]}")
+    )
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    return Settings(_env_file=None, data_dir=tmp_path, tool_shared_secret=SECRET)
+
+
+@pytest.fixture
+def db(settings: Settings):
+    create_tables(settings.database_path)
+    connection = connect(settings.database_path)
+    yield connection
+    connection.close()
+
+
+@pytest.fixture
+def api(settings: Settings, db: sqlite3.Connection):
+    with TestClient(create_app(settings), headers={"X-Dubash-Secret": SECRET}) as client:
+        yield client
+
+
+@pytest.fixture
+def task(db: sqlite3.Connection) -> str:
+    task_id = new_id("task")
+    db.execute(
+        "INSERT INTO tasks VALUES (?, 'Talking', 'the user', 'Hindi', 'chairs', 50, ?, ?, ?, ?)",
+        (task_id, NEEDED_BY, LIMIT_PAISE, json.dumps(["Delivery to the shop"]), to_text(now())),
+    )
+    return task_id
+
+
+@pytest.fixture
+def new_talk(db: sqlite3.Connection, task: str) -> Callable[[str], str]:
+    def make(name: str) -> str:
+        contact, conversation = new_id("contact"), new_id("conv")
+        db.execute("INSERT INTO contacts (id, name) VALUES (?, ?)", (contact, name))
+        db.execute(
+            "INSERT INTO conversations"
+            " (id, task_id, contact_id, kind, session_type, state, started_at)"
+            " VALUES (?, ?, ?, 'quote', 'replay', 'live', ?)",
+            (conversation, task, contact, to_text(now())),
+        )
+        return conversation
+
+    return make
+
+
+@pytest.fixture
+def say_offer(api: TestClient) -> Callable[..., dict]:
+    """Send one `record_offer`. The call length grows, as it does in a real call."""
+    seconds = iter(range(1, 10_000))
+
+    def send(conversation: str, price: object, **values: object) -> dict:
+        body = {
+            "conversation_id": conversation,
+            "call_length": next(seconds),
+            "price_rupees": price,
+            "quantity": 50,
+            "delivery_date": NEEDED_BY,
+            **values,
+        }
+        reply = api.post("/tools/record_offer", json=body)
+        assert reply.status_code == 200, reply.text
+        return reply.json()
+
+    return send
+
+
+@pytest.fixture
+def confirmed_offer(say_offer) -> Callable[..., dict]:
+    """The supplier says an offer, Dubash repeats it, and the supplier says yes."""
+
+    def send(conversation: str, price: object, **values: object) -> dict:
+        assert say_offer(conversation, price, **values)["move"] == "REPEAT_BACK"
+        return say_offer(conversation, price, confirmed=True, **values)
+
+    return send

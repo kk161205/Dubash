@@ -1,0 +1,113 @@
+"""The audio link, with a clock the test controls."""
+
+import asyncio
+import wave
+
+import pytest
+
+from dubash.voice_agents.bridge import CHUNK, SILENCE, AudioBridge, Utterance, heard_words
+
+
+def tone(ticks: int, value: int = 1) -> bytes:
+    return bytes([value, 0]) * (CHUNK // 2) * ticks
+
+
+@pytest.fixture
+def line(tmp_path):
+    class Line:
+        sent: list[bytes] = []
+        finished: list[Utterance] = []
+        path = tmp_path / "call.wav"
+
+        def __init__(self):
+            self.sent, self.finished = [], []
+            self.bridge = AudioBridge(self.path, on_finished=self.finished.append)
+
+            async def send(audio, frames):
+                assert frames == 320
+                self.sent.append(audio)
+
+            self.bridge.open(send)
+
+        async def ticks(self, count):
+            for _ in range(count):
+                await self.bridge.tick()
+
+    return Line()
+
+
+def test_silence_is_sent_when_the_supplier_is_quiet(line):
+    asyncio.run(line.ticks(3))
+    assert line.sent == [SILENCE] * 3
+
+
+def test_supplier_sound_arrives_in_order(line):
+    line.bridge.say(tone(2) + b"\x02\x00")
+    asyncio.run(line.ticks(4))
+    assert line.sent == [tone(1), tone(1), b"\x02\x00".ljust(CHUNK, b"\0"), SILENCE]
+
+
+def test_speech_ends_when_it_was_played_not_when_it_arrived(line):
+    async def go():
+        await line.bridge.output(tone(50), 16000)
+        await line.ticks(50)
+        assert line.finished == []
+        await line.ticks(20)
+
+    asyncio.run(go())
+    (utterance,) = line.finished
+    assert (utterance.start_ms, utterance.end_ms, utterance.interrupted) == (0, 1000, False)
+
+
+def test_interruption_drops_unplayed_sound(line):
+    async def go():
+        await line.bridge.output(tone(100), 16000)
+        await line.ticks(25)
+        line.bridge.interrupt()
+        assert not line.bridge.dubash_speaking
+        await line.ticks(30)
+
+    asyncio.run(go())
+    (utterance,) = line.finished
+    assert utterance.interrupted and utterance.end_ms == 500
+    assert heard_words("one two three four five six seven eight", utterance) == "one two"
+
+
+def test_recording_keeps_the_two_sides_apart(line):
+    async def go():
+        await line.bridge.output(tone(2, 5), 16000)
+        line.bridge.say(tone(1, 9))
+        await line.ticks(3)
+        await line.bridge.stop()
+        await line.bridge.stop()
+
+    asyncio.run(go())
+    with wave.open(str(line.path)) as sound:
+        assert (sound.getnchannels(), sound.getframerate(), sound.getnframes()) == (2, 16000, 960)
+        frames = sound.readframes(960)
+    assert frames[:4] == b"\x05\x00\x09\x00"
+    assert frames[320 * 4 : 320 * 4 + 4] == b"\x05\x00\x00\x00"
+    assert frames[-4:] == bytes(4)
+
+
+def test_wrong_sample_rate_is_refused(line):
+    with pytest.raises(ValueError):
+        asyncio.run(line.bridge.output(tone(1), 8000))
+
+
+def test_real_clock_keeps_time(tmp_path):
+    async def go():
+        bridge = AudioBridge(tmp_path / "clock.wav")
+        sent = []
+
+        async def send(audio, frames):
+            sent.append(audio)
+            if len(sent) == 5:
+                await asyncio.sleep(0.1)  # a slow moment must not make the line drift
+
+        await bridge.start(send)
+        await asyncio.sleep(0.5)
+        await bridge.stop()
+        return len(sent)
+
+    assert 20 <= asyncio.run(go()) <= 26

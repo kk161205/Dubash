@@ -1,0 +1,184 @@
+"""Carries sound between Dubash and the supplier in real time, like a phone line.
+
+Everything follows one clock of 20 millisecond ticks. The recording, the playback
+and the sound sent to Sarvam all use it, so their times always agree.
+"""
+
+import asyncio
+import logging
+import time
+import wave
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from sarvam_conv_ai_sdk import AsyncAudioInterface
+
+logger = logging.getLogger(__name__)
+
+SAMPLE_RATE = 16000
+TICK_MS = 20
+SAMPLES = SAMPLE_RATE * TICK_MS // 1000
+CHUNK = SAMPLES * 2
+SILENCE = bytes(CHUNK)
+# Dubash has finished speaking after this much quiet. It includes the supplier's pause.
+QUIET_MS = 400
+
+
+@dataclass
+class Utterance:
+    """One stretch of Dubash's speech, measured by what was really played."""
+
+    start_ms: int
+    end_ms: int = 0
+    played_bytes: int = 0
+    received_bytes: int = 0
+    interrupted: bool = False
+
+    @property
+    def heard_share(self) -> float:
+        return self.played_bytes / self.received_bytes if self.received_bytes else 0.0
+
+
+def heard_words(text: str, utterance: Utterance) -> str:
+    """The part of the text that was played. An estimate, cut at a whole word."""
+    if not utterance.interrupted:
+        return text
+    words = text.split()
+    return " ".join(words[: int(len(words) * utterance.heard_share)])
+
+
+class AudioBridge(AsyncAudioInterface):
+    def __init__(
+        self,
+        recording: Path,
+        on_finished: Callable[[Utterance], None] | None = None,
+        on_sound: Callable[[bytes, bytes], None] | None = None,
+    ) -> None:
+        self._recording = recording
+        self._on_finished = on_finished
+        self._on_sound = on_sound
+        self._send: Callable[[bytes, int], Awaitable[None]] | None = None
+        self._wave: wave.Wave_write | None = None
+        self._loop: asyncio.Task[None] | None = None
+        self._from_dubash = bytearray()
+        self._from_supplier = bytearray()
+        self._utterance: Utterance | None = None
+        self._quiet_ms = 0
+        self._ticks = 0
+
+    @property
+    def position_ms(self) -> int:
+        return self._ticks * TICK_MS
+
+    @property
+    def dubash_speaking(self) -> bool:
+        return self._utterance is not None
+
+    @property
+    def supplier_speaking(self) -> bool:
+        return bool(self._from_supplier)
+
+    # What the SDK calls
+
+    async def start(self, input_callback: Callable[[bytes, int], Awaitable[None]]) -> None:
+        self.open(input_callback)
+        self._loop = asyncio.create_task(self._run())
+
+    async def stop(self) -> None:
+        """Safe to call twice. The SDK does not call it when the connection drops."""
+        if self._loop:
+            self._loop.cancel()
+            await asyncio.gather(self._loop, return_exceptions=True)
+            self._loop = None
+        if self._utterance:
+            self._finish_utterance(interrupted=bool(self._from_dubash))
+        self._send = None
+        if self._wave:
+            self._wave.close()
+            self._wave = None
+
+    async def output(self, audio: bytes, sample_rate: int | None = None) -> None:
+        """Sound from Dubash. It may arrive much faster than it is spoken."""
+        if sample_rate not in (None, SAMPLE_RATE):
+            raise ValueError(f"Expected {SAMPLE_RATE} Hz from Voice Agents, got {sample_rate}")
+        if self._utterance is None:
+            self._utterance = Utterance(start_ms=self.position_ms)
+        self._utterance.received_bytes += len(audio)
+        self._from_dubash += audio
+        self._quiet_ms = 0
+
+    def interrupt(self) -> None:
+        """Sarvam heard the supplier speak over Dubash, so drop what was not played."""
+        self._from_dubash.clear()
+        if self._utterance:
+            self._finish_utterance(interrupted=True)
+
+    # What the supplier uses
+
+    def say(self, audio: bytes) -> None:
+        """Queue the supplier's speech: 16-bit mono at 16,000 Hz, without a WAV header."""
+        self._from_supplier += audio
+
+    # The clock
+
+    def open(self, send: Callable[[bytes, int], Awaitable[None]]) -> None:
+        self._recording.parent.mkdir(parents=True, exist_ok=True)
+        self._wave = wave.open(str(self._recording), "wb")
+        self._wave.setnchannels(2)
+        self._wave.setsampwidth(2)
+        self._wave.setframerate(SAMPLE_RATE)
+        self._send = send
+
+    async def tick(self) -> None:
+        """Move both sides forward by 20 milliseconds."""
+        left, played = self._take(self._from_dubash)
+        right, _ = self._take(self._from_supplier)
+        if self._wave:
+            stereo = bytearray(CHUNK * 2)
+            for byte in range(2):
+                stereo[byte::4] = left[byte::2]
+                stereo[2 + byte :: 4] = right[byte::2]
+            self._wave.writeframesraw(bytes(stereo))
+        self._ticks += 1
+        if self._utterance:
+            if played:
+                self._utterance.played_bytes += played
+                self._utterance.end_ms = self.position_ms
+                self._quiet_ms = 0
+            else:
+                self._quiet_ms += TICK_MS
+                if self._quiet_ms >= QUIET_MS:
+                    self._finish_utterance(interrupted=False)
+        if self._on_sound:
+            self._on_sound(left, right)
+        if self._send:
+            await self._send(right, SAMPLES)
+
+    @staticmethod
+    def _take(queue: bytearray) -> tuple[bytes, int]:
+        piece = bytes(queue[:CHUNK])
+        del queue[:CHUNK]
+        return piece.ljust(CHUNK, b"\0"), len(piece)
+
+    def _finish_utterance(self, interrupted: bool) -> None:
+        utterance, self._utterance = self._utterance, None
+        self._quiet_ms = 0
+        utterance.interrupted = interrupted
+        utterance.end_ms = utterance.end_ms or self.position_ms
+        if self._on_finished:
+            self._on_finished(utterance)
+
+    async def _run(self) -> None:
+        """Tick in real time. After a delay, catch up instead of drifting."""
+        started, first = time.monotonic(), self._ticks
+        try:
+            while True:
+                due = started + (self._ticks - first + 1) * TICK_MS / 1000
+                await asyncio.sleep(max(0.0, due - time.monotonic()))
+                await self.tick()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("The audio bridge stopped")
+            raise

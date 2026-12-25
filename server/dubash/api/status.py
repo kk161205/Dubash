@@ -1,0 +1,27 @@
+"""Health and spending."""
+
+from fastapi import APIRouter
+
+from .deps import Config, Guard
+
+router = APIRouter(prefix="/api")
+
+
+@router.get("/health")
+def health(config: Config) -> dict[str, bool]:
+    """Says which settings are present, never their values."""
+    return {
+        "ok": True,
+        "sarvam_key_set": config.sarvam_api_key is not None,
+        "voice_agent_set": None
+        not in (config.sarvam_org_id, config.sarvam_workspace_id, config.sarvam_app_id),
+        "live_voice_enabled": config.live_voice_enabled,
+    }
+
+
+@router.get("/credits")
+def credits(credit_guard: Guard) -> dict[str, int]:
+    return {
+        "spent_today_paise": credit_guard.spent_today_paise(),
+        "budget_paise": credit_guard.budget_paise,
+    }

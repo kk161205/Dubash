@@ -1,0 +1,47 @@
+"""Settings, read from the environment or from `.env` in the project root."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ROOT / ".env", env_ignore_empty=True, extra="ignore")
+
+    sarvam_api_key: SecretStr | None = None
+    sarvam_voice_agents_api_key: SecretStr | None = None
+    sarvam_org_id: str | None = None
+    sarvam_workspace_id: str | None = None
+    sarvam_app_id: str | None = None
+    sarvam_app_version: int | None = None
+
+    public_base_url: str | None = None
+    tool_shared_secret: SecretStr | None = None
+
+    data_dir: Path = Path("data")
+
+    live_voice_enabled: bool = False
+    max_conversation_seconds: int = 55
+    session_budget_rupees: int = 20
+
+    @property
+    def data_path(self) -> Path:
+        """`DATA_DIR`, with relative paths counted from the project root."""
+        return self.data_dir if self.data_dir.is_absolute() else ROOT / self.data_dir
+
+    @property
+    def database_path(self) -> Path:
+        return self.data_path / "dubash.sqlite3"
+
+    @property
+    def voice_agents_key(self) -> SecretStr | None:
+        return self.sarvam_voice_agents_api_key or self.sarvam_api_key
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

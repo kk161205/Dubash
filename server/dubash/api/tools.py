@@ -1,0 +1,236 @@
+"""Endpoints that the Dubash agent calls during a conversation.
+
+The agent sends what it heard, which can be wrong or badly formed. An unclear value
+is treated as missing, so the agent asks again instead of guessing.
+"""
+
+import hashlib
+import hmac
+import json
+import sqlite3
+from collections.abc import Callable
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel, Field
+
+from ..clock import now, to_text
+from ..config import Settings
+from ..db import new_id, transaction
+from ..desk.approvals import ApprovalRefused, confirm_terms
+from ..desk.offers import record_offer
+from ..desk.rules import Offer
+from ..money import rupees_to_paise
+from .deps import Config, Database
+
+# Without a call length, only a request repeated this quickly counts as the same one.
+REPEAT_SECONDS = 10
+MAX_QUANTITY = 1_000_000
+OUTCOMES = {"offer", "no_offer", "busy", "human", "recording_refused"}
+
+Reply = dict[str, Any]
+
+
+def check_secret(config: Config, x_dubash_secret: Annotated[str, Header()] = "") -> None:
+    expected = config.tool_shared_secret
+    if expected is None or not hmac.compare_digest(
+        x_dubash_secret.encode(), expected.get_secret_value().encode()
+    ):
+        raise HTTPException(401, "Not allowed.")
+
+
+router = APIRouter(prefix="/tools", dependencies=[Depends(check_secret)])
+
+
+class ToolRequest(BaseModel):
+    conversation_id: str = Field(max_length=100)
+    # Sarvam's own count of seconds. It separates a repeat from a new sentence.
+    call_length: Any = None
+
+
+class RecordOffer(ToolRequest):
+    price_rupees: Any = None
+    quantity: Any = None
+    delivery_date: Any = None
+    confirmed: Any = False
+    final: Any = False
+    original_words: str | None = Field(default=None, max_length=2000)
+
+
+class SaveBestTime(ToolRequest):
+    time: str = Field(min_length=1, max_length=200)
+
+
+class RequestHuman(ToolRequest):
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class FinishConversation(ToolRequest):
+    outcome: str
+
+
+class ConfirmTerms(ToolRequest):
+    price_rupees: Any = None
+    quantity: Any = None
+    delivery_date: Any = None
+
+
+def read_quantity(value: Any) -> int | None:
+    text = str(value).strip().removesuffix(".0")
+    if isinstance(value, bool) or not (text.isascii() and text.isdigit()) or len(text) > 7:
+        return None
+    return int(text) if 0 < int(text) <= MAX_QUANTITY else None
+
+
+def read_date(value: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(value).strip())
+    except ValueError:
+        return None
+
+
+def read_yes(value: Any) -> bool:
+    """Only a clear yes counts."""
+    return value is True or str(value).strip().lower() == "true"
+
+
+def answer_once(
+    db: sqlite3.Connection,
+    tool: str,
+    body: ToolRequest,
+    act: Callable[[sqlite3.Row], Reply],
+) -> Reply:
+    """Run `act` in one transaction, and give a repeated request its first reply."""
+    content = json.dumps([tool, body.model_dump()], sort_keys=True, default=str)
+    key = hashlib.sha256(content.encode()).hexdigest()
+    moment = now()
+    since = moment - timedelta(seconds=REPEAT_SECONDS) if body.call_length is None else None
+    with transaction(db):
+        repeat = db.execute(
+            "SELECT reply FROM tool_requests WHERE request_key = ? AND created_at >= ?"
+            " ORDER BY id DESC LIMIT 1",
+            (key, to_text(since) if since else ""),
+        ).fetchone()
+        if repeat:
+            return json.loads(repeat["reply"])
+        conversation = db.execute(
+            "SELECT * FROM conversations WHERE id = ? AND state = 'live'", (body.conversation_id,)
+        ).fetchone()
+        if conversation is None:
+            raise HTTPException(409, "This conversation is not open.")
+        reply = act(conversation)
+        db.execute(
+            "INSERT INTO tool_requests (request_key, conversation_id, tool, reply, created_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (key, conversation["id"], tool, json.dumps(reply), to_text(moment)),
+        )
+        return reply
+
+
+def only_when_quoting(conversation: sqlite3.Row) -> None:
+    if conversation["kind"] != "quote":
+        raise HTTPException(409, "This tool is not available in this conversation.")
+
+
+@router.post("/record_offer")
+def record(body: RecordOffer, db: Database) -> Reply:
+    def act(conversation: sqlite3.Row) -> Reply:
+        only_when_quoting(conversation)
+        heard = Offer(
+            price_paise=rupees_to_paise(body.price_rupees),
+            quantity=read_quantity(body.quantity),
+            delivery_date=read_date(body.delivery_date),
+            confirmed=read_yes(body.confirmed),
+            final=read_yes(body.final),
+        )
+        return record_offer(db, conversation, heard, body.original_words).as_json()
+
+    return answer_once(db, "record_offer", body, act)
+
+
+@router.post("/save_best_time")
+def save_best_time(body: SaveBestTime, db: Database) -> Reply:
+    def act(conversation: sqlite3.Row) -> Reply:
+        db.execute(
+            "UPDATE contacts SET best_time = ? WHERE id = ?",
+            (body.time, conversation["contact_id"]),
+        )
+        return {"status": "SAVED"}
+
+    return answer_once(db, "save_best_time", body, act)
+
+
+@router.post("/request_human")
+def request_human(body: RequestHuman, db: Database) -> Reply:
+    def act(conversation: sqlite3.Row) -> Reply:
+        db.execute(
+            "INSERT INTO human_requests (id, conversation_id, reason) VALUES (?, ?, ?)",
+            (new_id("human"), conversation["id"], body.reason),
+        )
+        return {"status": "SAVED"}
+
+    return answer_once(db, "request_human", body, act)
+
+
+def forget_conversation(
+    db: sqlite3.Connection, conversation: sqlite3.Row, config: Settings
+) -> None:
+    """Recording was refused, so keep only the fact that it was."""
+    for table in ("desk_moves", "offers", "turns", "human_requests", "tool_requests"):
+        db.execute(
+            f"DELETE FROM {table} WHERE conversation_id = ?",  # noqa: S608 (fixed names)
+            (conversation["id"],),
+        )
+    db.execute("UPDATE conversations SET recording_path = NULL WHERE id = ?", (conversation["id"],))
+    if conversation["recording_path"]:
+        audio = (config.data_path / Path(conversation["recording_path"])).resolve()
+        if audio.is_relative_to(config.data_path.resolve()):
+            audio.unlink(missing_ok=True)
+
+
+@router.post("/finish_conversation")
+def finish_conversation(body: FinishConversation, db: Database, config: Config) -> Reply:
+    if body.outcome not in OUTCOMES:
+        raise HTTPException(422, f"outcome must be one of: {', '.join(sorted(OUTCOMES))}.")
+
+    def act(conversation: sqlite3.Row) -> Reply:
+        if body.outcome == "recording_refused":
+            forget_conversation(db, conversation, config)
+        db.execute(
+            "UPDATE conversations SET state = 'finished', outcome = ?, ended_at = ? WHERE id = ?",
+            (body.outcome, to_text(now()), conversation["id"]),
+        )
+        # A confirming conversation that ended without an answer returns to the user.
+        if conversation["kind"] == "confirm":
+            db.execute(
+                "UPDATE tasks SET state = 'AwaitingDealApproval'"
+                " WHERE id = ? AND state = 'Confirming'",
+                (conversation["task_id"],),
+            )
+        return {"status": "OK"}
+
+    return answer_once(db, "finish_conversation", body, act)
+
+
+@router.post("/confirm_terms")
+def confirm(body: ConfirmTerms, db: Database) -> Reply:
+    def act(conversation: sqlite3.Row) -> Reply:
+        try:
+            result = confirm_terms(
+                db,
+                conversation,
+                rupees_to_paise(body.price_rupees),
+                read_quantity(body.quantity),
+                read_date(body.delivery_date),
+            )
+        except ApprovalRefused:
+            raise HTTPException(409, "There is nothing to confirm here.") from None
+        if result == "MATCH":
+            say = "Tell them the order is confirmed, and thank them."
+        else:
+            say = "Say you must check this first and will come back. Do not agree to anything."
+        return {"result": result, "say": say}
+
+    return answer_once(db, "confirm_terms", body, act)

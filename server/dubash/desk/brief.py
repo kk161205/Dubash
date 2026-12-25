@@ -1,0 +1,56 @@
+"""The only facts that may leave the server for the calling agent."""
+
+import json
+import re
+import sqlite3
+from dataclasses import asdict, dataclass
+
+from ..money import format_rupees, rupees_to_paise
+
+
+class LimitInText(Exception):
+    """The user's own words mention their limit, so they must not be shared."""
+
+
+@dataclass(frozen=True)
+class AgentBrief:
+    """There is no field for the limit here, on purpose."""
+
+    conversation_id: str
+    user_name: str
+    supplier_name: str
+    start_language: str
+    item: str
+    quantity: int
+    needed_by: str
+    shareable_facts: str
+    last_price_rupees: str
+
+    def as_variables(self) -> dict[str, str | int]:
+        return asdict(self)
+
+
+def build_brief(db: sqlite3.Connection, conversation_id: str) -> AgentBrief:
+    row = db.execute(
+        "SELECT tasks.*, contacts.name, contacts.preferred_language, contacts.last_price_paise"
+        " FROM conversations JOIN tasks ON tasks.id = conversations.task_id"
+        " JOIN contacts ON contacts.id = conversations.contact_id WHERE conversations.id = ?",
+        (conversation_id,),
+    ).fetchone()
+    facts = "; ".join(json.loads(row["shareable_facts"]))
+    for text in (row["item"], facts, row["name"], row["user_name"]):
+        numbers = re.findall(r"\d[\d,]*(?:\.\d+)?", text)
+        if row["max_price_paise"] in {rupees_to_paise(number) for number in numbers}:
+            raise LimitInText("The item or shared facts mention your maximum price. Remove it.")
+    last = row["last_price_paise"]
+    return AgentBrief(
+        conversation_id=conversation_id,
+        user_name=row["user_name"],
+        supplier_name=row["name"],
+        start_language=row["preferred_language"] or "Hindi",
+        item=row["item"],
+        quantity=row["quantity"],
+        needed_by=row["needed_by"],
+        shareable_facts=facts,
+        last_price_rupees=format_rupees(last) if last else "",
+    )

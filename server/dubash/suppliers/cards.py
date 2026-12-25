@@ -1,0 +1,96 @@
+"""Role cards, and the code that owns a supplier's prices."""
+
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+CARDS = Path(__file__).parent / "cards"
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Languages(Strict):
+    start: Literal["Hindi", "English"]
+    plan: Literal["stay", "switch_and_return", "mixed"] = "stay"
+
+
+class Voice(Strict):
+    model: Literal["bulbul:v4-flash"]
+    speaker: str
+
+
+class Pricing(Strict):
+    opening: int = Field(gt=0)
+    floor: int = Field(gt=0)
+    floor_with_rival: int | None = Field(default=None, gt=0)
+    rival_must_be_below: int | None = None
+    step: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def check_order(self) -> "Pricing":
+        if self.floor > self.opening:
+            raise ValueError("floor must not be above opening")
+        if self.floor_with_rival and self.floor_with_rival > self.floor:
+            raise ValueError("floor_with_rival must not be above floor")
+        return self
+
+
+class Delivery(Strict):
+    days: int = Field(ge=0)
+    quantity_available: int = Field(gt=0)
+
+    def date_from(self, today: date) -> date:
+        return today + timedelta(days=self.days)
+
+
+class Behaviour(Strict):
+    interrupts: Literal["never", "sometimes", "often"] = "never"
+    asks_budget: bool = False
+    pushes_for_yes: bool = False
+    accepts_recording: bool = True
+
+
+class RoleCard(Strict):
+    id: str
+    display_name: str
+    persona: str
+    languages: Languages
+    voice: Voice
+    pricing: Pricing | None = None
+    delivery: Delivery | None = None
+    behaviour: Behaviour = Behaviour()
+
+
+def load_card(card_id: str) -> RoleCard:
+    cards = {path.stem: path for path in CARDS.glob("*.yaml")}
+    if card_id not in cards:
+        raise KeyError(f"There is no supplier card called {card_id}.")
+    return RoleCard.model_validate(yaml.safe_load(cards[card_id].read_text(encoding="utf-8")))
+
+
+class PriceBook:
+    """Gives the next allowed price. The model never chooses one."""
+
+    def __init__(self, pricing: Pricing) -> None:
+        self._pricing = pricing
+        self._lowest = pricing.floor
+        self.current = pricing.opening
+
+    @property
+    def is_final(self) -> bool:
+        return self.current == self._lowest
+
+    def hear_rival(self, paise: int) -> None:
+        pricing = self._pricing
+        below = pricing.rival_must_be_below or pricing.opening
+        if pricing.floor_with_rival and 0 < paise < below:
+            self._lowest = pricing.floor_with_rival
+
+    def asked_for_less(self) -> int:
+        self.current = max(self.current - self._pricing.step, self._lowest)
+        return self.current

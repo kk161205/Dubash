@@ -1,0 +1,29 @@
+# Project notes, kept on our own computers
+/docs/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Private data: recordings, transcripts, uploads, database
+/data/
+*.wav
+*.sqlite
+*.sqlite3
+*.db
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Web
+node_modules/
+web/dist/
+
+# Local
+.DS_Store

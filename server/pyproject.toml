@@ -1,0 +1,41 @@
+[project]
+name = "dubash"
+version = "0.1.0"
+description = "A multilingual AI assistant that negotiates inside your limits"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi==0.168.4",
+  "openpyxl==3.1.5",
+  "pydantic-settings==2.16.4",
+  "pyyaml==6.0.3",
+  "python-multipart==0.0.37",
+  "sarvam-conv-ai-sdk==1.1.1",
+  "sarvamai==0.1.52",
+  "tzdata; sys_platform == 'win32'",
+  "uvicorn[standard]==0.58.0",
+]
+
+[project.optional-dependencies]
+dev = ["httpx==0.29.0", "pytest==9.2.0", "ruff==0.17.8"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["dubash*"]
+
+[tool.setuptools.package-data]
+dubash = ["suppliers/cards/*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106", "S311"]

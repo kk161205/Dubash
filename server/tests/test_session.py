@@ -1,0 +1,168 @@
+"""A whole live conversation, with Sarvam replaced by fakes. Nothing is paid."""
+
+import asyncio
+import io
+import wave
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+from test_suppliers import FakeLLM, thought
+
+from dubash.credits import CreditGuard, VoiceDisabled
+from dubash.suppliers.brain import SupplierBrain
+from dubash.suppliers.cards import load_card
+from dubash.voice_agents import session as module
+from dubash.voice_agents.bridge import CHUNK
+from dubash.voice_agents.session import VoiceNotSetUp, VoiceSession
+
+SPEECH = b"\x07\x00" * (CHUNK // 2) * 5
+
+
+class FakeSpeech:
+    def __init__(self):
+        self.said = []
+
+    def speak(self, text, **options):
+        self.said.append((text, options["language_code"]))
+        output = io.BytesIO()
+        with wave.open(output, "wb") as sound:
+            sound.setnchannels(1)
+            sound.setsampwidth(2)
+            sound.setframerate(16000)
+            sound.writeframes(SPEECH)
+        return output.getvalue()
+
+
+def fake_agent(lines, then=None):
+    """Says each line after the supplier has spoken, then waits, drops or acts."""
+
+    class Agent:
+        def __init__(self, *, api_key, config, audio_interface, transcript_callback):
+            self.config, self.bridge, self.words = config, audio_interface, transcript_callback
+            self.gone = asyncio.Event()
+            self.heard = asyncio.Event()
+
+        async def start(self):
+            async def from_supplier(audio, frames):
+                if any(audio):
+                    self.heard.set()
+
+            await self.bridge.start(from_supplier)
+            self.task = asyncio.create_task(self.speak())
+
+        async def speak(self):
+            for line in lines:
+                await self.words(SimpleNamespace(role="bot", content=line))
+                await self.bridge.output(SPEECH, 16000)
+                await self.heard.wait()
+                self.heard.clear()
+            if then:
+                then()
+                self.gone.set()
+
+        async def wait_for_connect(self, timeout):
+            return True
+
+        async def wait_for_disconnect(self):
+            await self.gone.wait()
+
+        async def stop(self):
+            self.task.cancel()
+
+        def get_interaction_id(self):
+            return "20261225/abc"
+
+    return Agent
+
+
+@pytest.fixture
+def ready(settings, db, monkeypatch):
+    monkeypatch.setattr(module, "GOODBYE_SECONDS", 0.05)
+    return settings.model_copy(
+        update={
+            "live_voice_enabled": True,
+            "max_conversation_seconds": 10,
+            "sarvam_org_id": "org",
+            "sarvam_workspace_id": "space",
+            "sarvam_app_id": "app",
+            "sarvam_app_version": 1,
+            "sarvam_api_key": settings.tool_shared_secret,
+        }
+    )
+
+
+@pytest.fixture
+def make(ready, new_talk):
+    def build(agent, *answers, config=ready):
+        talk = new_talk("Supplier 1")
+        guard = CreditGuard(config.database_path, config)
+        brain = SupplierBrain(load_card("supplier_1"), FakeLLM(*answers), date(2026, 12, 25))
+        speech = FakeSpeech()
+        live = VoiceSession(config, guard, speech, brain, "someone", talk, make_agent=agent)
+        return live, speech, guard, talk
+
+    return build
+
+
+def saved(db, talk):
+    return db.execute("SELECT * FROM conversations WHERE id = ?", (talk,)).fetchone()
+
+
+def test_a_conversation_is_held_and_saved(db, make, ready):
+    live, speech, guard, talk = make(
+        fake_agent(["Kya daam hai?", "Dhanyavaad"]),
+        thought("जी, {price}", "price"),
+        thought("नमस्ते", goodbye=True),
+    )
+    asyncio.run(live.run())
+    row = saved(db, talk)
+    assert speech.said == [("जी, ₹720", "hi-IN"), ("नमस्ते", "hi-IN")]
+    assert (row["state"], row["sarvam_interaction_id"]) == ("finished", "20261225/abc")
+    turns = db.execute("SELECT speaker, heard_text FROM turns ORDER BY start_ms").fetchall()
+    assert [tuple(turn) for turn in turns] == [
+        ("dubash", "Kya daam hai?"),
+        ("supplier", "जी, ₹720"),
+        ("dubash", "Dhanyavaad"),
+        ("supplier", "नमस्ते"),
+    ]
+    with wave.open(str(ready.data_path / row["recording_path"])) as sound:
+        assert sound.getnchannels() == 2 and sound.getnframes() > 0
+    assert guard.spent_today_paise() == 350
+
+
+def test_dropped_line_keeps_the_partial_recording(db, make, ready):
+    live, _, _, talk = make(fake_agent(["Hello"], then=lambda: None), thought("जी"), thought("जी"))
+    asyncio.run(live.run())
+    row = saved(db, talk)
+    assert row["state"] == "interrupted"
+    assert (ready.data_path / row["recording_path"]).exists()
+
+
+def test_refused_recording_leaves_no_audio(db, make, ready):
+    def refuse():
+        db.execute("UPDATE conversations SET state = 'finished', outcome = 'recording_refused'")
+
+    live, _, _, talk = make(fake_agent(["Hello"], then=refuse), thought("नहीं"), thought("जी"))
+    asyncio.run(live.run())
+    assert saved(db, talk)["recording_path"] is None
+    assert list((ready.data_path / "recordings").iterdir()) == []
+    assert db.execute("SELECT COUNT(*) FROM turns").fetchone()[0] == 0
+
+
+def test_time_limit_ends_the_conversation(db, make, ready):
+    short = ready.model_copy(update={"max_conversation_seconds": 1})
+    live, _, guard, talk = make(fake_agent([]), config=short)
+    asyncio.run(live.run())
+    assert saved(db, talk)["state"] == "finished"
+    assert guard.spent_today_paise() == 350
+
+
+def test_nothing_starts_when_voice_is_off_or_not_set_up(make, ready):
+    agent = pytest.fail
+    off = ready.model_copy(update={"live_voice_enabled": False})
+    with pytest.raises(VoiceDisabled):
+        asyncio.run(make(agent, config=off)[0].run())
+    unready = ready.model_copy(update={"sarvam_app_id": None})
+    with pytest.raises(VoiceNotSetUp, match="SARVAM_APP_ID"):
+        asyncio.run(make(agent, config=unready)[0].run())

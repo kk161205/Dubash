@@ -1,0 +1,107 @@
+"""C1 and C2: repeated, forbidden and badly formed tool requests."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from dubash.main import create_app
+
+
+def offer_body(conversation, **values):
+    return {
+        "conversation_id": conversation,
+        "price_rupees": 720,
+        "quantity": 50,
+        "delivery_date": "2027-01-01",
+        **values,
+    }
+
+
+@pytest.mark.parametrize("extra", [{}, {"call_length": 12}])
+def test_repeat_has_no_second_effect(api, db, new_talk, extra):
+    talk = new_talk("Supplier 1")
+    body = offer_body(talk, confirmed=True, **extra)
+    api.post("/tools/record_offer", json=offer_body(talk))
+    first = api.post("/tools/record_offer", json=body).json()
+    second = api.post("/tools/record_offer", json=body).json()
+    assert first == second and first["move"] == "ASK_LOWER"
+    assert db.execute("SELECT COUNT(*) FROM offers").fetchone()[0] == 1
+    assert db.execute("SELECT price_asks FROM conversations").fetchone()[0] == 1
+
+
+def test_same_words_later_in_the_call_are_a_new_request(api, db, new_talk):
+    talk = new_talk("Supplier 1")
+    for seconds in (5, 10, 15):
+        body = offer_body(talk, confirmed=True, call_length=seconds)
+        api.post("/tools/record_offer", json=body)
+    assert db.execute("SELECT price_asks FROM conversations").fetchone()[0] == 2
+
+
+def test_wrong_or_missing_secret(api, new_talk):
+    body = offer_body(new_talk("Supplier 1"))
+    for headers in ({"X-Dubash-Secret": "wrong"}, {"X-Dubash-Secret": ""}):
+        reply = api.post("/tools/record_offer", json=body, headers=headers)
+        assert (reply.status_code, reply.json()) == (401, {"detail": "Not allowed."})
+
+
+def test_tools_are_closed_when_no_secret_is_set(settings, new_talk):
+    app = create_app(settings.model_copy(update={"tool_shared_secret": None}))
+    with TestClient(app) as client:
+        reply = client.post("/tools/record_offer", json=offer_body(new_talk("Supplier 1")))
+    assert reply.status_code == 401
+
+
+def test_unknown_or_finished_conversation(api, new_talk):
+    assert api.post("/tools/record_offer", json=offer_body("conv_none")).status_code == 409
+    talk = new_talk("Supplier 1")
+    finish = {"conversation_id": talk, "outcome": "offer"}
+    assert api.post("/tools/finish_conversation", json=finish).json() == {"status": "OK"}
+    assert api.post("/tools/finish_conversation", json=finish).status_code == 200
+    assert api.post("/tools/record_offer", json=offer_body(talk)).status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("values", "asks_for"),
+    [
+        ({"price_rupees": "about seven hundred"}, "price"),
+        ({"price_rupees": -5}, "price"),
+        ({"price_rupees": "NaN"}, "price"),
+        ({"price_rupees": 680.555}, "price"),
+        ({"quantity": "fifty"}, "quantity"),
+        ({"quantity": True}, "quantity"),
+        ({"delivery_date": "Friday"}, "date"),
+    ],
+)
+def test_unclear_values_are_asked_again(api, new_talk, values, asks_for):
+    reply = api.post("/tools/record_offer", json=offer_body(new_talk("Supplier 1"), **values))
+    assert reply.json()["move"] == "ASK_MISSING"
+    assert asks_for in reply.json()["say"]
+
+
+@pytest.mark.parametrize("price", [720, 720.0, "720", "₹720", "720.00"])
+def test_clear_prices_are_read(api, db, new_talk, price):
+    api.post("/tools/record_offer", json=offer_body(new_talk("Supplier 1"), price_rupees=price))
+    assert db.execute("SELECT price_paise FROM offers").fetchone()[0] == 72000
+
+
+def test_best_time_and_human_request_are_saved(api, db, new_talk):
+    talk = new_talk("Supplier 4")
+    api.post("/tools/save_best_time", json={"conversation_id": talk, "time": "after 5 pm"})
+    api.post("/tools/request_human", json={"conversation_id": talk, "reason": "wants a person"})
+    assert db.execute("SELECT best_time FROM contacts").fetchone()[0] == "after 5 pm"
+    assert db.execute("SELECT reason FROM human_requests").fetchone()[0] == "wants a person"
+
+
+def test_refused_recording_is_deleted(api, db, settings, new_talk, confirmed_offer):
+    talk = new_talk("Supplier 5")
+    confirmed_offer(talk, 600)
+    audio = settings.data_path / "recordings" / "call.wav"
+    audio.parent.mkdir()
+    audio.write_bytes(b"sound")
+    db.execute("UPDATE conversations SET recording_path = 'recordings/call.wav'")
+    body = {"conversation_id": talk, "outcome": "recording_refused"}
+    assert api.post("/tools/finish_conversation", json=body).status_code == 200
+    assert not audio.exists()
+    for table in ("offers", "desk_moves", "turns"):
+        assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0  # noqa: S608
+    row = db.execute("SELECT outcome, recording_path FROM conversations").fetchone()
+    assert tuple(row) == ("recording_refused", None)

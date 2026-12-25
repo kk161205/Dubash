@@ -1,0 +1,57 @@
+"""The only place that calls Sarvam 105B."""
+
+from collections.abc import Sequence
+from typing import Any, Literal
+
+from sarvamai import SarvamAI
+
+from .credits import CreditGuard, llm_paise
+
+PLANNING_MODEL = "sarvam-105b"
+CONVERSATION_MODEL = "sarvam-105b-conversations"
+
+
+class EmptyAnswer(Exception):
+    """The model used its whole output limit on thinking, or returned nothing."""
+
+
+class SarvamLLM:
+    def __init__(self, client: SarvamAI, guard: CreditGuard) -> None:
+        self._client = client
+        self._guard = guard
+
+    def answer(
+        self,
+        messages: Sequence[dict[str, Any]],
+        *,
+        model: Literal["sarvam-105b", "sarvam-105b-conversations"] = PLANNING_MODEL,
+        max_tokens: int = 1024,
+        reasoning_effort: Literal["none", "low", "medium", "high"] = "low",
+        temperature: float = 0.3,
+        response_format: dict[str, Any] | None = None,
+        conversation_id: str | None = None,
+    ) -> str:
+        # One token for each character is more than any real text needs.
+        most_tokens_in = sum(len(str(message)) for message in messages)
+        options = {"response_format": response_format} if response_format else {}
+        with self._guard.paid_request(
+            model,
+            llm_paise(most_tokens_in, max_tokens),
+            f"up to {most_tokens_in} in, {max_tokens} out",
+            conversation_id,
+        ) as charge:
+            reply = self._client.chat.completions(
+                messages=messages,
+                model=model,
+                max_tokens=max_tokens,
+                reasoning_effort=reasoning_effort,
+                temperature=temperature,
+                **options,
+            )
+            if reply.usage:
+                used_in, used_out = reply.usage.prompt_tokens, reply.usage.completion_tokens
+                charge.settle(llm_paise(used_in, used_out), f"{used_in} in, {used_out} out")
+        text = reply.choices[0].message.content if reply.choices else None
+        if not text:
+            raise EmptyAnswer("Sarvam 105B returned no text. Raise max_tokens.")
+        return text

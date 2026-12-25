@@ -1,0 +1,162 @@
+"""Saves what a supplier says and answers with one move."""
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import date
+
+from ..clock import now, to_text
+from ..db import new_id
+from ..money import format_rupees
+from .rules import Limits, Move, Offer, Talk, next_move
+
+
+@dataclass(frozen=True)
+class DeskReply:
+    move: Move
+    say: str
+    rival_price_paise: int | None = None
+
+    def as_json(self) -> dict[str, object]:
+        reply: dict[str, object] = {"move": self.move.value, "say": self.say}
+        if self.rival_price_paise is not None:
+            reply["rival_price_rupees"] = format_rupees(self.rival_price_paise)
+        return reply
+
+
+def load_limits(db: sqlite3.Connection, task_id: str) -> Limits:
+    row = db.execute(
+        "SELECT quantity, needed_by, max_price_paise FROM tasks WHERE id = ?", (task_id,)
+    ).fetchone()
+    return Limits(row["quantity"], date.fromisoformat(row["needed_by"]), row["max_price_paise"])
+
+
+def best_rival_paise(
+    db: sqlite3.Connection, task_id: str, contact_id: str, limits: Limits
+) -> int | None:
+    """The lowest real offer from a different supplier in the same task."""
+    row = db.execute(
+        "SELECT MIN(offers.price_paise) FROM offers"
+        " JOIN conversations ON conversations.id = offers.conversation_id"
+        " WHERE conversations.task_id = ? AND conversations.contact_id != ?"
+        " AND conversations.kind = 'quote' AND offers.valid = 1 AND offers.confirmed = 1"
+        " AND offers.quantity >= ? AND offers.delivery_date <= ?",
+        (task_id, contact_id, limits.quantity, limits.needed_by.isoformat()),
+    ).fetchone()
+    return row[0]
+
+
+def best_offers(db: sqlite3.Connection, task_id: str) -> list[sqlite3.Row]:
+    """Offers the user can accept, best first."""
+    limits = load_limits(db, task_id)
+    return db.execute(
+        "SELECT offers.*, conversations.contact_id FROM offers"
+        " JOIN conversations ON conversations.id = offers.conversation_id"
+        " WHERE conversations.task_id = ? AND conversations.kind = 'quote'"
+        " AND offers.valid = 1 AND offers.confirmed = 1 AND offers.quantity >= ?"
+        " AND offers.delivery_date <= ? AND offers.price_paise <= ?"
+        " ORDER BY offers.price_paise, offers.delivery_date, offers.confirmed_at",
+        (task_id, limits.quantity, limits.needed_by.isoformat(), limits.max_price_paise),
+    ).fetchall()
+
+
+def _save(
+    db: sqlite3.Connection, conversation_id: str, heard: Offer, original_words: str | None
+) -> tuple[str, Offer]:
+    """Save the offer, and return it as the desk understands it.
+
+    An offer counts as confirmed only if the same terms were already recorded, so
+    the agent cannot skip repeating them back. New terms replace the older offer.
+    """
+    moment = to_text(now())
+    previous = db.execute(
+        "SELECT * FROM offers WHERE conversation_id = ? AND valid = 1", (conversation_id,)
+    ).fetchone()
+    delivery = heard.delivery_date.isoformat() if heard.delivery_date else None
+    terms = (heard.price_paise, heard.quantity, delivery)
+    if previous and terms == tuple(
+        previous[name] for name in ("price_paise", "quantity", "delivery_date")
+    ):
+        confirmed = bool(previous["confirmed"]) or (heard.confirmed and not heard.has_missing_terms)
+        final = bool(previous["final"]) or heard.final
+        db.execute(
+            "UPDATE offers SET confirmed = ?, final = ?,"
+            " confirmed_at = CASE WHEN ? THEN COALESCE(confirmed_at, ?) END,"
+            " original_words = COALESCE(?, original_words) WHERE id = ?",
+            (confirmed, final, confirmed, moment, original_words, previous["id"]),
+        )
+        return previous["id"], Offer(*_terms(heard), confirmed, final)
+    db.execute("UPDATE offers SET valid = 0 WHERE conversation_id = ?", (conversation_id,))
+    offer_id = new_id("offer")
+    db.execute(
+        "INSERT INTO offers (id, conversation_id, price_paise, quantity, delivery_date,"
+        " confirmed, final, original_words, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)",
+        (offer_id, conversation_id, *terms, heard.final, original_words, moment),
+    )
+    return offer_id, Offer(*_terms(heard), False, heard.final)
+
+
+def _terms(offer: Offer) -> tuple[int | None, int | None, date | None]:
+    return offer.price_paise, offer.quantity, offer.delivery_date
+
+
+def _wording(move: Move, limits: Limits, offer: Offer, rival_paise: int | None) -> str:
+    """What the agent is told. It must never hint at the user's limit."""
+    if move is Move.ASK_MISSING:
+        missing = [
+            name
+            for name, value in (
+                ("the price for one piece", offer.price_paise),
+                ("the quantity available", offer.quantity),
+                ("the exact delivery date", offer.delivery_date),
+            )
+            if value is None
+        ]
+        return f"Ask politely for {' and '.join(missing)}."
+    if move is Move.REPEAT_BACK:
+        return (
+            f"Repeat this back and ask if it is right: {format_rupees(offer.price_paise)} rupees"
+            f" for each piece, {offer.quantity} pieces, by {offer.delivery_date.isoformat()}."
+            " When they answer, call record_offer again."
+        )
+    if move is Move.ASK_TERMS:
+        return (
+            f"Ask politely if they can supply {limits.quantity} pieces"
+            f" by {limits.needed_by.isoformat()}."
+        )
+    if move is Move.MENTION_RIVAL:
+        return (
+            f"There is another offer at {format_rupees(rival_paise)} rupees for each piece."
+            " Ask kindly if they can do better. Do not say who made it."
+        )
+    if move is Move.ASK_LOWER:
+        return "Ask politely, once, if a better price is possible."
+    if move is Move.HOLD:
+        return "Thank them. Say you will tell the user and come back to them. Do not agree to buy."
+    return "Thank them warmly. Say it will not work this time, and give no reason."
+
+
+def record_offer(
+    db: sqlite3.Connection,
+    conversation: sqlite3.Row,
+    heard: Offer,
+    original_words: str | None = None,
+) -> DeskReply:
+    """Call inside a transaction, so two suppliers cannot change the picture midway."""
+    limits = load_limits(db, conversation["task_id"])
+    offer_id, offer = _save(db, conversation["id"], heard, original_words)
+    talk = Talk(
+        conversation["terms_asks"], conversation["price_asks"], conversation["lowest_rival_told"]
+    )
+    rival = best_rival_paise(db, conversation["task_id"], conversation["contact_id"], limits)
+    move = next_move(limits, talk, offer, rival)
+    told = rival if move is Move.MENTION_RIVAL else None
+    db.execute(
+        "UPDATE conversations SET terms_asks = terms_asks + ?, price_asks = price_asks + ?,"
+        " lowest_rival_told = COALESCE(?, lowest_rival_told) WHERE id = ?",
+        (move is Move.ASK_TERMS, move is Move.ASK_LOWER, told, conversation["id"]),
+    )
+    db.execute(
+        "INSERT INTO desk_moves VALUES (?, ?, ?, ?, ?, ?)",
+        (new_id("move"), conversation["id"], offer_id, move.value, told, to_text(now())),
+    )
+    return DeskReply(move, _wording(move, limits, offer, rival), told)

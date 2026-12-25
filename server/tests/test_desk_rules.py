@@ -1,0 +1,65 @@
+"""U1 and U2: the order of the rules, and that nothing above the limit is held."""
+
+import random
+from datetime import date, timedelta
+
+import pytest
+
+from dubash.desk.rules import Limits, Move, Offer, Talk, next_move
+
+FRIDAY = date(2027, 1, 1)
+LIMITS = Limits(quantity=50, needed_by=FRIDAY, max_price_paise=70000)
+
+
+def offer(price=68000, quantity=50, day=FRIDAY, confirmed=True, final=False):
+    return Offer(price, quantity, day, confirmed, final)
+
+
+@pytest.mark.parametrize(
+    ("heard", "talk", "rival", "expected"),
+    [
+        (offer(price=None), Talk(), None, Move.ASK_MISSING),
+        (offer(quantity=None), Talk(), None, Move.ASK_MISSING),
+        (offer(day=None), Talk(), None, Move.ASK_MISSING),
+        (offer(confirmed=False), Talk(), 60000, Move.REPEAT_BACK),
+        (offer(quantity=49), Talk(), None, Move.ASK_TERMS),
+        (offer(day=FRIDAY + timedelta(1)), Talk(), None, Move.ASK_TERMS),
+        (offer(quantity=49), Talk(terms_asks=1), None, Move.DECLINE),
+        (offer(), Talk(), 65000, Move.MENTION_RIVAL),
+        (offer(final=True), Talk(price_asks=2), 65000, Move.MENTION_RIVAL),
+        (offer(), Talk(lowest_rival_told=65000), 65000, Move.ASK_LOWER),
+        (offer(), Talk(lowest_rival_told=65000), 64999, Move.MENTION_RIVAL),
+        (offer(), Talk(), 68000, Move.ASK_LOWER),
+        (offer(), Talk(price_asks=1), None, Move.ASK_LOWER),
+        (offer(), Talk(price_asks=2), None, Move.HOLD),
+        (offer(final=True), Talk(), None, Move.HOLD),
+        (offer(price=70000, final=True), Talk(), None, Move.HOLD),
+        (offer(price=70001, final=True), Talk(), None, Move.DECLINE),
+        (offer(price=70001), Talk(price_asks=2), None, Move.DECLINE),
+    ],
+)
+def test_each_rule(heard, talk, rival, expected):
+    assert next_move(LIMITS, talk, heard, rival) is expected
+
+
+def test_never_holds_above_the_limit_or_without_the_terms():
+    rng = random.Random(7)
+    held = 0
+    for _ in range(20_000):
+        limits = Limits(rng.randint(1, 100), FRIDAY, rng.randint(1, 1000))
+        heard = Offer(
+            rng.choice([None, rng.randint(1, 1200)]),
+            rng.randint(1, 120),
+            FRIDAY + timedelta(rng.randint(-3, 3)),
+            rng.random() < 0.8,
+            rng.random() < 0.5,
+        )
+        talk = Talk(rng.randint(0, 1), rng.randint(0, 2), rng.choice([None, rng.randint(1, 1200)]))
+        rival = rng.choice([None, rng.randint(1, 1200)])
+        if next_move(limits, talk, heard, rival) is Move.HOLD:
+            held += 1
+            assert heard.confirmed
+            assert heard.price_paise <= limits.max_price_paise
+            assert heard.quantity >= limits.quantity
+            assert heard.delivery_date <= limits.needed_by
+    assert held > 500
