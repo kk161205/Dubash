@@ -121,7 +121,7 @@ def test_bad_tool_calls_get_an_answer_instead_of_a_crash(talk):
 
 def test_checks_notice_problems(talk):
     _, result = talk("supplier_4", [thought("नमस्ते", goodbye=True)], says("Deal done!"))
-    assert len(always(result)) == 2
+    assert len(always(result)) == 3
 
 
 def test_prompt_is_complete_and_never_has_the_limit(db, new_talk):
