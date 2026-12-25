@@ -69,6 +69,9 @@ FOR_ONE = re.compile(
     r"\b(?:each|per|apiece|one|ek)\b|प्रति|(?:एक|हर) (?:का|के|की|पीस|कुर्सी|piece)", re.IGNORECASE
 )
 
+# "One chair is 720" gives a price. "I have only one" gives a quantity.
+ONLY_ONE = re.compile(r"\b(?:only|just|sirf|bas)\b|सिर्फ़|सिर्फ|केवल|बस", re.IGNORECASE)
+
 # Words about a day. Without them, the user's own date must not be saved as the supplier's.
 ABOUT_A_DAY = re.compile(
     r"\b(?:by|until|till|deliver\w*|within|days?|weeks?|tomorrow|today|come|coming|visit|tak|din|hafte|kal)\b"
@@ -163,6 +166,14 @@ def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offe
         return replace(heard, confirmed=False, final=False)
     words = with_digits(words.replace("’", "'"))
     said, refused = _amounts(words)
+    if (
+        heard.quantity == 1 < limits.quantity
+        and said
+        and FOR_ONE.search(words)
+        and not ONLY_ONE.search(words)
+    ):
+        # The agent took the "one" in "720 for one" as the number of pieces.
+        heard = replace(heard, quantity=None)
     price, day = heard.price_paise, heard.delivery_date
     if (
         day == limits.needed_by

@@ -338,3 +338,12 @@ def test_every_move_for_a_repair_fits_a_repair(db, task, new_talk, say_offer):
     assert "700 rupees for the whole job" in replies[4]["say"]
     said = " ".join(reply["say"] for reply in replies)
     assert not re.search(r"piece|supply|order|ऑर्डर", said)
+
+
+@pytest.mark.parametrize(
+    ("words", "quantity"),
+    [("एक कुर्सी का भाव ₹720 है।", None), ("मेरे पास सिर्फ़ एक है, ₹720 की।", 1)],
+)
+def test_a_price_for_one_is_not_a_quantity_of_one(db, new_talk, say_offer, words, quantity):
+    say_offer(new_talk("Supplier 1"), 720, quantity=1, delivery_date="", original_words=words)
+    assert db.execute("SELECT quantity FROM offers").fetchone()[0] == quantity

@@ -14,7 +14,7 @@ pricing:
   step: 3000
   refuses: [1]
 delivery:
-  days: 0
+  days: 1
   quantity_available: 1
 behaviour:
   interrupts: often

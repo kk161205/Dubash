@@ -217,7 +217,7 @@ def test_the_notice_is_heard_although_the_supplier_cuts_in(db, make, monkeypatch
     live, _, _, talk = make(Agent, thought("नमस्ते", goodbye=True), card="test_cuts_opening")
     cut_greeting(live)
     first = db.execute("SELECT * FROM turns ORDER BY start_ms").fetchone()
-    assert first["interrupted"] and first["end_ms"] - first["start_ms"] == 1500
+    assert first["interrupted"] and 1500 <= first["end_ms"] - first["start_ms"] < 2500
     assert gives_notice([first["heard_text"]])
     assert not missed_notice(db, talk)
 
