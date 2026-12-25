@@ -42,6 +42,10 @@ SAID_FINAL = re.compile(
     r"|आख़िरी|आखिरी|आख़री|अंतिम|फ़ाइनल|फाइनल|लास्ट|कम नहीं|कम नही",
     re.IGNORECASE,
 )
+FOR_ALL = re.compile(r"\b(?:total|altogether|in all|kul)\b|कुल|टोटल", re.IGNORECASE)
+FOR_ONE = re.compile(
+    r"\b(?:each|per|apiece|one|ek)\b|प्रति|(?:एक|हर) (?:का|के|की|पीस|कुर्सी|piece)", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True)
@@ -115,13 +119,19 @@ def _amounts(words: str) -> tuple[set[int | None], set[int | None]]:
     return said, refused
 
 
-def _only_what_was_said(heard: Offer, words: str | None) -> Offer:
+def _only_what_was_said(heard: Offer, words: str | None, pieces: int) -> Offer:
     """Check the agent's claims against the supplier's own words."""
     if words is None:
         return replace(heard, confirmed=False, final=False)
     said, refused = _amounts(words)
     price = heard.price_paise
-    if len(said) == 1:
+    if price is not None and price * pieces in said:
+        # "36,000 for all of them" was divided correctly by the agent.
+        pass
+    elif said and FOR_ALL.search(words) and not FOR_ONE.search(words):
+        # A total is not the price of one piece, so Dubash asks for that.
+        price = None
+    elif len(said) == 1:
         price = said.pop()
     elif price in refused - said:
         # "650 is not possible" is not an offer of 650.
@@ -298,7 +308,7 @@ def record_offer(
 ) -> DeskReply:
     """Call inside a transaction, so two suppliers cannot change the picture midway."""
     limits = load_limits(db, conversation["task_id"])
-    heard = _only_what_was_said(heard, original_words)
+    heard = _only_what_was_said(heard, original_words, limits.quantity)
     if heard.quantity is not None and heard.quantity > limits.quantity:
         # "I have 200" means enough for this order. The repeat asks about the order itself.
         heard = replace(heard, quantity=limits.quantity)

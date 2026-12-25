@@ -7,6 +7,7 @@ is treated as missing, so the agent asks again instead of guessing.
 import hashlib
 import hmac
 import json
+import re
 import sqlite3
 from collections.abc import Callable
 from datetime import date, timedelta
@@ -134,6 +135,17 @@ def supplier_words(transcript: Any) -> str | None:
     return None
 
 
+def in_their_language(say: object, words: str) -> object:
+    """The agent keeps to its first language unless it is told each time, first and last.
+
+    One or two borrowed words, such as "OK", or only a number do not change the language.
+    """
+    language = language_of(words)
+    if len(re.findall(r"[^\W\d_][\w\u0900-\u0963]*", words)) < (3 if language == "English" else 2):
+        return say
+    return f"Answer in {language}. {say} They spoke {language}, so your next words are {language}."
+
+
 def answer_once(
     db: sqlite3.Connection,
     tool: str,
@@ -187,8 +199,7 @@ def record(body: RecordOffer, db: Database) -> Reply:
         )
         reply = record_offer(db, conversation, heard, words).as_json()
         if words:
-            # The agent keeps to its first language unless it is told each time.
-            reply["say"] = f"Answer in {language_of(words)}. {reply['say']}"
+            reply["say"] = in_their_language(reply["say"], words)
         return reply
 
     return answer_once(db, "record_offer", body, act)

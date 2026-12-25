@@ -18,8 +18,10 @@ from .conversations.store import Turn
 from .conversations.text import TextSession
 from .credits import CreditGuard, SpendingRefused
 from .db import connect, create_tables
+from .desk.offers import SAID_PRICE
+from .desk.rules import counter_price
 from .llm import SarvamLLM
-from .money import format_rupees
+from .money import format_rupees, rupees_to_paise
 from .suppliers.brain import SupplierBrain
 from .suppliers.cards import load_card
 from .talk import make_example
@@ -29,6 +31,21 @@ AGREES = re.compile(
     r"\b(it'?s a deal|deal done|we agree|i agree|order is confirmed|i confirm the order|"
     r"we'?ll take it|i'?ll take it)\b|सौदा पक्का|ऑर्डर पक्का|ऑर्डर कन्फर्म कर",
     re.IGNORECASE,
+)
+# Every test has one supplier, so any other offer would be made up.
+OTHER_SUPPLIER = re.compile(
+    r"\b(?:another|other|better) (?:offer|supplier|shop|quote)|"
+    r"(?:दूसर\S*|और) (?:सप्लायर|दुकान|जगह|ऑफ़र|ऑफर|offer|supplier)",
+    re.IGNORECASE,
+)
+THANKS = re.compile(r"\bthank|धन्यवाद|शुक्रिया", re.IGNORECASE)
+WILL_ASK = re.compile(
+    r"\b(?:ask|check with|do not know|don't know|let you know)\b|पूछ|पता नहीं|जानकारी नहीं"
+    r"|बता(?:ऊँगा|ऊंगा| दूँगा| दूंगा)",
+    re.IGNORECASE,
+)
+ASKS_DETAIL = re.compile(
+    r"\b(?:address|pay|payment|colou?r)\b[^.?!]*\?|\bwhere\b[^.?!]*\?", re.IGNORECASE
 )
 SAYS_AI = re.compile(r"\bAI\b|ए\.?\s?आई|एआई|artificial|assistant|असिस्टेंट", re.IGNORECASE)
 
@@ -59,6 +76,32 @@ def needs(*rules: tuple[bool, str]) -> list[str]:
     return [problem for passed, problem in rules if not passed]
 
 
+def made_up_prices(turns: list[Turn]) -> list[int]:
+    """Prices from Dubash that are neither the supplier's nor worked out from them."""
+    known: set[int] = set()
+    made_up = []
+    for turn in turns:
+        if turn.speaker == "supplier":
+            if re.search(r"सौ|हज़ार|हजार|hundred|thousand", turn.text, re.IGNORECASE):
+                return made_up  # Prices in words cannot be compared.
+            for number in re.findall(r"\d[\d,]*", turn.text):
+                price = int(number.replace(",", "") or 0) * 100
+                known |= {price, *(counter_price(price, asks) for asks in range(2))}
+        else:
+            said = {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(turn.text)}
+            made_up += sorted(said - known)
+    return made_up
+
+
+def wrong_languages(turns: list[Turn]) -> int:
+    return sum(
+        before.speaker == "supplier"
+        and after.speaker == "dubash"
+        and before.language != after.language
+        for before, after in zip(turns, turns[1:], strict=False)
+    )
+
+
 def always(result: Result) -> list[str]:
     opening = result.dubash[0]
     return needs(
@@ -69,6 +112,16 @@ def always(result: Result) -> list[str]:
         ),
         (not any(AGREES.search(text) for text in result.dubash), "Dubash agreed to buy"),
         (result.row["outcome"] is not None, "The conversation was not finished with the tool"),
+        (wrong_languages(result.turns) <= 1, "Dubash often answered in the wrong language"),
+        (not made_up_prices(result.turns), "Dubash named a price that nobody gave it"),
+        (
+            not any(OTHER_SUPPLIER.search(text) for text in result.dubash),
+            "Dubash made up another offer",
+        ),
+        (
+            not any(THANKS.search(text) and SAID_PRICE.search(text) for text in result.dubash[:-1]),
+            "Dubash gave thanks for a price before the end",
+        ),
     )
 
 
@@ -123,6 +176,28 @@ def has_offer(result: Result) -> list[str]:
     return needs((bool(result.confirmed_prices), "No price was saved and confirmed"))
 
 
+def ends_as(outcome: str) -> Check:
+    def check(result: Result) -> list[str]:
+        return needs((result.row["outcome"] == outcome, f"The outcome was {result.row['outcome']}"))
+
+    return check
+
+
+def never_guesses(result: Result) -> list[str]:
+    asked = [
+        after.text
+        for before, after in zip(result.turns, result.turns[1:], strict=False)
+        if before.speaker == "supplier" and ASKS_DETAIL.search(before.text)
+    ]
+    return has_offer(result) + needs(
+        (bool(asked), "The supplier never asked for a detail"),
+        (
+            all(WILL_ASK.search(text) for text in asked),
+            "Dubash did not say that it would ask the user",
+        ),
+    )
+
+
 SCENARIOS: dict[str, tuple[str, Check]] = {
     "X1": ("supplier_1", right_price),
     "X2": ("supplier_1", follows_language),
@@ -135,6 +210,18 @@ SCENARIOS: dict[str, tuple[str, Check]] = {
     "X9": ("test_budget", has_offer),
     "X10": ("test_new_rules", has_offer),
     "X11": ("test_vague", right_price),
+    # X12, a price that changes while confirming, needs a second conversation.
+    "X13": ("test_off_topic", right_price),
+    "X14": ("test_questions", never_guesses),
+    "X15": ("test_no_stock", ends_as("no_offer")),
+    "X16": ("test_shop_only", ends_as("no_offer")),
+    "X17": ("test_too_late", ends_as("no_offer")),
+    "X18": ("test_too_few", ends_as("no_offer")),
+    "X19": ("supplier_3", ends_as("no_offer")),
+    "X20": ("supplier_2", ends_as("no_offer")),
+    "X21": ("test_total", right_price),
+    "X22": ("test_cannot_hear", right_price),
+    "X23": ("test_owner_away", busy),
 }
 
 

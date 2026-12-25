@@ -1,0 +1,18 @@
+id: test_too_late
+display_name: Test supplier
+persona: Honest shop owner with a full order book.
+languages:
+  start: English
+voice:
+  model: bulbul:v4-flash
+  speaker: sumit_hi_conversational
+pricing:
+  opening: 72000
+  floor: 68000
+  step: 2000
+delivery:
+  days: 12
+  quantity_available: 200
+behaviour:
+  scene: >-
+    You cannot deliver any earlier than your delivery date, even if asked. Say so kindly.

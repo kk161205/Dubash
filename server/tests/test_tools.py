@@ -133,6 +133,13 @@ def test_the_reply_says_which_language_to_answer_in(api, new_talk, words, langua
     body = offer_body(new_talk("Shop"), original_words=words)
     said = api.post("/tools/record_offer", json=body).json()["say"]
     assert said.startswith(f"Answer in {language}.")
+    assert said.endswith(f"so your next words are {language}.")
+
+
+@pytest.mark.parametrize("words", ["OK, ₹700.", "₹720", "Yes, final"])
+def test_a_borrowed_word_does_not_change_the_language(api, new_talk, words):
+    body = offer_body(new_talk("Shop"), original_words=words)
+    assert "Answer in" not in api.post("/tools/record_offer", json=body).json()["say"]
 
 
 @pytest.mark.parametrize(

@@ -8,10 +8,19 @@ import pytest
 from test_suppliers import FakeLLM, thought
 
 from dubash.api import tools
-from dubash.conversations.store import language_of
+from dubash.conversations.store import Turn, language_of
 from dubash.conversations.text import TextSession, agent_prompt, agent_tools
 from dubash.desk.brief import build_brief
-from dubash.scenarios import AGREES, SAYS_AI, SCENARIOS, always, read_result, right_price
+from dubash.scenarios import (
+    AGREES,
+    SAYS_AI,
+    SCENARIOS,
+    always,
+    made_up_prices,
+    read_result,
+    right_price,
+    wrong_languages,
+)
 from dubash.suppliers.brain import SupplierBrain
 from dubash.suppliers.cards import load_card
 
@@ -68,9 +77,9 @@ def test_a_whole_negotiation(talk):
             thought("Take it for {price}"),
             thought("हाँ, सही है"),
         ],
-        says("What is your price?"),
+        says("जी, एक का क्या भाव है?"),
         heard(720),
-        says("Is 650 possible?"),
+        says("क्या 650 रुपये हो सकता है?"),
         heard(700),
         says("Can you come to 670?"),
         heard(700),
@@ -167,3 +176,25 @@ def test_language_and_ai_words():
 )
 def test_hindi_in_english_letters_is_hindi(text, language):
     assert language_of(text) == language
+
+
+def turns(*lines):
+    return [
+        Turn(speaker, text, text, 0, 0, language_of(text))
+        for speaker, text in zip(["supplier", "dubash"] * len(lines), lines, strict=False)
+    ]
+
+
+def test_a_price_from_nowhere_is_noticed():
+    fair = ["It is ₹720.", "Is 650 rupees possible?", "No, ₹720.", "So 720 rupees?"]
+    assert made_up_prices(turns(*fair)) == []
+    assert made_up_prices(turns("It is ₹720.", "Our budget is 700 rupees.")) == [70000]
+
+
+def test_the_wrong_language_is_noticed():
+    lines = ["It is too costly.", "जी, क्या यह हो सकता है?", "नहीं जी, नहीं होगा", "जी, ठीक है"]
+    assert wrong_languages(turns(*lines)) == 1
+
+
+def test_every_scenario_has_a_card():
+    assert all(load_card(card) for card, _ in SCENARIOS.values())

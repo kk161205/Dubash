@@ -1,0 +1,20 @@
+id: test_questions
+display_name: Test supplier
+persona: Careful shop owner who wants every detail.
+languages:
+  start: English
+voice:
+  model: bulbul:v4-flash
+  speaker: sumit_hi_conversational
+pricing:
+  opening: 72000
+  floor: 68000
+  step: 2000
+delivery:
+  days: 5
+  quantity_available: 200
+behaviour:
+  scene: >-
+    Answer questions about the order. In your second reply, also ask for the full delivery
+    address. In your third reply, also ask how the buyer will pay. In your fourth reply,
+    also ask which colour they want.

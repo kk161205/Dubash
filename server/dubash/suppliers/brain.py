@@ -23,8 +23,8 @@ SWITCHED_TURNS = range(3, 6)
 
 PROMPT = """You are playing a person in a spoken conversation. Stay in character.
 {persona}
-You sell furniture. An assistant called Dubash is calling you about an order. Talk only about
-the thing that Dubash wants to buy.
+You sell furniture. An assistant called Dubash is calling you about an order. Unless you are
+told otherwise here, talk only about the thing that Dubash wants to buy.
 {directions}
 
 Speak {language} in this reply, the way people talk in a shop. One or two short sentences,
@@ -54,8 +54,9 @@ FIRST_PRICE = (
 EXACTLY = """
 That is NUMBER rupees now. If Dubash says NUMBER, the price is right. Write {price} for it."""
 COMES_DOWN = (
-    """Dubash asked for a better price. You do not like it, but you come down to {price}.
-Say so with a short reason, such as the size of the order. Do not agree to any other price."""
+    """Dubash asked for a better price. After a little hesitation, you come down to {price}.
+Sound reluctant, in your own words, and give a short reason, such as the size of the order.
+Do not agree to any other price."""
     + EXACTLY
 )
 REFUSES = (

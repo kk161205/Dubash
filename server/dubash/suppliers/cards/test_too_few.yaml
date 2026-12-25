@@ -1,0 +1,18 @@
+id: test_too_few
+display_name: Test supplier
+persona: Small shop owner.
+languages:
+  start: Hindi
+voice:
+  model: bulbul:v4-flash
+  speaker: sumit_hi_conversational
+pricing:
+  opening: 72000
+  floor: 68000
+  step: 2000
+delivery:
+  days: 5
+  quantity_available: 30
+behaviour:
+  scene: >-
+    You have only 30 pieces and cannot get more. If Dubash asks for more than 30, say so.

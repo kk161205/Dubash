@@ -203,3 +203,18 @@ def test_brief_refuses_facts_that_reveal_the_limit(db, new_talk, fact):
     db.execute("UPDATE tasks SET shareable_facts = ?", (json.dumps([fact]),))
     with pytest.raises(LimitInText):
         build_brief(db, talk)
+
+
+@pytest.mark.parametrize(
+    ("sent", "words", "saved"),
+    [
+        (720, "पूरे 50 के कुल ₹36,000 लगेंगे।", 72000),
+        (36000, "It is ₹36,000 in total.", None),
+        (36000, "₹36,000 total, so ₹720 each.", 36000 * 100),
+        (720, "₹36,000 total, so ₹720 each.", 72000),
+        (720, "₹720 each, that is the total cost.", 72000),
+    ],
+)
+def test_a_total_is_not_the_price_of_one_piece(db, new_talk, say_offer, sent, words, saved):
+    say_offer(new_talk("Supplier 1"), sent, original_words=words)
+    assert db.execute("SELECT price_paise FROM offers").fetchone()[0] == saved
