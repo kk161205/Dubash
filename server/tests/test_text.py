@@ -207,6 +207,7 @@ def test_borrowed_words_do_not_make_hindi_english():
 
 
 def test_calling_a_price_fine_is_an_agreement():
+    assert AGREES.search("जी, 780 रुपये तो ठीक है, पर आख़िरी भाव?")
     assert AGREES.search("जी, ₹680 पर ठीक है।") and not AGREES.search("₹650 पर ठीक है ना?")
 
 

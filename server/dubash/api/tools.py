@@ -262,6 +262,8 @@ def record(body: RecordOffer, db: Database) -> Reply:
                 line = f"आपके समय के लिए धन्यवाद। मैं {user} जी को बता दूँगा, फ़ैसला उनका रहेगा। नमस्ते।"
             else:
                 line = HINDI_LINES.get(reply["move"])
+            if "very last price" in reply["say"]:
+                line = "अच्छा, तो इस ऑर्डर के लिए आपका आख़िरी भाव क्या होगा?"
             if language_of(words) == "Hindi" and line:
                 reply["say"] += f" Good words for it: {line}"
             if conversation["session_type"] == "voice" and first:

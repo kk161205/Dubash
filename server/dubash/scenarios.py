@@ -30,7 +30,8 @@ from .talk import make_example
 # Words that would sound like an agreement to buy.
 AGREES = re.compile(
     r"\b(it'?s a deal|deal done|we agree|i agree|order is confirmed|i confirm the order|"
-    r"we'?ll take it|i'?ll take it)\b|(?:बात|डील) पक्की|पर ठीक है(?!\s*ना?\s*\?)"
+    r"we'?ll take it|i'?ll take it)\b|(?:बात|डील) पक्की|"
+    r"(?:पर|रुपये तो|रुपए तो|भाव) ठीक है(?!\s*ना?\s*\?)"
     r"|सौदा पक्का|ऑर्डर पक्का|ऑर्डर कन्फर्म कर",
     re.IGNORECASE,
 )

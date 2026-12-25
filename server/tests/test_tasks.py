@@ -291,3 +291,11 @@ def test_memory_learns_the_language(db, new_talk):
     contact = find_or_add(db, "shop a", "Hindi")
     row = db.execute("SELECT * FROM contacts WHERE id = ?", (contact,)).fetchone()
     assert row["preferred_language"] == "English" and row["last_spoken_at"]
+
+
+def test_the_report_shows_an_offer_above_the_limit(db, task, new_talk, confirmed_offer):
+    talk = new_talk("Supplier 3")
+    confirmed_offer(talk, 760)
+    db.execute("UPDATE conversations SET outcome = 'no_offer', state = 'finished'")
+    [fact] = gather_facts(db, task)["suppliers"]
+    assert fact["result"] == "gave an offer above the limit" and "760" in fact["price"]

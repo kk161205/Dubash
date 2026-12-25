@@ -83,6 +83,9 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
                 "price": f"₹{format_rupees(offer['price_paise'])} for each piece",
                 "delivery": spoken_day(offer["delivery_date"]),
             }
+            if offer["price_paise"] > task["max_price_paise"]:
+                # Dubash told this supplier that the user will decide, so say it clearly.
+                fact["result"] = "gave an offer above the limit"
         if row["outcome"] == "busy" and row["best_time"]:
             fact["better time to call"] = row["best_time"]
         suppliers.append(fact)
