@@ -31,6 +31,8 @@ from .deps import Config, Database
 
 # Without a call length, only a request repeated this quickly counts as the same one.
 REPEAT_SECONDS = 10
+# Requests this close together come from the same turn of the agent.
+ONE_TURN_SECONDS = 2
 MAX_QUANTITY = 1_000_000
 OUTCOMES = {"offer", "no_offer", "busy", "human", "recording_refused"}
 
@@ -296,6 +298,7 @@ def save_best_time(body: SaveBestTime, db: Database) -> Reply:
         if not SAYS_WHEN.search(body.time):
             return {
                 "status": "NOT_SAVED",
+                "at": call_seconds(body),
                 "say": "That is not a day or a time. If you have not asked yet, ask once which day"
                 " or time suits them, and wait for the answer. If you have asked, say goodbye and"
                 ' call finish_conversation with "busy".',
@@ -348,6 +351,33 @@ def has_deal(db: sqlite3.Connection, conversation: sqlite3.Row) -> bool:
     return db.execute(query, (conversation["id"],)).fetchone() is not None
 
 
+def call_seconds(body: ToolRequest) -> float | None:
+    try:
+        return float(body.call_length)
+    except (TypeError, ValueError):
+        return None
+
+
+def asks_and_leaves(
+    db: sqlite3.Connection, conversation: sqlite3.Row, body: FinishConversation
+) -> bool:
+    """The agent sometimes asks when to call again and hangs up in the same breath."""
+    seconds = call_seconds(body)
+    if conversation["kind"] != "quote" or seconds is None:
+        return False
+    replies = [
+        json.loads(row["reply"])
+        for row in db.execute(
+            "SELECT reply FROM tool_requests WHERE conversation_id = ?", (conversation["id"],)
+        )
+    ]
+    if any(reply.get("status") == "SAVED" for reply in replies):
+        return False
+    told = [reply["at"] for reply in replies if reply.get("status") in ("WAIT", "NOT_SAVED")]
+    # Once is enough. After that the supplier has had time to answer.
+    return not any(at is not None and seconds > at + ONE_TURN_SECONDS for at in told)
+
+
 @router.post("/finish_conversation")
 def finish_conversation(body: FinishConversation, db: Database, config: Config) -> Reply:
     if body.outcome not in OUTCOMES:
@@ -355,6 +385,14 @@ def finish_conversation(body: FinishConversation, db: Database, config: Config) 
 
     def act(conversation: sqlite3.Row) -> Reply:
         outcome = body.outcome
+        if outcome == "busy" and asks_and_leaves(db, conversation, body):
+            return {
+                "status": "WAIT",
+                "at": call_seconds(body),
+                "say": "The call is still open, because you have no time to call again yet. Ask"
+                " only which day or time suits them, then wait for the answer. If they do not"
+                " know, say goodbye and call finish_conversation again.",
+            }
         if outcome == "recording_refused":
             forget_conversation(db, conversation, config)
         if outcome == "offer" and not has_deal(db, conversation):

@@ -19,7 +19,7 @@ from dubash.money import with_commas
 from dubash.planner.days import day_within
 from dubash.planner.files import FileProblem, read_suppliers
 from dubash.planner.plan import PlanFailed, make_plan
-from dubash.reporter.report import CALL_AGAIN, gather_facts, plain_report, write_report
+from dubash.reporter.report import CALL_AGAIN, gather_facts, write_report
 
 TODAY = date(2026, 12, 25)
 READ = {
@@ -57,8 +57,6 @@ class Scripted:
         system = messages[0]["content"]
         if system.startswith("Read a buying request"):
             return json.dumps(READ)
-        if system.startswith("You are Dubash, a humble"):
-            return "No numbers here."
         return json.dumps({"say": "हाँ, सही है। यह आख़िरी दाम है।", "goodbye": False})
 
     def chat(self, messages, **options):
@@ -129,7 +127,6 @@ def test_from_request_to_agreed_deal(web, db):
     assert seen["state"] == "AwaitingDealApproval"
     assert [c["outcome"] for c in seen["conversations"]] == ["offer"] * 4
     assert len(seen["good_offers"]) == 4
-    # The model's report had no price, so the plain one replaced it.
     assert "₹680" in seen["report"]
     assert db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0
 
@@ -270,35 +267,6 @@ def test_planner_never_guesses():
         make_plan(Model("not json"), "chairs", TODAY)
 
 
-def test_code_writes_the_offer_and_checks_the_models_prices(db, task, new_talk, confirmed_offer):
-    confirmed_offer(new_talk("Shop A"), 650)
-
-    class Model:
-        text = "never used"
-
-        def answer(self, messages, **options):
-            return self.text
-
-    model = Model()
-    alone = write_report(model, gather_facts(db, task), "English")
-    assert "Shop A: ₹650 each" in alone and "never used" not in alone
-
-    confirmed_offer(new_talk("Shop B"), 760)
-    facts = gather_facts(db, task)
-    for wrong in (
-        "Shop B wanted ₹600.",
-        "Shop B gave a price.",
-        "Shop B ₹760, or ₹700.50.",
-        "₹760.",
-    ):
-        model.text = wrong
-        assert write_report(model, facts, "English") == plain_report(facts, "English")
-    model.text = "Shop B ने ₹760 माँगे।"
-    report = write_report(model, facts, "Hindi")
-    assert report.startswith("सबसे अच्छा दाम Shop A का है") and report.endswith("आगे बढ़ूँ?")
-    assert model.text in report
-
-
 def test_memory_learns_the_language(db, new_talk):
     talk = new_talk("Shop A")
     db.execute(
@@ -339,7 +307,7 @@ def test_within_a_week_is_counted_in_code(words, day):
     assert day_within(words, date(2026, 12, 25)) == day
 
 
-def test_the_plain_report_mentions_everyone():
+def test_the_report_mentions_everyone():
     facts = {
         "best offer": {
             "name": "Shop A",
@@ -349,14 +317,19 @@ def test_the_plain_report_mentions_everyone():
         },
         "suppliers": [
             {"name": "Shop A", "result": "gave an offer", "price": "₹650 for each piece"},
-            {"name": "Shop B", "result": "gave an offer above the limit", "price": "₹760 for each"},
+            {
+                "name": "Shop B",
+                "result": "gave an offer above the limit",
+                "price": "₹760 for each",
+                "delivery": "29 December",
+            },
             {"name": "Shop C", "result": "was busy", CALL_AGAIN: "26 December, 11:00 am"},
         ],
     }
-    english = plain_report(facts, "English")
-    assert "Shop B offered ₹760, which is above your limit." in english
+    english = write_report(facts, "English")
+    assert "Shop B offered ₹760 by 29 December, which is above your limit." in english
     assert "Shop C was busy. I will call again at 26 December, 11:00 am." in english
-    hindi = plain_report(facts, "Hindi")
+    hindi = write_report(facts, "Hindi")
     assert "₹760" in hindi and "Shop C के पास समय नहीं था।" in hindi
 
 
@@ -436,3 +409,32 @@ def test_the_moment_a_price_was_said_can_be_heard(web, db, settings):
     part = web.get(f"/api/conversations/{talk['id']}/recording", headers={"Range": "bytes=2-4"})
     # The browser jumps to the moment, so it must be able to ask for a part of the file.
     assert (part.status_code, part.content) == (206, b"234")
+
+
+def test_a_supplier_who_was_called_again_can_be_confirmed(web, db, monkeypatch):
+    """From a real run: the supplier was "busy" again when Dubash came back to confirm."""
+    from dubash.conversations import manager
+
+    task = start(web)
+    web.manager.wait(task)
+    seen = web.get(f"/api/tasks/{task}").json()
+    contact = db.execute(
+        "SELECT contact_id FROM conversations WHERE id = ?", (seen["conversations"][3]["id"],)
+    ).fetchone()[0]
+    db.execute(
+        "INSERT INTO follow_ups (id, task_id, contact_id, session_type, due_at)"
+        " VALUES ('f', ?, ?, 'text', ?)",
+        (task, contact, to_text(now())),
+    )
+    web.llm.price = web.llm.confirm_price = 640
+    web.manager.follow_up()
+    web.manager.wait(task)
+    real, loaded = manager.load_card, []
+    monkeypatch.setattr(
+        manager, "load_card", lambda name, again: loaded.append((name, again)) or real(name, again)
+    )
+    best = web.get(f"/api/tasks/{task}").json()["good_offers"][0]
+    web.post(f"/api/offers/{best}/approve")
+    web.manager.wait(task)
+    assert loaded == [("supplier_4", True)]
+    assert web.get(f"/api/tasks/{task}").json()["state"] == "Agreed"

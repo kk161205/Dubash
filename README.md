@@ -25,7 +25,7 @@ Built for the Sarvam Year-End Hackathon (25 to 30 December 2026), Stop Procrasti
 | Product | Its job |
 | --- | --- |
 | Voice Agents | Dubash's side of each live conversation |
-| Sarvam 105B | Plans, reports and the dummy suppliers' thinking |
+| Sarvam 105B | Plans the task, thinks for the dummy suppliers, and plays Dubash in text tests |
 | Bulbul | The suppliers' voices and the spoken report |
 | Saaras | Turning the user's spoken task into text |
 

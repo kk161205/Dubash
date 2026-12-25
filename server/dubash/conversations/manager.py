@@ -18,7 +18,7 @@ from ..desk.follow_ups import due_follow_ups
 from ..desk.offers import best_offers
 from ..llm import SarvamLLM
 from ..memory import remember
-from ..reporter.report import gather_facts, plain_report, write_report
+from ..reporter.report import gather_facts, write_report
 from ..speech import SarvamSpeech
 from ..suppliers.brain import SupplierBrain
 from ..suppliers.cards import load_card
@@ -200,11 +200,7 @@ class ConversationManager:
             language = db.execute(
                 "SELECT user_language FROM tasks WHERE id = ?", (task_id,)
             ).fetchone()[0]
-            try:
-                text = write_report(self._llm, facts, language)
-            except Exception:
-                logger.exception("The report was written without the model")
-                text = plain_report(facts, language)
+            text = write_report(facts, language)
             db.execute(
                 "INSERT OR REPLACE INTO reports VALUES (?, ?, ?, ?)",
                 (task_id, language, text, to_text(now())),
@@ -271,6 +267,10 @@ class ConversationManager:
             with transaction(db):
                 row = db.execute(
                     "SELECT conversations.task_id, offers.price_paise, task_contacts.card_id"
+                    ", EXISTS (SELECT 1 FROM conversations AS before"
+                    " WHERE before.task_id = conversations.task_id AND before.kind = 'quote'"
+                    " AND before.contact_id = conversations.contact_id"
+                    " AND before.rowid < conversations.rowid) AS called_before"
                     " FROM offers JOIN conversations ON conversations.id = offers.conversation_id"
                     " JOIN task_contacts ON task_contacts.task_id = conversations.task_id"
                     " AND task_contacts.contact_id = conversations.contact_id"
@@ -288,7 +288,14 @@ class ConversationManager:
 
         def run() -> None:
             try:
-                self._talk(conversation, row["card_id"], "text", stop, row["price_paise"])
+                self._talk(
+                    conversation,
+                    row["card_id"],
+                    "text",
+                    stop,
+                    row["price_paise"],
+                    again=bool(row["called_before"]),
+                )
             finally:
                 self._leave_confirming(task_id)
 
@@ -304,6 +311,15 @@ class ConversationManager:
                 " WHERE id = ? AND state = 'Confirming'",
                 (task_id,),
             )
+            row = db.execute(
+                "SELECT id, outcome FROM conversations WHERE task_id = ? AND kind = 'confirm'"
+                " ORDER BY rowid DESC LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if row and row["outcome"] == "busy":
+                self.problems[row["id"]] = (
+                    "The supplier had no time, so nothing is confirmed. Approve again to retry."
+                )
         finally:
             db.close()
 

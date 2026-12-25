@@ -72,7 +72,6 @@ class TextSession:
         self._stop = stop or threading.Event()
         self._tools = agent_tools(confirming)
         self._clock_ms = 0
-        self._tool_calls = 0
         self.turns: list[Turn] = []
 
     def run(self) -> None:
@@ -131,7 +130,7 @@ class TextSession:
             )
             # Voice Agents drops a draft when a tool is called, except for the goodbye.
             ending = any(c.function.name == "finish_conversation" for c in message.tool_calls or ())
-            if message.content and (ending or not message.tool_calls):
+            if message.content and not message.tool_calls:
                 spoken.append(message.content.strip())
             if not message.tool_calls:
                 self._messages.append({"role": "assistant", "content": message.content or ""})
@@ -158,16 +157,16 @@ class TextSession:
                 self._messages.append(
                     {"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)}
                 )
-            if spoken and outcome_of(self._settings, self._id):
+            if ending and message.content and outcome_of(self._settings, self._id):
+                spoken.append(message.content.strip())
                 break  # The goodbye has been said.
         return " ".join(spoken) or "..."
 
     def _use_tool(self, name: str, arguments: str) -> dict[str, Any]:
-        self._tool_calls += 1
         db = connect(self._settings.database_path)
         try:
             values = json.loads(arguments)
-            values |= {"conversation_id": self._id, "call_length": self._tool_calls}
+            values |= {"conversation_id": self._id, "call_length": self._clock_ms // 1000}
             if name == "record_offer":
                 # Here the real words are known, so the agent's memory of them is not needed.
                 heard = [turn.text for turn in self.turns if turn.speaker == "supplier"]

@@ -170,7 +170,7 @@ def test_the_transcript_gives_the_real_words(transcript):
 
 def test_the_transcript_wins_over_the_agents_memory(api, db, new_talk):
     talk = new_talk("Shop")
-    last = {"original_words": "यह आख़िरी दाम है।", "final": True}
+    last = {"original_words": "1 January तक, यह आख़िरी दाम है।", "final": True}
     api.post("/tools/record_offer", json=offer_body(talk, **last))
     body = offer_body(talk, confirmed=True, transcript="Bot: 720?\nUser: It is 720 rupees.")
     assert api.post("/tools/record_offer", json=body).json()["move"] == "REPEAT_BACK"
@@ -205,3 +205,28 @@ def test_a_price_asked_as_a_question_is_only_an_offer(api, new_talk, words):
     body = offer_body(new_talk("Shop"), price_rupees=700, original_words=words)
     reply = api.post("/tools/record_offer", json=body).json()
     assert reply["move"] == "ASK_LOWER" and "They asked something" not in reply["say"]
+
+
+def test_a_busy_supplier_can_answer_when_to_call_again(api, db, new_talk):
+    """From real runs: "When can I call again? Goodbye." and the line was closed."""
+    talk = new_talk("Supplier 4")
+
+    def finish(seconds):
+        body = {"conversation_id": talk, "outcome": "busy", "call_length": seconds}
+        return api.post("/tools/finish_conversation", json=body).json()["status"]
+
+    assert finish(8) == "WAIT"
+    assert finish(9) == "WAIT"
+    assert db.execute("SELECT state FROM conversations").fetchone()[0] == "live"
+    assert finish(15) == "OK"
+    assert db.execute("SELECT outcome FROM conversations").fetchone()[0] == "busy"
+
+
+def test_a_busy_supplier_with_a_time_can_be_left_at_once(api, new_talk):
+    talk = new_talk("Supplier 4")
+    api.post(
+        "/tools/save_best_time",
+        json={"conversation_id": talk, "time": "in ten minutes", "call_length": 8},
+    )
+    body = {"conversation_id": talk, "outcome": "busy", "call_length": 8}
+    assert api.post("/tools/finish_conversation", json=body).json()["status"] == "OK"

@@ -121,7 +121,7 @@ def test_quick_repeats_in_a_voice_call_are_one_round(db, new_talk, say_offer):
 
 def test_without_a_yes_dubash_stops_asking(db, task, new_talk, say_offer):
     talk = new_talk("Supplier 1")
-    moves = [say_offer(talk, 680, original_words="Hmm")["move"] for _ in range(6)]
+    moves = [say_offer(talk, 680, original_words="By 1 January, hmm")["move"] for _ in range(6)]
     assert moves == ["ASK_LOWER"] * 2 + ["REPEAT_BACK"] * 3 + ["HOLD"]
     assert best_offers(db, task) == []
 
@@ -135,7 +135,7 @@ def test_the_words_of_the_yes_are_kept(db, new_talk, say_offer, confirmed_offer)
 
 def test_known_terms_are_kept_and_the_real_price_wins(db, new_talk, say_offer):
     talk = new_talk("Supplier 1")
-    say_offer(talk, 72000, original_words="₹720 लगेगा")
+    say_offer(talk, 72000, original_words="₹720 लगेगा, 1 January तक")
     said = "50 pieces for 680 rupees"
     reply = say_offer(talk, 0, quantity=0, delivery_date="", original_words=said)
     assert reply["move"] == "ASK_LOWER"
@@ -288,7 +288,10 @@ def test_a_price_above_the_limit_goes_to_the_user(new_talk, say_offer, confirmed
 
 def test_a_corrected_price_replaces_the_agreed_one(db, new_talk, say_offer):
     talk = new_talk("Supplier 1")
-    assert say_offer(talk, 680, final=True, original_words="₹680, final")["move"] == "REPEAT_BACK"
+    assert (
+        say_offer(talk, 680, final=True, original_words="₹680 by 1 January, final")["move"]
+        == "REPEAT_BACK"
+    )
     again = say_offer(
         talk,
         700,
@@ -299,3 +302,17 @@ def test_a_corrected_price_replaces_the_agreed_one(db, new_talk, say_offer):
     assert again["move"] == "REPEAT_BACK" and "700" in again["say"]
     offers = db.execute("SELECT price_paise, confirmed FROM offers WHERE valid = 1").fetchall()
     assert [tuple(offer) for offer in offers] == [(70000, 0)]
+
+
+@pytest.mark.parametrize(
+    ("words", "saved"),
+    [
+        ("₹690 प्रति कुर्सी है।", None),
+        ("₹690 each. That is my last price.", None),
+        ("₹690, 1 January तक मिल जाएगा।", "2027-01-01"),
+        ("₹690, और तब तक पहुँच जाएगा।", "2027-01-01"),
+    ],
+)
+def test_the_users_date_is_not_saved_as_the_suppliers(db, new_talk, say_offer, words, saved):
+    say_offer(new_talk("Shop"), 690, original_words=words)
+    assert db.execute("SELECT delivery_date FROM offers").fetchone()[0] == saved

@@ -88,7 +88,9 @@ def build_brief(db: sqlite3.Connection, conversation_id: str) -> AgentBrief:
         " AND before.kind = 'quote' AND before.rowid < now.rowid WHERE now.id = ?",
         (conversation_id,),
     ).fetchone():
-        shared.append("You called them earlier, and they asked you to call again now")
+        shared.append(
+            "You called them earlier and they asked you to call again now. Say so when you begin"
+        )
     facts = "; ".join(shared)
     for text in (row["item"], facts, row["name"], row["user_name"]):
         numbers = re.findall(r"\d[\d,]*(?:\.\d+)?", text)

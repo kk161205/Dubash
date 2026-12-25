@@ -68,6 +68,13 @@ FOR_ONE = re.compile(
     r"\b(?:each|per|apiece|one|ek)\b|प्रति|(?:एक|हर) (?:का|के|की|पीस|कुर्सी|piece)", re.IGNORECASE
 )
 
+# Words about a day. Without them, the user's own date must not be saved as the supplier's.
+ABOUT_A_DAY = re.compile(
+    r"\b(?:by|until|till|deliver\w*|within|days?|weeks?|tomorrow|today|tak|din|hafte|kal)\b"
+    r"|तक|डिलीवर|डिलिवर|पहुँच|पहुंच|भेज|दिन|हफ|कल|परसों|आज",
+    re.IGNORECASE,
+)
+
 STAY_OPEN = " Do not call the price, the quantity or the date fine, and accept nothing."
 
 
@@ -149,14 +156,22 @@ def prices_given(words: str) -> set[int | None]:
     return _amounts(with_digits(words.replace("’", "'")))[0]
 
 
-def _only_what_was_said(heard: Offer, words: str | None, pieces: int) -> Offer:
+def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offer:
     """Check the agent's claims against the supplier's own words."""
     if words is None:
         return replace(heard, confirmed=False, final=False)
     words = with_digits(words.replace("’", "'"))
     said, refused = _amounts(words)
-    price = heard.price_paise
-    if price is not None and price * pieces in said:
+    price, day = heard.price_paise, heard.delivery_date
+    if (
+        day == limits.needed_by
+        and not re.search(rf"(?<!\d){day.day}(?!\d)", words)
+        and not ABOUT_A_DAY.search(words)
+        and not _said_yes(words)
+    ):
+        # The agent filled in the date that the user needs. The supplier has not said one.
+        day = None
+    if price is not None and price * limits.quantity in said:
         # "36,000 for all of them" was divided correctly by the agent.
         pass
     elif said and FOR_ALL.search(words) and not FOR_ONE.search(words):
@@ -170,6 +185,7 @@ def _only_what_was_said(heard: Offer, words: str | None, pieces: int) -> Offer:
     return replace(
         heard,
         price_paise=price,
+        delivery_date=day,
         confirmed=heard.confirmed and _said_yes(words),
         final=heard.final and bool(SAID_FINAL.search(words)),
     )
@@ -376,7 +392,7 @@ def record_offer(
 ) -> DeskReply:
     """Call inside a transaction, so two suppliers cannot change the picture midway."""
     limits = load_limits(db, conversation["task_id"])
-    heard = _only_what_was_said(heard, original_words, limits.quantity)
+    heard = _only_what_was_said(heard, original_words, limits)
     if heard.quantity is not None and heard.quantity > limits.quantity:
         # "I have 200" means enough for this order. The repeat asks about the order itself.
         heard = replace(heard, quantity=limits.quantity)
