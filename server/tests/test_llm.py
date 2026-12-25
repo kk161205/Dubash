@@ -1,0 +1,41 @@
+import json
+
+import httpx
+import pytest
+from sarvamai import SarvamAI
+
+from dubash.config import Settings
+from dubash.credits import CreditGuard
+from dubash.db import create_tables
+from dubash.llm import SarvamLLM
+
+ANSWER = {
+    "id": "1",
+    "object": "chat.completion",
+    "created": 1,
+    "model": "sarvam-105b",
+    "choices": [
+        {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "Yes"}}
+    ],
+    "usage": {"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6},
+}
+
+
+@pytest.mark.parametrize("effort", [None, "low"])
+def test_thinking_is_sent_the_way_sarvam_accepts_it(settings: Settings, effort: str | None) -> None:
+    create_tables(settings.database_path)
+    sent = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=ANSWER)
+
+    client = SarvamAI(
+        api_subscription_key="test",
+        httpx_client=httpx.Client(transport=httpx.MockTransport(answer)),
+    )
+    llm = SarvamLLM(client, CreditGuard(settings.database_path, settings))
+    llm.answer([{"role": "user", "content": "Hello"}], reasoning_effort=effort)
+    # Sarvam refuses the word "none". Only null turns the thinking off.
+    assert "reasoning_effort" in sent[0]
+    assert sent[0]["reasoning_effort"] == effort

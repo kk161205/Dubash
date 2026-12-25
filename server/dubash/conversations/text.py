@@ -94,7 +94,7 @@ class TextSession:
                 self._messages,
                 model="sarvam-105b-conversations",
                 max_tokens=800,
-                reasoning_effort="none",
+                reasoning_effort=None,
                 tools=self._tools,
                 conversation_id=self._id,
             )

@@ -34,7 +34,7 @@ class SarvamLLM:
         *,
         model: Literal["sarvam-105b", "sarvam-105b-conversations"] = PLANNING_MODEL,
         max_tokens: int = 1024,
-        reasoning_effort: Literal["none", "low", "medium", "high"] = "low",
+        reasoning_effort: Literal["low", "medium", "high"] | None = "low",
         temperature: float = 0.3,
         response_format: dict[str, Any] | None = None,
         tools: Sequence[dict[str, Any]] | None = None,
@@ -42,6 +42,7 @@ class SarvamLLM:
     ) -> ChatCompletionResponseMessage:
         # One token for each character is more than any real text needs.
         most_tokens_in = sum(len(str(part)) for part in (*messages, *(tools or ())))
+        # Sending None turns the thinking off. Leaving it out would keep it on for sarvam-105b.
         options: dict[str, Any] = {}
         if response_format:
             options["response_format"] = response_format

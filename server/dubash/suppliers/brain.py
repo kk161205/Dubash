@@ -143,7 +143,7 @@ class SupplierBrain:
             [{"role": "system", "content": self._prompt(language)}, *self._history],
             model="sarvam-105b-conversations",
             max_tokens=600,
-            reasoning_effort="none",
+            reasoning_effort=None,
             temperature=0.6,
             response_format=SCHEMA,
             conversation_id=self._conversation_id,
