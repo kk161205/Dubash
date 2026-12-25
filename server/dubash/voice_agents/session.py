@@ -12,6 +12,7 @@ from sarvam_conv_ai_sdk import AsyncSamvaadAgent, InteractionConfig, Interaction
 from sarvam_conv_ai_sdk.messages.types import Role, UserIdentifierType
 from sarvam_conv_ai_sdk.tool import SarvamToolLanguageName
 
+from ..api.tools import conversation_token
 from ..config import Settings
 from ..conversations.store import Turn, language_of, outcome_of, save_conversation
 from ..credits import CreditGuard, voice_agents_paise
@@ -48,7 +49,7 @@ def make_config(settings: Settings, brief: AgentBrief) -> InteractionConfig:
         "SARVAM_ORG_ID": settings.sarvam_org_id,
         "SARVAM_WORKSPACE_ID": settings.sarvam_workspace_id,
         "SARVAM_APP_ID": settings.sarvam_app_id,
-        "SARVAM_APP_VERSION": settings.sarvam_app_version,
+        "TOOL_SHARED_SECRET": settings.tool_shared_secret,
         "SARVAM_API_KEY": settings.voice_agents_key,
     }
     missing = [name for name, value in needed.items() if value is None]
@@ -63,7 +64,11 @@ def make_config(settings: Settings, brief: AgentBrief) -> InteractionConfig:
         version=settings.sarvam_app_version,
         interaction_type=InteractionType.CALL,
         initial_language_name=SarvamToolLanguageName(brief.start_language),
-        agent_variables=brief.as_variables(),
+        agent_variables={
+            **{name: str(value) for name, value in brief.as_variables().items()},
+            # Only the tools use this. The model does not see it.
+            "tool_token": conversation_token(settings, brief.conversation_id),
+        },
         sample_rate=SAMPLE_RATE,
     )
 

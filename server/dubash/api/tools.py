@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..clock import india_today, now, to_text
@@ -34,15 +34,27 @@ OUTCOMES = {"offer", "no_offer", "busy", "human", "recording_refused"}
 Reply = dict[str, Any]
 
 
-def check_secret(config: Config, x_dubash_secret: Annotated[str, Header()] = "") -> None:
-    expected = config.tool_shared_secret
-    if expected is None or not hmac.compare_digest(
-        x_dubash_secret.encode(), expected.get_secret_value().encode()
-    ):
+def conversation_token(config: Settings, conversation_id: str) -> str:
+    """Opens the tools for one conversation only. The secret itself never leaves the server."""
+    if config.tool_shared_secret is None:
+        raise ValueError("Set TOOL_SHARED_SECRET in .env first.")
+    secret = config.tool_shared_secret.get_secret_value().encode()
+    return hmac.new(secret, conversation_id.encode(), hashlib.sha256).hexdigest()
+
+
+async def check_token(
+    request: Request, config: Config, x_dubash_token: Annotated[str, Header()] = ""
+) -> None:
+    try:
+        conversation_id = str((await request.json())["conversation_id"])
+        expected = conversation_token(config, conversation_id)
+    except (ValueError, KeyError, TypeError):
+        expected = ""
+    if not expected or not hmac.compare_digest(x_dubash_token.encode(), expected.encode()):
         raise HTTPException(401, "Not allowed.")
 
 
-router = APIRouter(prefix="/tools", dependencies=[Depends(check_secret)])
+router = APIRouter(prefix="/tools", dependencies=[Depends(check_token)])
 
 
 class ToolRequest(BaseModel):
@@ -58,6 +70,8 @@ class RecordOffer(ToolRequest):
     confirmed: Any = False
     final: Any = False
     original_words: str | None = Field(default=None, max_length=2000)
+    # Sarvam's own record of the conversation so far.
+    transcript: Any = None
 
 
 class SaveBestTime(ToolRequest):
@@ -100,6 +114,26 @@ def read_yes(value: Any) -> bool:
     return value is True or str(value).strip().lower() == "true"
 
 
+def supplier_words(transcript: Any) -> str | None:
+    """The supplier's latest words. The agent's own memory of them can be wrong."""
+    if isinstance(transcript, str):
+        try:
+            transcript = json.loads(transcript)
+        except json.JSONDecodeError:
+            transcript = [
+                {"role": role, "text": text}
+                for role, colon, text in (line.partition(":") for line in transcript.splitlines())
+                if colon
+            ]
+    if not isinstance(transcript, list):
+        return None
+    for turn in reversed(transcript):
+        if isinstance(turn, dict) and str(turn.get("role")).strip().lower() == "user":
+            words = turn.get("text") or turn.get("content")
+            return words.strip() if isinstance(words, str) and words.strip() else None
+    return None
+
+
 def answer_once(
     db: sqlite3.Connection,
     tool: str,
@@ -140,6 +174,8 @@ def only_when_quoting(conversation: sqlite3.Row) -> None:
 
 @router.post("/record_offer")
 def record(body: RecordOffer, db: Database) -> Reply:
+    words = supplier_words(body.transcript) or body.original_words
+
     def act(conversation: sqlite3.Row) -> Reply:
         only_when_quoting(conversation)
         heard = Offer(
@@ -149,10 +185,10 @@ def record(body: RecordOffer, db: Database) -> Reply:
             confirmed=read_yes(body.confirmed),
             final=read_yes(body.final),
         )
-        reply = record_offer(db, conversation, heard, body.original_words).as_json()
-        if body.original_words:
+        reply = record_offer(db, conversation, heard, words).as_json()
+        if words:
             # The agent keeps to its first language unless it is told each time.
-            reply["say"] = f"Answer in {language_of(body.original_words)}. {reply['say']}"
+            reply["say"] = f"Answer in {language_of(words)}. {reply['say']}"
         return reply
 
     return answer_once(db, "record_offer", body, act)

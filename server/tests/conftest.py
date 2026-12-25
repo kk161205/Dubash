@@ -5,9 +5,11 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from dubash.api.tools import conversation_token
 from dubash.clock import now, to_text
 from dubash.config import Settings
 from dubash.db import connect, create_tables, new_id
@@ -60,9 +62,14 @@ def db(settings: Settings):
 
 @pytest.fixture
 def api(settings: Settings, db: sqlite3.Connection):
-    with TestClient(
-        create_app(settings), "http://localhost", headers={"X-Dubash-Secret": SECRET}
-    ) as client:
+    def add_token(request: httpx.Request) -> httpx.Request:
+        if request.url.path.startswith("/tools/") and "X-Dubash-Token" not in request.headers:
+            conversation = json.loads(request.content).get("conversation_id", "")
+            request.headers["X-Dubash-Token"] = conversation_token(settings, conversation)
+        return request
+
+    with TestClient(create_app(settings), "http://localhost") as client:
+        client.auth = add_token
         yield client
 
 

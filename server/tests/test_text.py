@@ -135,7 +135,11 @@ def test_tool_list_matches_the_endpoints():
     listed = {tool["function"]["name"]: tool["function"]["parameters"] for tool in agent_tools()}
     assert listed.keys() == models.keys()
     for name, parameters in listed.items():
-        fields = set(models[name].model_fields) - {"conversation_id", "call_length"}
+        fields = set(models[name].model_fields) - {
+            "conversation_id",
+            "call_length",
+            "transcript",
+        }
         assert set(parameters["properties"]) == fields
     assert set(listed["finish_conversation"]["properties"]["outcome"]["enum"]) == tools.OUTCOMES
 

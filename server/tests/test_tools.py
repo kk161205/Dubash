@@ -3,6 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from dubash.api.tools import conversation_token, supplier_words
 from dubash.main import create_app
 
 
@@ -37,10 +38,12 @@ def test_same_words_later_in_the_call_are_a_new_request(api, db, new_talk):
     assert db.execute("SELECT price_asks FROM conversations").fetchone()[0] == 2
 
 
-def test_wrong_or_missing_secret(api, new_talk):
+def test_wrong_or_missing_token(api, settings, new_talk):
     body = offer_body(new_talk("Supplier 1"))
-    for headers in ({"X-Dubash-Secret": "wrong"}, {"X-Dubash-Secret": ""}):
-        reply = api.post("/tools/record_offer", json=body, headers=headers)
+    # A token opens one conversation, never another.
+    other = conversation_token(settings, new_talk("Supplier 2"))
+    for token in ("wrong", "", other):
+        reply = api.post("/tools/record_offer", json=body, headers={"X-Dubash-Token": token})
         assert (reply.status_code, reply.json()) == (401, {"detail": "Not allowed."})
 
 
@@ -129,3 +132,23 @@ def test_the_reply_says_which_language_to_answer_in(api, new_talk, words, langua
     body = offer_body(new_talk("Shop"), original_words=words)
     said = api.post("/tools/record_offer", json=body).json()["say"]
     assert said.startswith(f"Answer in {language}.")
+
+
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        [{"role": "bot", "text": "Yes?"}, {"role": "user", "content": "जी, ₹720"}],
+        '[{"role": "user", "text": "जी, ₹720"}, {"role": "assistant", "text": "Right?"}]',
+        "Agent: Is it right?\nUser: जी, ₹720",
+    ],
+)
+def test_the_transcript_gives_the_real_words(transcript):
+    assert supplier_words(transcript) == "जी, ₹720"
+
+
+def test_the_transcript_wins_over_the_agents_memory(api, db, new_talk):
+    talk = new_talk("Shop")
+    api.post("/tools/record_offer", json=offer_body(talk))
+    body = offer_body(talk, confirmed=True, transcript="Bot: 720?\nUser: It is 720 rupees.")
+    assert api.post("/tools/record_offer", json=body).json()["move"] == "REPEAT_BACK"
+    assert supplier_words(None) is None and supplier_words("nothing useful") is None

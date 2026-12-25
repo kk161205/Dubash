@@ -92,7 +92,6 @@ def ready(settings, db, monkeypatch):
             "sarvam_org_id": "org",
             "sarvam_workspace_id": "space",
             "sarvam_app_id": "app",
-            "sarvam_app_version": 1,
             "sarvam_api_key": settings.tool_shared_secret,
         }
     )
