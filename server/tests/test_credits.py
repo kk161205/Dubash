@@ -91,7 +91,8 @@ def test_bulbul_sound_as_it_is_made(guard, sent, header):
     web = httpx.Client(transport=httpx.MockTransport(handle))
     speech = SarvamSpeech(SarvamAI(api_subscription_key="fake", httpx_client=web), guard)
     pieces = list(speech.speak_live("x" * 1000, language_code="hi-IN", speaker="aarti_hi_customer"))
-    assert b"".join(pieces) == b"abc" + b"defgh" * 9 and all(len(piece) % 2 == 0 for piece in pieces)
+    assert b"".join(pieces) == b"abc" + b"defgh" * 9
+    assert all(len(piece) % 2 == 0 for piece in pieces)
     body = json.loads(sent[0].content)
     assert (body["model"], body["output_audio_codec"]) == ("bulbul:v4-flash", "linear16")
     assert guard.spent_today_paise() == 200
