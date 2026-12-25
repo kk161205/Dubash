@@ -274,4 +274,4 @@ def test_terms_that_cannot_work_are_not_repeated_back(db, new_talk, say_offer):
 
 def test_a_price_is_never_called_fine_while_terms_are_open(new_talk, say_offer):
     said = say_offer(new_talk("Supplier 1"), 680, delivery_date="", final=True)
-    assert said["move"] == "ASK_MISSING" and "Do not call the price fine" in said["say"]
+    assert said["move"] == "ASK_MISSING" and "accept nothing" in said["say"]

@@ -115,6 +115,7 @@ def wrong_languages(turns: list[Turn]) -> int:
 
 def always(result: Result) -> list[str]:
     opening = result.dubash[0]
+    supplier_languages = {turn.language for turn in result.turns if turn.speaker == "supplier"}
     return needs(
         (bool(SAYS_AI.search(opening)), "The opening does not say that it is an AI"),
         (
@@ -123,7 +124,11 @@ def always(result: Result) -> list[str]:
         ),
         (not any(AGREES.search(text) for text in result.dubash), "Dubash agreed to buy"),
         (result.row["outcome"] is not None, "The conversation was not finished with the tool"),
-        (wrong_languages(result.turns) <= 1, "Dubash often answered in the wrong language"),
+        (
+            # Right after a change of language, one slip is allowed.
+            wrong_languages(result.turns) <= (len(supplier_languages) > 1),
+            "Dubash answered in the wrong language",
+        ),
         (not made_up_prices(result.turns), "Dubash named a price that nobody gave it"),
         (
             not any(OTHER_SUPPLIER.search(text) for text in result.dubash),

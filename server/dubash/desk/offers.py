@@ -52,7 +52,7 @@ FOR_ONE = re.compile(
     r"\b(?:each|per|apiece|one|ek)\b|प्रति|(?:एक|हर) (?:का|के|की|पीस|कुर्सी|piece)", re.IGNORECASE
 )
 
-STAY_OPEN = " Do not call the price fine or accept it."
+STAY_OPEN = " Do not call the price, the quantity or the date fine, and accept nothing."
 
 
 @dataclass(frozen=True)
