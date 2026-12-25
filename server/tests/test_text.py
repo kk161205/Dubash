@@ -53,35 +53,37 @@ def talk(db, settings, new_talk):
 
 
 def test_a_whole_negotiation(talk):
-    lower = {**OFFER, "price_rupees": 680}
+    def heard(price, **values):
+        offer = {**OFFER, "price_rupees": price, "confirmed": False, "final": False, **values}
+        return says(None, record_offer=offer)
+
     session, result = talk(
         "supplier_1",
         # The third, fourth and fifth replies of this supplier are in English.
         [
             thought("दो मिनट हैं"),
             thought("{price}"),
-            thought("Yes, that is right"),
             thought("Fine, {price}"),
-            thought("Yes, correct"),
+            thought("No, {price}"),
+            thought("Take it for {price}"),
+            thought("हाँ, सही है"),
         ],
         says("What is your price?"),
-        says(None, record_offer={**OFFER, "confirmed": False, "final": False}),
-        says("720, is that right?"),
-        says(None, record_offer={**OFFER, "confirmed": True, "final": False}),
-        says("Could it be a little less?"),
-        says(None, record_offer={**lower, "confirmed": True, "final": True}),
+        heard(720),
+        says("Is 650 possible?"),
+        heard(700),
+        says("Can you come to 670?"),
+        heard(700),
+        says("What is your last price?"),
+        heard(680, final=True),
         says("680, is that right?"),
-        says(None, record_offer={**lower, "confirmed": True, "final": True}),
+        heard(680, confirmed=True, final=True),
         # Nothing may be said after a goodbye, so this is the last message.
         says("Thank you, goodbye.", finish_conversation={"outcome": "offer"}),
     )
     replies = [json.loads(m["content"]) for m in session._llm.seen if m["role"] == "tool"]
-    assert [reply.get("move") for reply in replies] == [
-        "REPEAT_BACK",
-        "ASK_LOWER",
-        "REPEAT_BACK",
-        "HOLD",
-    ]
+    moves = [reply.get("move") for reply in replies]
+    assert moves == ["ASK_LOWER"] * 3 + ["REPEAT_BACK", "HOLD"]
     assert always(result) + right_price(result) == []
     assert result.row["state"] == "finished"
 

@@ -27,8 +27,9 @@ You sell furniture. An assistant called Dubash is calling you about an order. Ta
 the thing that Dubash wants to buy.
 {directions}
 
-Speak {language} in this reply. Use 25 words or fewer, in natural spoken style.
-Answer what Dubash just said.
+Speak {language} in this reply, the way people talk in a shop. One or two short sentences,
+usually under 15 words and never more than 25. Never sound like a customer service agent, and
+do not repeat Dubash's words or offer help. Answer what Dubash just said.
 
 NUMBERS
 {numbers}
@@ -52,7 +53,17 @@ FIRST_PRICE = (
 # Without the number, the supplier cannot tell that Dubash repeated it correctly.
 EXACTLY = """
 That is NUMBER rupees now. If Dubash says NUMBER, the price is right. Write {price} for it."""
-COMES_DOWN = "Dubash asked for a better price. You agree to come down to {price}. Say so." + EXACTLY
+COMES_DOWN = (
+    """Dubash asked for a better price. You do not like it, but you come down to {price}.
+Say so with a short reason, such as the size of the order. Do not agree to any other price."""
+    + EXACTLY
+)
+REFUSES = (
+    """Dubash asked for a better price. Say no this time. Give one short reason of a real shop
+owner, such as the cost of the wood or your small profit, and stay at {price}. Do not say
+that it is your last price."""
+    + EXACTLY
+)
 STAYS = """Dubash asked for a better price. You cannot go below {price}. Say that.""" + EXACTLY
 SAME_PRICE = """Your price is still {price}. Say it only if Dubash asks.""" + EXACTLY
 
@@ -74,7 +85,10 @@ NOT_PRICES = re.compile(
 
 # What Dubash just did, read from its words.
 ASKS_LESS = re.compile(
-    r"\b(?:better|lower|less|reduce|discount|cheaper|kam|behtar|chhoot)\b"
+    r"\b(?:better|lower|less|reduce|discount|cheaper|kam|behtar|chhoot|zyada|mehnga)\b"
+    r"|\b(?:too high|a bit high|more than (?:i|we)|(?:last|lowest|final|best) price)\b"
+    r"|महंग|महँग|(?:ज़्यादा|ज्यादा) (?:है|लग|हो)|(?:आख़िरी|आखिरी|अंतिम|लास्ट|last|final)"
+    r" (?:दाम|भाव|रेट|कीमत|क़ीमत|price|rate)"
     r"|(?<!से )कम(?! से कम)(?![\u0900-\u097f])|बेहतर|छूट|रियायत|घटा",
     re.IGNORECASE,
 )
@@ -204,6 +218,8 @@ class SupplierBrain:
         about_price = FIRST_PRICE
         if self._gave_price:
             about_price = {None: SAME_PRICE, True: COMES_DOWN, False: STAYS}[asked_less]
+            if asked_less is False and not self.prices.is_final:
+                about_price = REFUSES
         if self.prices:
             about_price = about_price.replace("NUMBER", format_rupees(self.prices.current))
         thought = self._think(language, about_price)
@@ -218,13 +234,15 @@ class SupplierBrain:
 
     def _bargain(self, heard: str) -> bool | None:
         """None if Dubash did not bargain. Otherwise, whether the price came down."""
-        if self.prices is None or not self._gave_price or REPEATS_BACK.search(heard):
+        if self.prices is None or not self._gave_price:
             return None
         before = self.prices.current
         amounts = [int(number.replace(",", "")) * 100 for number in RIVAL.findall(heard)]
         rivals = [paise for paise in amounts if paise < before]
         told_rival = bool(rivals and OTHER_OFFER.search(heard))
-        if not told_rival and not ASKS_LESS.search(NOT_ABOUT_PRICE.sub("", heard)):
+        if not rivals and REPEATS_BACK.search(heard):
+            return None
+        if not rivals and not ASKS_LESS.search(NOT_ABOUT_PRICE.sub("", heard)):
             return None
         if told_rival:
             self.prices.hear_rival(min(rivals))

@@ -12,19 +12,23 @@ from dubash.desk.offers import best_offers
 def test_worked_example(db, task, new_talk, say_offer, confirmed_offer):
     one, two, three = (new_talk(f"Supplier {n}") for n in (1, 2, 3))
 
-    assert confirmed_offer(one, 720)["move"] == "ASK_LOWER"
-    assert confirmed_offer(one, 680)["move"] == "ASK_LOWER"
-    assert say_offer(one, 680, confirmed=True, final=True)["move"] == "HOLD"
+    first = say_offer(one, 720)
+    assert first["move"] == "ASK_LOWER" and "650 rupees" in first["say"]
+    second = say_offer(one, 700)
+    assert second["move"] == "ASK_LOWER" and "670 rupees" in second["say"]
+    third = say_offer(one, 700)
+    assert third["move"] == "REPEAT_BACK" or "very last price" in third["say"]
+    assert confirmed_offer(one, 680)["move"] == "HOLD"
 
-    told = confirmed_offer(two, 740)
+    told = say_offer(two, 740, final=True)
     assert (told["move"], told["rival_price_rupees"]) == ("MENTION_RIVAL", "680")
     assert "Supplier 1" not in json.dumps(told)
-    assert confirmed_offer(two, 650)["move"] == "ASK_LOWER"
-    assert say_offer(two, 650, confirmed=True, final=True)["move"] == "HOLD"
+    assert say_offer(two, 690)["move"] == "ASK_LOWER"
+    assert confirmed_offer(two, 650)["move"] == "HOLD"
 
-    assert confirmed_offer(three, 800)["rival_price_rupees"] == "650"
-    assert confirmed_offer(three, 760)["move"] == "ASK_LOWER"
-    assert say_offer(three, 760, confirmed=True, final=True)["move"] == "DECLINE"
+    assert say_offer(three, 800)["rival_price_rupees"] == "650"
+    assert say_offer(three, 780)["move"] == "ASK_LOWER"
+    assert confirmed_offer(three, 760)["move"] == "DECLINE"
 
     assert [row["price_paise"] for row in best_offers(db, task)] == [65000, 68000]
 
@@ -53,6 +57,8 @@ def test_repeating_the_price_is_not_a_yes(db, new_talk, say_offer, words):
     """From a real test: the agent claimed a yes and a last price that nobody had said."""
     talk = new_talk("Supplier 1")
     say_offer(talk, 720)
+    db.execute("UPDATE conversations SET price_asks = 4")
+    say_offer(talk, 720)
     reply = say_offer(talk, 720, confirmed=True, final=True, original_words=words)
     assert reply["move"] == "REPEAT_BACK"
     assert tuple(db.execute("SELECT confirmed, final FROM offers").fetchone()) == (0, 0)
@@ -69,14 +75,54 @@ def test_repeating_the_price_is_not_a_yes(db, new_talk, say_offer, words):
 )
 def test_a_clear_yes_counts(new_talk, say_offer, words):
     talk = new_talk("Supplier 1")
-    say_offer(talk, 680)
-    assert say_offer(talk, 680, confirmed=True, original_words=words)["move"] == "ASK_LOWER"
+    say_offer(talk, 680, final=True)
+    assert say_offer(talk, 680, confirmed=True, original_words=words)["move"] == "HOLD"
+
+
+def test_a_yes_while_bargaining_confirms_nothing(db, new_talk, say_offer):
+    talk = new_talk("Supplier 1")
+    say_offer(talk, 720)
+    reply = say_offer(talk, 720, confirmed=True, original_words="Yes, it is 720 rupees.")
+    assert reply["move"] == "ASK_LOWER"
+    assert db.execute("SELECT confirmed FROM offers").fetchone()[0] == 0
+
+
+def test_agreeing_to_the_named_price_ends_the_bargain(new_talk, say_offer):
+    talk = new_talk("Supplier 1")
+    say_offer(talk, 720, original_words="₹720 लगेगा")
+    assert say_offer(talk, 650, original_words="ठीक है, ₹650 में ले लो")["move"] == "REPEAT_BACK"
+
+
+@pytest.mark.parametrize(
+    ("words", "claimed", "price"),
+    [
+        ("650 rupees is not possible.", 650, 72000),
+        ("₹650? नहीं जी, ₹700 लगेगा।", 650, 70000),
+        ("No, 700 rupees is the least.", 650, 70000),
+        ("₹720 से कम नहीं होगा।", 720, 72000),
+    ],
+)
+def test_a_price_that_was_turned_down_is_not_an_offer(
+    db, new_talk, say_offer, words, claimed, price
+):
+    talk = new_talk("Supplier 1")
+    say_offer(talk, 720, original_words="₹720 लगेगा")
+    say_offer(talk, claimed, original_words=words)
+    assert db.execute("SELECT price_paise FROM offers WHERE valid = 1").fetchone()[0] == price
+
+
+def test_quick_repeats_in_a_voice_call_are_one_round(db, new_talk, say_offer):
+    talk = new_talk("Supplier 1")
+    db.execute("UPDATE conversations SET session_type = 'voice'")
+    said = [say_offer(talk, 720, quantity=many)["say"] for many in (0, 50, 200)]
+    assert len(set(said)) == 1
+    assert db.execute("SELECT price_asks FROM conversations").fetchone()[0] == 1
 
 
 def test_without_a_yes_dubash_stops_asking(db, task, new_talk, say_offer):
     talk = new_talk("Supplier 1")
-    moves = [say_offer(talk, 680, original_words="Hmm")["move"] for _ in range(4)]
-    assert moves == ["REPEAT_BACK"] * 3 + ["HOLD"]
+    moves = [say_offer(talk, 680, original_words="Hmm")["move"] for _ in range(6)]
+    assert moves == ["ASK_LOWER"] * 2 + ["REPEAT_BACK"] * 3 + ["HOLD"]
     assert best_offers(db, task) == []
 
 
@@ -92,6 +138,8 @@ def test_known_terms_are_kept_and_the_real_price_wins(db, new_talk, say_offer):
     say_offer(talk, 72000, original_words="₹720 लगेगा")
     said = "50 pieces for 680 rupees"
     reply = say_offer(talk, 0, quantity=0, delivery_date="", original_words=said)
+    assert reply["move"] == "ASK_LOWER"
+    reply = say_offer(talk, 680, final=True)
     assert reply["move"] == "REPEAT_BACK" and "680 rupees" in reply["say"]
     assert "by 1 January." in reply["say"]
     prices = [row[0] for row in db.execute("SELECT price_paise FROM offers ORDER BY rowid")]
@@ -101,15 +149,14 @@ def test_known_terms_are_kept_and_the_real_price_wins(db, new_talk, say_offer):
 def test_changed_price_must_be_confirmed_again(db, task, new_talk, say_offer, confirmed_offer):
     talk = new_talk("Supplier 1")
     confirmed_offer(talk, 680)
-    assert say_offer(talk, 690, confirmed=True)["move"] == "REPEAT_BACK"
+    assert say_offer(talk, 690, confirmed=True, final=True)["move"] == "REPEAT_BACK"
     assert best_offers(db, task) == []
 
 
-def test_a_supplier_who_never_says_final_is_asked_only_twice(new_talk, say_offer, confirmed_offer):
+def test_a_supplier_who_will_not_move_is_asked_only_twice(new_talk, say_offer):
     talk = new_talk("Supplier 1")
-    moves = [confirmed_offer(talk, 680)["move"]]
-    moves += [say_offer(talk, 680, confirmed=True)["move"] for _ in range(2)]
-    assert moves == ["ASK_LOWER", "ASK_LOWER", "HOLD"]
+    moves = [say_offer(talk, 680, confirmed=True)["move"] for _ in range(4)]
+    assert moves == ["ASK_LOWER", "ASK_LOWER", "REPEAT_BACK", "HOLD"]
 
 
 @pytest.mark.parametrize("problem", ["same", "unconfirmed", "withdrawn", "late", "too_few"])
@@ -127,7 +174,7 @@ def test_rival_that_must_not_be_mentioned(db, new_talk, say_offer, confirmed_off
     talk = new_talk("Supplier 2")
     if problem == "same":
         db.execute("UPDATE conversations SET contact_id = ? WHERE id = ?", (contact, talk))
-    assert confirmed_offer(talk, 740)["move"] == "ASK_LOWER"
+    assert say_offer(talk, 740)["move"] == "ASK_LOWER"
 
 
 def test_no_reply_or_brief_contains_the_limit(db, new_talk, api, confirmed_offer, say_offer):
@@ -137,10 +184,10 @@ def test_no_reply_or_brief_contains_the_limit(db, new_talk, api, confirmed_offer
     for conversation in (first, second):
         seen.append(build_brief(db, conversation).as_variables())
     seen.append(say_offer(first, None))
-    seen.append(confirmed_offer(first, 750, quantity=10))
+    seen.append(say_offer(first, 750, quantity=10))
     seen.append(confirmed_offer(first, 690))
-    seen.append(confirmed_offer(second, 760))
-    seen += [say_offer(second, 760, confirmed=True) for _ in range(3)]
+    seen.append(say_offer(second, 760))
+    seen += [say_offer(second, 760, confirmed=True) for _ in range(5)]
     for bad in ({"conversation_id": "none"}, {"conversation_id": first, "original_words": 5}):
         seen.append(api.post("/tools/record_offer", json=bad).json())
     assert {"DECLINE", "MENTION_RIVAL", "ASK_TERMS", "ASK_MISSING"} <= {

@@ -9,7 +9,7 @@ from dubash.voice_agents.bridge import CHUNK, SILENCE, AudioBridge, Utterance, h
 
 
 def tone(ticks: int, value: int = 1) -> bytes:
-    return bytes([value, 0]) * (CHUNK // 2) * ticks
+    return bytes([value, 16]) * (CHUNK // 2) * ticks
 
 
 @pytest.fixture
@@ -42,9 +42,9 @@ def test_silence_is_sent_when_the_supplier_is_quiet(line):
 
 
 def test_supplier_sound_arrives_in_order(line):
-    line.bridge.say(tone(2) + b"\x02\x00")
+    line.bridge.say(tone(2) + b"\x02\x10")
     asyncio.run(line.ticks(4))
-    assert line.sent == [tone(1), tone(1), b"\x02\x00".ljust(CHUNK, b"\0"), SILENCE]
+    assert line.sent == [tone(1), tone(1), b"\x02\x10".ljust(CHUNK, b"\0"), SILENCE]
 
 
 def test_speech_ends_when_it_was_played_not_when_it_arrived(line):
@@ -100,8 +100,8 @@ def test_recording_keeps_the_two_sides_apart(line):
     with wave.open(str(line.path)) as sound:
         assert (sound.getnchannels(), sound.getframerate(), sound.getnframes()) == (2, 16000, 960)
         frames = sound.readframes(960)
-    assert frames[:4] == b"\x05\x00\x09\x00"
-    assert frames[320 * 4 : 320 * 4 + 4] == b"\x05\x00\x00\x00"
+    assert frames[:4] == b"\x05\x10\x09\x10"
+    assert frames[320 * 4 : 320 * 4 + 4] == b"\x05\x10\x00\x00"
     assert frames[-4:] == bytes(4)
 
 
@@ -175,6 +175,42 @@ def test_short_haan_does_not_stop_dubash(line):
 def test_time_limits_the_words_that_were_heard():
     repeated = Utterance(0, 2000, played_bytes=64000, received_bytes=64000, interrupted=True)
     assert len(heard_words("word " * 60, repeated).split()) == 7
+
+
+def test_silence_at_the_end_of_dubashs_sound_counts_as_quiet(line):
+    async def go():
+        await line.bridge.output(tone(10) + SILENCE * 25, 16000)
+        await line.ticks(30)
+        assert not line.bridge.dubash_speaking
+        await line.bridge.output(SILENCE, 16000)
+        assert not line.bridge.dubash_speaking
+
+    asyncio.run(go())
+    assert [utterance.end_ms for utterance in line.finished] == [200]
+
+
+def test_a_pause_inside_a_sentence_does_not_end_it(line):
+    async def go():
+        await line.bridge.output(tone(10) + SILENCE * 40 + tone(10), 16000)
+        await line.ticks(55)
+
+    asyncio.run(go())
+    assert line.finished == []
+
+
+def test_supplier_sound_that_arrives_in_pieces(line):
+    async def go():
+        spoken = line.bridge.say(tone(2), more=True)
+        await line.ticks(4)  # the next piece is late
+        assert line.bridge.supplier_speaking
+        line.bridge.add(spoken, tone(2))
+        line.bridge.end(spoken)
+        await line.ticks(2)
+        assert not line.bridge.supplier_speaking
+        return spoken
+
+    spoken = asyncio.run(go())
+    assert (spoken.played_bytes, spoken.total_bytes, spoken.cut) == (4 * CHUNK, 4 * CHUNK, False)
 
 
 def test_quiet_counts_from_the_last_sound(line):

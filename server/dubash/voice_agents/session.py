@@ -5,7 +5,8 @@ import io
 import logging
 import threading
 import wave
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from datetime import datetime
 from typing import Any
 
 from sarvam_conv_ai_sdk import AsyncSamvaadAgent, InteractionConfig, InteractionType
@@ -13,6 +14,7 @@ from sarvam_conv_ai_sdk.messages.types import Role, UserIdentifierType
 from sarvam_conv_ai_sdk.tool import SarvamToolLanguageName
 
 from ..api.tools import conversation_token
+from ..clock import now, to_text
 from ..config import Settings
 from ..conversations.store import Turn, language_of, outcome_of, save_conversation
 from ..conversations.text import agent_greeting
@@ -31,6 +33,8 @@ GOODBYE_SECONDS = 4
 # The longest that Dubash's last words may play after Sarvam closes the line.
 LAST_WORDS_SECONDS = 10
 HELLO = "Hello?"
+# Start the supplier's voice once this much sound is here: 200 milliseconds.
+START_BYTES = SAMPLE_RATE * 2 // 5
 # A planned interruption starts this far into one of Dubash's sentences.
 CUT_IN_AFTER_MS = 1500
 
@@ -97,7 +101,7 @@ class VoiceSession:
         self._make_agent = make_agent
         self._stop = stop or threading.Event()
         self._recording = settings.data_path / "recordings" / f"{conversation_id}.wav"
-        self._words: list[str] = []
+        self._words: list[tuple[datetime, str]] = []
         self._greeting = ""
         self._turns: list[Turn] = []
         self._spoken: list[tuple[Spoken, str, str]] = []
@@ -163,12 +167,29 @@ class VoiceSession:
 
     def _on_finished(self, utterance: Utterance) -> None:
         """Take the words now, before any words of the next sentence arrive."""
-        self._finished.put_nowait((utterance, " ".join(self._words)))
+        self._finished.put_nowait((utterance, self._spoken_words(utterance)))
         self._words.clear()
+
+    def _spoken_words(self, utterance: Utterance) -> str:
+        """When Dubash calls a tool, Sarvam drops the sentence it had begun to write.
+
+        The text of that sentence still arrives, so leave out what came before the call.
+        """
+        db = connect(self._settings.database_path)
+        try:
+            called = db.execute(
+                "SELECT MAX(created_at) FROM tool_requests"
+                " WHERE conversation_id = ? AND created_at <= ?",
+                (self._id, to_text(utterance.started_at)),
+            ).fetchone()[0]
+        finally:
+            db.close()
+        spoken = [text for came, text in self._words if not called or to_text(came) > called]
+        return " ".join(spoken or [text for _, text in self._words])
 
     async def _on_transcript(self, message: Any) -> None:
         if message.role == Role.BOT:
-            self._words.append(message.content)
+            self._words.append((now(), message.content))
 
     async def _talk(self, agent: Any) -> bool:
         """Returns False if the line dropped before anyone said goodbye."""
@@ -285,14 +306,52 @@ class VoiceSession:
     async def _speak(
         self, text: str, language_code: str, language: str, only_if_quiet: bool = False
     ) -> None:
-        sound = await self._sound(text, language_code)
+        pieces = self._live_sound(text, language_code)
+        start = b""
+        async for piece in pieces:
+            start += piece
+            if len(start) >= START_BYTES:
+                break
         if only_if_quiet and (self.bridge.dubash_speaking or not self._finished.empty()):
             return
         # Dubash may have started again while the supplier was thinking. Let it finish,
         # and never speak over the supplier's own last sentence.
         while self.bridge.dubash_speaking or self.bridge.supplier_speaking:
             await asyncio.sleep(0.02)
-        self._spoken.append((self.bridge.say(sound), text, language))
+        spoken = self.bridge.say(start, more=True)
+        self._spoken.append((spoken, text, language))
+        try:
+            async for piece in pieces:
+                self.bridge.add(spoken, piece)
+        finally:
+            self.bridge.end(spoken)
+
+    async def _live_sound(self, text: str, language_code: str) -> AsyncIterator[bytes]:
+        """Bulbul's sound while it is still being made. The SDK's stream blocks, so a
+        thread reads it."""
+        loop = asyncio.get_running_loop()
+        arrived: asyncio.Queue[bytes | Exception | None] = asyncio.Queue()
+
+        def read() -> None:
+            result: Exception | None = None
+            try:
+                for piece in self._speech.speak_live(
+                    text,
+                    language_code=language_code,
+                    speaker=self._speaker,
+                    conversation_id=self._id,
+                ):
+                    loop.call_soon_threadsafe(arrived.put_nowait, piece)
+            except Exception as error:
+                result = error
+            loop.call_soon_threadsafe(arrived.put_nowait, result)
+
+        reading = loop.run_in_executor(None, read)
+        while (piece := await arrived.get()) is not None:
+            if isinstance(piece, Exception):
+                raise piece
+            yield piece
+        await reading
 
     async def _close(self, agent: Any) -> None:
         try:

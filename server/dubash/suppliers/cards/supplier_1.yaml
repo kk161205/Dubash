@@ -10,7 +10,8 @@ voice:
 pricing:
   opening: 72000
   floor: 68000
-  step: 4000
+  step: 2000
+  refuses: [2]
 delivery:
   days: 5
   quantity_available: 200

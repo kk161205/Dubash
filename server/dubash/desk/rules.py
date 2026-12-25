@@ -1,10 +1,18 @@
-"""Chooses Dubash's next move. The first rule that applies wins."""
+"""Chooses Dubash's next move. The first rule that applies wins.
+
+A bargain comes first: Dubash asks for less from the first price on, and only the last
+price is repeated back and confirmed.
+"""
 
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
 
-MAX_PRICE_ASKS = 2
+MAX_PRICE_ASKS = 4
+# After two requests at the same price, the supplier has made up its mind.
+MAX_ASKS_AT_ONE_PRICE = 2
+# The first two requests name a price: this share of the supplier's own price.
+COUNTER_SHARES = (90, 95)
 MAX_TERMS_ASKS = 1
 MAX_REPEATS = 3
 
@@ -48,23 +56,55 @@ class Talk:
     terms_asks: int = 0
     price_asks: int = 0
     lowest_rival_told: int | None = None
+    # How often Dubash has asked for less than the price that is offered now.
+    asks_at_this_price: int = 0
+    # The last price that Dubash named itself.
+    last_counter: int | None = None
+
+
+def counter_price(price_paise: int, asks: int) -> int | None:
+    """The price Dubash names next, or None to ask for the last price instead.
+
+    It comes only from the supplier's own price. It must never depend on the user's
+    limit, because the supplier hears it.
+    """
+    if asks >= len(COUNTER_SHARES):
+        return None
+    step = 1000 if price_paise >= 20000 else 100
+    counter = (price_paise * COUNTER_SHARES[asks] + step * 50) // (step * 100) * step
+    return counter if 0 < counter < price_paise else None
+
+
+def still_bargaining(talk: Talk, offer: Offer) -> bool:
+    if offer.final or offer.confirmed:
+        return False
+    if talk.last_counter is not None and offer.price_paise <= talk.last_counter:
+        # They agreed to the price that Dubash named. Asking again would be unfair.
+        return False
+    return talk.price_asks < MAX_PRICE_ASKS and talk.asks_at_this_price < MAX_ASKS_AT_ONE_PRICE
 
 
 def next_move(limits: Limits, talk: Talk, offer: Offer, rival_paise: int | None) -> Move:
+    if offer.price_paise is None:
+        return Move.ASK_MISSING
+    bad_terms = (offer.quantity is not None and offer.quantity < limits.quantity) or (
+        offer.delivery_date is not None and offer.delivery_date > limits.needed_by
+    )
+    if bad_terms and talk.terms_asks < MAX_TERMS_ASKS:
+        return Move.ASK_TERMS
+    if not bad_terms:
+        if (
+            rival_paise is not None
+            and rival_paise < offer.price_paise
+            and (talk.lowest_rival_told is None or rival_paise < talk.lowest_rival_told)
+        ):
+            return Move.MENTION_RIVAL
+        if still_bargaining(talk, offer):
+            return Move.ASK_LOWER
     if offer.has_missing_terms:
         return Move.ASK_MISSING
     if not offer.confirmed:
         return Move.REPEAT_BACK
-    if offer.quantity < limits.quantity or offer.delivery_date > limits.needed_by:
-        return Move.ASK_TERMS if talk.terms_asks < MAX_TERMS_ASKS else Move.DECLINE
-    if (
-        rival_paise is not None
-        and rival_paise < offer.price_paise
-        and (talk.lowest_rival_told is None or rival_paise < talk.lowest_rival_told)
-    ):
-        return Move.MENTION_RIVAL
-    if not offer.final and talk.price_asks < MAX_PRICE_ASKS:
-        return Move.ASK_LOWER
-    if offer.price_paise <= limits.max_price_paise:
+    if not bad_terms and offer.price_paise <= limits.max_price_paise:
         return Move.HOLD
     return Move.DECLINE

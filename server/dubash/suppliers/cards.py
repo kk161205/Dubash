@@ -30,6 +30,8 @@ class Pricing(Strict):
     floor_with_rival: int | None = Field(default=None, gt=0)
     rival_must_be_below: int | None = None
     step: int = Field(gt=0)
+    # Which requests for less it turns down at first, such as [2] for the second one.
+    refuses: list[int] = []
 
     @model_validator(mode="after")
     def check_order(self) -> "Pricing":
@@ -94,6 +96,7 @@ class PriceBook:
         self._pricing = pricing
         self._lowest = pricing.floor
         self.current = pricing.opening
+        self._requests = 0
 
     @property
     def is_final(self) -> bool:
@@ -109,5 +112,8 @@ class PriceBook:
             self._lowest = pricing.floor_with_rival
 
     def asked_for_less(self) -> int:
+        self._requests += 1
+        if self._requests in self._pricing.refuses:
+            return self.current
         self.current = max(self.current - self._pricing.step, self._lowest)
         return self.current

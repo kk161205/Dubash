@@ -75,7 +75,16 @@ def test_code_fills_in_the_price():
     )
     assert talk.reply_to("एक कुर्सी कितने की है?").say == "जी, ₹720 लगेगा।"
     reply = talk.reply_to("कुछ कम हो सकता है?")
-    assert (reply.say, reply.price_paise) == ("चलिए ₹680 दे दूँगा। यह आख़िरी दाम है।", 68000)
+    assert (reply.say, reply.price_paise) == ("चलिए ₹700 दे दूँगा।", 70000)
+
+
+def test_supplier_drops_in_steps_and_refuses_once():
+    talk = brain(*[thought("{price}")] * 5)
+    prices = [talk.reply_to("Price?")]
+    prices += [talk.reply_to(line) for line in ("₹650 हो सकता है?", "कुछ कम?", "Your last price?")]
+    assert [reply.price_paise for reply in prices] == [72000, 70000, 70000, 68000]
+    assert "final price" in prices[-1].say and "final" not in prices[-2].say
+    assert "Say no this time" in talk._llm.prompts[2][0]["content"]
 
 
 @pytest.mark.parametrize(
@@ -114,10 +123,10 @@ def test_quantities_and_dates_are_not_mistaken_for_prices(words, turn):
 @pytest.mark.parametrize(
     ("heard", "price"),
     [
-        ("जी, क्या थोड़ा कम हो सकता है?", 68000),
-        ("Could you do a little better?", 68000),
-        ("Ji, kya thoda kam ho sakta hai?", 68000),
-        ("There is another offer at 650 rupees.", 68000),
+        ("जी, क्या थोड़ा कम हो सकता है?", 70000),
+        ("Could you do a little better?", 70000),
+        ("Ji, kya thoda kam ho sakta hai?", 70000),
+        ("There is another offer at 650 rupees.", 70000),
         ("कम से कम कितने दिन लगेंगे?", None),
         ("720 rupees, 50 pieces. Is that right?", None),
         ("What is a better time to call?", None),
@@ -130,12 +139,15 @@ def test_code_notices_when_dubash_bargains(heard, price):
 
 
 def test_the_model_is_told_what_happens_to_the_price():
-    talk = brain(*[thought("{price}")] * 4)
-    for heard in ("Price?", "Can it be less?", "Any lower?", "Thank you"):
+    talk = brain(*[thought("{price}")] * 6)
+    asks = ("Price?", "Can it be less?", "Any lower?", "Cheaper?", "Less?", "Thank you")
+    for heard in asks:
         talk.reply_to(heard)
     rules = [prompt[0]["content"] for prompt in talk._llm.prompts]
     for rule, words in zip(
-        rules, ("at once", "come down", "cannot go below", "still"), strict=True
+        rules,
+        ("at once", "come down", "Say no", "come down", "cannot go below", "still"),
+        strict=True,
     ):
         assert words in rule
 

@@ -22,7 +22,6 @@ def offer_body(conversation, **values):
 def test_repeat_has_no_second_effect(api, db, new_talk, extra):
     talk = new_talk("Supplier 1")
     body = offer_body(talk, confirmed=True, **extra)
-    api.post("/tools/record_offer", json=offer_body(talk))
     first = api.post("/tools/record_offer", json=body).json()
     second = api.post("/tools/record_offer", json=body).json()
     assert first == second and first["move"] == "ASK_LOWER"
@@ -70,13 +69,15 @@ def test_unknown_or_finished_conversation(api, new_talk):
         ({"price_rupees": -5}, "price"),
         ({"price_rupees": "NaN"}, "price"),
         ({"price_rupees": 680.555}, "price"),
-        ({"quantity": "fifty"}, "quantity"),
-        ({"quantity": True}, "quantity"),
+        ({"quantity": "fifty"}, "all 50 pieces"),
+        ({"quantity": True}, "all 50 pieces"),
         ({"delivery_date": "Friday"}, "date"),
     ],
 )
 def test_unclear_values_are_asked_again(api, new_talk, values, asks_for):
-    reply = api.post("/tools/record_offer", json=offer_body(new_talk("Supplier 1"), **values))
+    last = {"original_words": "यह आख़िरी दाम है।", "final": True}
+    body = offer_body(new_talk("Supplier 1"), **last, **values)
+    reply = api.post("/tools/record_offer", json=body)
     assert reply.json()["move"] == "ASK_MISSING"
     assert asks_for in reply.json()["say"]
 
@@ -148,7 +149,8 @@ def test_the_transcript_gives_the_real_words(transcript):
 
 def test_the_transcript_wins_over_the_agents_memory(api, db, new_talk):
     talk = new_talk("Shop")
-    api.post("/tools/record_offer", json=offer_body(talk))
+    last = {"original_words": "यह आख़िरी दाम है।", "final": True}
+    api.post("/tools/record_offer", json=offer_body(talk, **last))
     body = offer_body(talk, confirmed=True, transcript="Bot: 720?\nUser: It is 720 rupees.")
     assert api.post("/tools/record_offer", json=body).json()["move"] == "REPEAT_BACK"
     assert supplier_words(None) is None and supplier_words("nothing useful") is None

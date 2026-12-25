@@ -11,10 +11,13 @@ import time
 import wave
 from array import array
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from sarvam_conv_ai_sdk import AsyncAudioInterface
+
+from ..clock import now
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +26,8 @@ TICK_MS = 20
 SAMPLES = SAMPLE_RATE * TICK_MS // 1000
 CHUNK = SAMPLES * 2
 SILENCE = bytes(CHUNK)
-# Dubash has finished speaking after this much quiet. It includes the supplier's pause.
+# Dubash has finished speaking after this much quiet. Its sound ends with about half a
+# second of silence, which counts too.
 QUIET_MS = 400
 # Sound with no sample above this is silence or faint noise.
 LOUD = 500
@@ -47,6 +51,7 @@ class Utterance:
     played_bytes: int = 0
     received_bytes: int = 0
     interrupted: bool = False
+    started_at: datetime = field(default_factory=now)
 
     @property
     def heard_share(self) -> float:
@@ -77,6 +82,8 @@ class Spoken:
     end_ms: int = 0
     played_bytes: int = 0
     cut: bool = False
+    # More sound is still on its way.
+    open: bool = False
 
     @property
     def interrupted(self) -> bool:
@@ -91,20 +98,20 @@ def heard_words(text: str, speech: Utterance | Spoken) -> str:
     """The part of the text that was played. An estimate, cut at a whole word.
 
     Sarvam sends Dubash's sound little by little but its text early, and sometimes several
-    versions of it. So for Dubash, the time played limits the words too.
+    versions of it. So the time played limits the words too, unless all the sound was there.
     """
     if not speech.interrupted:
         return text
     words = text.split()
     count = int(len(words) * speech.heard_share)
-    if isinstance(speech, Utterance):
+    if isinstance(speech, Utterance) or speech.open:
         seconds = speech.played_bytes / BYTES_PER_SECOND
         count = min(count, math.ceil(seconds * WORDS_PER_SECOND))
     return " ".join(words[:count])
 
 
-def is_loud(audio: bytes) -> bool:
-    return max(map(abs, array("h", audio[: len(audio) // 2 * 2])), default=0) > LOUD
+def is_loud(audio: bytes | bytearray) -> bool:
+    return max(map(abs, array("h", bytes(audio[: len(audio) // 2 * 2]))), default=0) > LOUD
 
 
 class AudioBridge(AsyncAudioInterface):
@@ -170,7 +177,7 @@ class AudioBridge(AsyncAudioInterface):
             self._loop = None
         if self._utterance:
             self._finish_utterance(interrupted=bool(self._from_dubash))
-        if self._spoken and self._from_supplier:
+        if self._spoken and (self._from_supplier or self._spoken.open):
             self._spoken.cut = True
             self._from_supplier.clear()
             self._spoken = None
@@ -191,6 +198,8 @@ class AudioBridge(AsyncAudioInterface):
         if self._gave_way:
             return
         if self._utterance is None:
+            if not is_loud(audio):
+                return
             self._utterance = Utterance(start_ms=self.position_ms)
             if self._spoken and not self._spoken.on_purpose:
                 self._spoken.cut = True
@@ -198,7 +207,8 @@ class AudioBridge(AsyncAudioInterface):
                 self._spoken = None
         self._utterance.received_bytes += len(audio)
         self._from_dubash += audio
-        self._quiet_ms = 0
+        if is_loud(audio):
+            self._quiet_ms = 0
 
     def _measure(self, audio: bytes, rate: int) -> None:
         """Voice Agents sends silence at 8,000 Hz between its sentences."""
@@ -225,13 +235,26 @@ class AudioBridge(AsyncAudioInterface):
 
     # What the supplier uses
 
-    def say(self, audio: bytes, on_purpose: bool = False) -> Spoken:
-        """Play the supplier's speech: 16-bit mono at 16,000 Hz, without a WAV header."""
-        if self._spoken and self._from_supplier:
+    def say(self, audio: bytes, on_purpose: bool = False, more: bool = False) -> Spoken:
+        """Play the supplier's speech: 16-bit mono at 16,000 Hz, without a WAV header.
+
+        With `more`, the rest follows through `add`, and `end` closes it.
+        """
+        if self._spoken and (self._from_supplier or self._spoken.open):
             self._spoken.cut = True
         self._from_supplier = bytearray(audio)
-        self._spoken = Spoken(len(audio), on_purpose)
+        self._spoken = Spoken(len(audio), on_purpose, open=more)
         return self._spoken
+
+    def add(self, spoken: Spoken, audio: bytes) -> None:
+        """The next piece. It is dropped if the sentence was cut in the meantime."""
+        if spoken is self._spoken:
+            spoken.total_bytes += len(audio)
+            self._from_supplier += audio
+
+    def end(self, spoken: Spoken) -> None:
+        if not spoken.cut:
+            spoken.open = False
 
     # The clock
 
@@ -258,19 +281,20 @@ class AudioBridge(AsyncAudioInterface):
                 self._spoken.start_ms = self.position_ms
             self._spoken.played_bytes += said
             self._spoken.end_ms = self.position_ms + TICK_MS
-        if not self._from_supplier:
+        if self._spoken and not self._from_supplier and not self._spoken.open:
             self._spoken = None
         self._ticks += 1
-        if played or said:
+        if is_loud(left) or is_loud(right):
             self._last_sound_ms = self.position_ms
         if self._utterance:
-            if played:
-                self._utterance.played_bytes += played
+            self._utterance.played_bytes += played
+            if is_loud(left):
                 self._utterance.end_ms = self.position_ms
                 self._quiet_ms = 0
             else:
                 self._quiet_ms += TICK_MS
-                if self._quiet_ms >= QUIET_MS:
+                if self._quiet_ms >= QUIET_MS and not is_loud(self._from_dubash):
+                    self._from_dubash.clear()
                     self._finish_utterance(interrupted=False)
         self._give_way(bool(played), is_loud(right))
         if self._on_sound:

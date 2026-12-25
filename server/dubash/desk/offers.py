@@ -3,12 +3,16 @@
 import re
 import sqlite3
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime, timedelta
 
 from ..clock import now, spoken_date, to_text
 from ..db import new_id
 from ..money import format_rupees, rupees_to_paise
-from .rules import MAX_REPEATS, Limits, Move, Offer, Talk, next_move
+from .rules import MAX_REPEATS, Limits, Move, Offer, Talk, counter_price, next_move
+
+# In a voice conversation the agent often calls again while the supplier is still speaking.
+# Within this time it is the same request, not a new round of bargaining.
+SAME_ROUND_SECONDS = 5
 
 # The agent says what it heard, and these check it. "जी" alone is only politeness.
 SAID_PRICE = re.compile(
@@ -31,6 +35,8 @@ NOT_SURE = re.compile(
     re.IGNORECASE,
 )
 SENTENCES = re.compile(r"[^.।!?\n]+[.।!?\n]?")
+# A comma inside 1,200 does not end a clause.
+CLAUSES = re.compile(r"(?:[^.।!?\n,]|(?<=\d),(?=\d))+[.।!?\n,]?")
 SAID_FINAL = re.compile(
     r"\b(?:final|last|lowest|best|fixed|less|lower|aakhri|akhri)\b"
     r"|आख़िरी|आखिरी|आख़री|अंतिम|फ़ाइनल|फाइनल|लास्ट|कम नहीं|कम नही",
@@ -99,14 +105,30 @@ def _said_yes(words: str) -> bool:
     )
 
 
+def _amounts(words: str) -> tuple[set[int | None], set[int | None]]:
+    """The prices the supplier gave, and the ones it turned down or only repeated."""
+    said, refused = set(), set()
+    for clause in CLAUSES.findall(words):
+        amounts = {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(clause)}
+        no = clause.endswith("?") or SAID_NO.search(SAID_FINAL.sub("", clause))
+        (refused if no else said).update(amounts)
+    return said, refused
+
+
 def _only_what_was_said(heard: Offer, words: str | None) -> Offer:
     """Check the agent's claims against the supplier's own words."""
     if words is None:
         return replace(heard, confirmed=False, final=False)
-    amounts = {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(words)}
+    said, refused = _amounts(words)
+    price = heard.price_paise
+    if len(said) == 1:
+        price = said.pop()
+    elif price in refused - said:
+        # "650 is not possible" is not an offer of 650.
+        price = None
     return replace(
         heard,
-        price_paise=amounts.pop() if len(amounts) == 1 else heard.price_paise,
+        price_paise=price,
         confirmed=heard.confirmed and _said_yes(words),
         final=heard.final and bool(SAID_FINAL.search(words)),
     )
@@ -117,12 +139,15 @@ def _save(
 ) -> tuple[str, Offer]:
     """Save the offer, and return it as the desk understands it.
 
-    An offer counts as confirmed only if the same terms were already recorded, so
+    An offer counts as confirmed only if Dubash was told to repeat these same terms, so
     the agent cannot skip repeating them back. New terms replace the older offer.
     """
     moment = to_text(now())
     previous = db.execute(
-        "SELECT * FROM offers WHERE conversation_id = ? AND valid = 1", (conversation_id,)
+        "SELECT *, EXISTS (SELECT 1 FROM desk_moves WHERE offer_id = offers.id"
+        " AND move = 'REPEAT_BACK') AS repeated"
+        " FROM offers WHERE conversation_id = ? AND valid = 1",
+        (conversation_id,),
     ).fetchone()
     if previous and heard.has_missing_terms:
         # "I can do 680" changes the price and leaves the other terms as they were.
@@ -138,7 +163,9 @@ def _save(
     if previous and terms == tuple(
         previous[name] for name in ("price_paise", "quantity", "delivery_date")
     ):
-        confirmed = bool(previous["confirmed"]) or (heard.confirmed and not heard.has_missing_terms)
+        confirmed = bool(previous["confirmed"]) or (
+            heard.confirmed and bool(previous["repeated"]) and not heard.has_missing_terms
+        )
         final = bool(previous["final"]) or heard.final
         db.execute(
             "UPDATE offers SET confirmed = ?, final = ?,"
@@ -148,6 +175,9 @@ def _save(
             (confirmed, final, confirmed, moment, original_words, previous["id"]),
         )
         return previous["id"], Offer(*_terms(heard), confirmed, final)
+    if previous and previous["final"] and heard.price_paise == previous["price_paise"]:
+        # A new date does not reopen a price that was already the last one.
+        heard = replace(heard, final=True)
     db.execute("UPDATE offers SET valid = 0 WHERE conversation_id = ?", (conversation_id,))
     offer_id = new_id("offer")
     db.execute(
@@ -162,19 +192,39 @@ def _terms(offer: Offer) -> tuple[int | None, int | None, date | None]:
     return offer.price_paise, offer.quantity, offer.delivery_date
 
 
-def _wording(move: Move, limits: Limits, offer: Offer, rival_paise: int | None, item: str) -> str:
+def _ask_lower(limits: Limits, offer: Offer, asks: int, item: str) -> str:
+    """Each request has a new, honest reason."""
+    counter = counter_price(offer.price_paise, asks)
+    calm = " Do not thank them for the price, repeat it back or accept it."
+    if counter is None:
+        return "Ask kindly what their very last price is for this order." + calm
+    price = f"{format_rupees(counter)} rupees for each piece"
+    if asks == 0:
+        return (
+            f"Bargain. Say this is more than you hoped for an order of {limits.quantity} {item},"
+            f" and ask if {price} is possible." + calm
+        )
+    return (
+        f"Keep bargaining. Say that all {limits.quantity} {item} are one single order,"
+        f" and ask if they can come to {price}." + calm
+    )
+
+
+def _wording(
+    move: Move, limits: Limits, offer: Offer, rival_paise: int | None, item: str, asks: int
+) -> str:
     """What the agent is told. It must never hint at the user's limit."""
     if move is Move.ASK_MISSING:
         missing = [
             name
             for name, value in (
-                ("the price for one piece", offer.price_paise),
-                ("the quantity available", offer.quantity),
-                ("the exact delivery date", offer.delivery_date),
+                ("what the price for one piece is", offer.price_paise),
+                (f"if they can supply all {limits.quantity} pieces", offer.quantity),
+                ("what the exact delivery date is", offer.delivery_date),
             )
             if value is None
         ]
-        return f"Ask politely for {' and '.join(missing)}."
+        return f"Ask politely {' and '.join(missing)}."
     if move is Move.REPEAT_BACK:
         return (
             f"Repeat this back and ask if it is right: {format_rupees(offer.price_paise)} rupees"
@@ -190,10 +240,11 @@ def _wording(move: Move, limits: Limits, offer: Offer, rival_paise: int | None, 
     if move is Move.MENTION_RIVAL:
         return (
             f"There is another offer at {format_rupees(rival_paise)} rupees for each piece."
-            " Ask kindly if they can do better. Do not say who made it."
+            " Ask kindly if they can do better. Do not say who made it, and do not thank"
+            " them for the price."
         )
     if move is Move.ASK_LOWER:
-        return "Ask politely, once, if a better price is possible."
+        return _ask_lower(limits, offer, asks, item)
     if move is Move.HOLD:
         return (
             "Thank them, say you will tell the user and come back to them, and say goodbye."
@@ -203,6 +254,40 @@ def _wording(move: Move, limits: Limits, offer: Offer, rival_paise: int | None, 
         "Thank them warmly, say it will not work this time without a reason, and say goodbye."
         ' In the same reply, call finish_conversation with "no_offer".'
     )
+
+
+def _talk_so_far(
+    db: sqlite3.Connection, conversation: sqlite3.Row, offer: Offer
+) -> tuple[Talk, bool]:
+    """What was already asked, and whether this is the same round of bargaining."""
+    asks = db.execute(
+        "SELECT desk_moves.move, desk_moves.created_at, offers.price_paise FROM desk_moves"
+        " JOIN offers ON offers.id = desk_moves.offer_id"
+        " WHERE desk_moves.conversation_id = ? AND move IN ('ASK_LOWER', 'MENTION_RIVAL')"
+        " ORDER BY desk_moves.rowid",
+        (conversation["id"],),
+    ).fetchall()
+    counter = None
+    lower = [ask["price_paise"] for ask in asks if ask["move"] == Move.ASK_LOWER]
+    if lower:
+        counter = counter_price(lower[-1], len(lower) - 1)
+    same_round = (
+        conversation["session_type"] == "voice"
+        and bool(asks)
+        and asks[-1]["price_paise"] == offer.price_paise
+        and asks[-1]["move"] == Move.ASK_LOWER
+        and not offer.final
+        and now() - datetime.fromisoformat(asks[-1]["created_at"])
+        < timedelta(seconds=SAME_ROUND_SECONDS)
+    )
+    talk = Talk(
+        terms_asks=conversation["terms_asks"],
+        price_asks=conversation["price_asks"],
+        lowest_rival_told=conversation["lowest_rival_told"],
+        asks_at_this_price=sum(ask["price_paise"] == offer.price_paise for ask in asks),
+        last_counter=counter,
+    )
+    return talk, same_round
 
 
 def record_offer(
@@ -221,9 +306,10 @@ def record_offer(
     item = db.execute("SELECT item FROM tasks WHERE id = ?", (conversation["task_id"],)).fetchone()[
         "item"
     ]
-    talk = Talk(
-        conversation["terms_asks"], conversation["price_asks"], conversation["lowest_rival_told"]
-    )
+    talk, same_round = _talk_so_far(db, conversation, offer)
+    if same_round:
+        asks = talk.price_asks - 1
+        return DeskReply(Move.ASK_LOWER, _wording(Move.ASK_LOWER, limits, offer, None, item, asks))
     rival = best_rival_paise(db, conversation["task_id"], conversation["contact_id"], limits)
     move = next_move(limits, talk, offer, rival)
     if move is Move.REPEAT_BACK:
@@ -244,4 +330,4 @@ def record_offer(
         "INSERT INTO desk_moves VALUES (?, ?, ?, ?, ?, ?)",
         (new_id("move"), conversation["id"], offer_id, move.value, told, to_text(now())),
     )
-    return DeskReply(move, _wording(move, limits, offer, rival, item), told)
+    return DeskReply(move, _wording(move, limits, offer, rival, item, talk.price_asks), told)

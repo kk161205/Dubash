@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from test_suppliers import FakeLLM, thought
 
+from dubash.clock import now, to_text
 from dubash.credits import CreditGuard, NotConnected, VoiceDisabled
 from dubash.suppliers.brain import SupplierBrain
 from dubash.suppliers.cards import load_card
@@ -16,7 +17,7 @@ from dubash.voice_agents import session as module
 from dubash.voice_agents.bridge import CHUNK
 from dubash.voice_agents.session import VoiceNotSetUp, VoiceSession
 
-SPEECH = b"\x07\x00" * (CHUNK // 2) * 5
+SPEECH = b"\x07\x10" * (CHUNK // 2) * 5
 
 
 class FakeSpeech:
@@ -32,6 +33,11 @@ class FakeSpeech:
             sound.setframerate(16000)
             sound.writeframes(SPEECH)
         return output.getvalue()
+
+    def speak_live(self, text, **options):
+        self.said.append((text, options["language_code"]))
+        yield SPEECH[:3200]
+        yield SPEECH[3200:]
 
 
 def fake_agent(lines, then=None):
@@ -162,6 +168,28 @@ def test_greeting_without_text_is_filled_in(db, make):
     asyncio.run(live.run())
     first = db.execute("SELECT heard_text FROM turns ORDER BY start_ms").fetchone()[0]
     assert "AI" in first and "रिकॉर्ड" in first
+
+
+def test_a_sentence_dropped_for_a_tool_call_is_not_saved(db, make):
+    class Agent(fake_agent([])):
+        async def speak(self):
+            await self.words(SimpleNamespace(role="bot", content="What is the price?"))
+            await asyncio.sleep(0.01)
+            db.execute(
+                "INSERT INTO tool_requests"
+                " (request_key, conversation_id, tool, reply, created_at)"
+                " VALUES ('k', (SELECT id FROM conversations), 'record_offer', '{}', ?)",
+                (to_text(now()),),
+            )
+            await asyncio.sleep(0.01)
+            await self.words(SimpleNamespace(role="bot", content="Is 650 possible?"))
+            await self.bridge.output(SPEECH, 16000)
+
+    live, _, _, _ = make(Agent, thought("नमस्ते", goodbye=True))
+    asyncio.run(live.run())
+    assert (
+        db.execute("SELECT text FROM turns ORDER BY start_ms").fetchone()[0] == "Is 650 possible?"
+    )
 
 
 def test_goodbye_is_saved_when_dubash_hangs_up(db, make):

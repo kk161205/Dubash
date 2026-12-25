@@ -123,10 +123,14 @@ def say_offer(api: TestClient) -> Callable[..., dict]:
 
 @pytest.fixture
 def confirmed_offer(say_offer) -> Callable[..., dict]:
-    """The supplier says an offer, Dubash repeats it, and the supplier says yes."""
+    """The supplier says its last price, Dubash repeats it, and the supplier says yes."""
 
     def send(conversation: str, price: object, **values: object) -> dict:
-        assert say_offer(conversation, price, **values)["move"] == "REPEAT_BACK"
+        values = {"final": True, **values}
+        move = say_offer(conversation, price, **values)["move"]
+        if move in ("MENTION_RIVAL", "ASK_TERMS"):
+            move = say_offer(conversation, price, **values)["move"]
+        assert move == "REPEAT_BACK"
         return say_offer(conversation, price, confirmed=True, **values)
 
     return send

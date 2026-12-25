@@ -12,7 +12,7 @@ pricing:
   floor: 74000
   floor_with_rival: 65000
   rival_must_be_below: 74000
-  step: 9000
+  step: 5000
 delivery:
   days: 3
   quantity_available: 80

@@ -56,7 +56,7 @@ class Scripted:
             return json.dumps(READ)
         if system.startswith("You are Dubash, a humble"):
             return "No numbers here."
-        return json.dumps({"say": "हाँ, सही है", "goodbye": False})
+        return json.dumps({"say": "हाँ, सही है। यह आख़िरी दाम है।", "goodbye": False})
 
     def chat(self, messages, **options):
         if self.gate:
