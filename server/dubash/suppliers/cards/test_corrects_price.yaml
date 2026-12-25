@@ -1,0 +1,18 @@
+id: test_corrects_price
+display_name: Test supplier
+persona: Shop owner who reads from a rate list and sometimes looks at the wrong line.
+languages:
+  start: Hindi
+  plan: mixed
+voice:
+  model: bulbul:v4-flash
+  speaker: sumit_hi_conversational
+pricing:
+  opening: 72000
+  floor: 68000
+  step: 2000
+delivery:
+  days: 5
+  quantity_available: 200
+behaviour:
+  corrects_to: 70000

@@ -33,6 +33,7 @@ from .bridge import (
     Utterance,
     heard_words,
 )
+from .phone import PhoneLine
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,8 @@ GOODBYE_SECONDS = 4
 # The longest that Dubash's last words may play after Sarvam closes the line.
 LAST_WORDS_SECONDS = 10
 HELLO = "Hello?"
+# What the supplier's brain is told if Dubash waited without a word.
+SILENT = "(silence)"
 # Two pieces of Dubash's speech this close together are one sentence with a pause.
 SAME_SENTENCE_MS = 1000
 # Start the supplier's voice once this much sound is here: 200 milliseconds.
@@ -111,6 +114,7 @@ class VoiceSession:
         conversation_id: str,
         make_agent: Callable[..., Any] = AsyncSamvaadAgent,
         stop: threading.Event | None = None,
+        phone: bool = False,
     ) -> None:
         self._settings = settings
         self._guard = guard
@@ -131,7 +135,11 @@ class VoiceSession:
         self._cut_ins: list[tuple[str, bytes]] = []
         self._cutting_in: str | None = None
         self._finished: asyncio.Queue[tuple[Utterance, str]] = asyncio.Queue()
-        self.bridge = AudioBridge(self._recording, on_finished=self._on_finished)
+        self.bridge = AudioBridge(
+            self._recording,
+            on_finished=self._on_finished,
+            phone=PhoneLine() if phone else None,
+        )
 
     async def run(self) -> None:
         """Talk until someone says goodbye, the line drops or the time limit is reached."""
@@ -316,8 +324,17 @@ class VoiceSession:
     async def _supplier(self) -> None:
         # What Dubash has said since the supplier's last answer.
         to_answer: list[str] = []
+        back_at_ms: int | None = None
         while True:
             taken = self._take_finished()
+            if back_at_ms is not None:
+                # The supplier asked Dubash to wait, and is away from the phone.
+                to_answer = self._not_cut_in(to_answer, taken)
+                if self.bridge.position_ms < back_at_ms or self.bridge.dubash_speaking:
+                    await asyncio.sleep(0.02)
+                    continue
+                back_at_ms, taken = None, []
+                to_answer = to_answer or [SILENT]
             if self.bridge.dubash_speaking or not (taken or to_answer):
                 if self.bridge.quiet_for_ms >= NOBODY_SPOKE_MS:
                     await self._speak(HELLO, "en-IN", "English")
@@ -337,6 +354,10 @@ class VoiceSession:
             to_answer = []
             self._answered = True
             self._last_reply = spoken, reply
+            if reply.away_seconds:
+                while self.bridge.supplier_speaking:
+                    await asyncio.sleep(0.02)
+                back_at_ms = self.bridge.position_ms + reply.away_seconds * 1000
             if reply.goodbye:
                 while self.bridge.supplier_speaking:
                     await asyncio.sleep(0.05)

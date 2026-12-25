@@ -62,7 +62,9 @@ def report(db, conversation: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--supplier", default="supplier_1")
-    card = load_card(parser.parse_args().supplier)
+    parser.add_argument("--phone", action="store_true", help="phone sound with shop noise")
+    chosen = parser.parse_args()
+    card = load_card(chosen.supplier)
     settings = get_settings()
     if settings.sarvam_api_key is None:
         print("Set SARVAM_API_KEY in .env first.")
@@ -81,6 +83,7 @@ def main() -> int:
             SupplierBrain(card, SarvamLLM(client, guard), today, conversation),
             card.voice.speaker,
             conversation,
+            phone=chosen.phone,
         )
         try:
             asyncio.run(session.run())

@@ -1,0 +1,55 @@
+"""The bar that voice conversations must pass before a real supplier is called."""
+
+import pytest
+
+from dubash.conversations.store import Turn
+from dubash.scenarios import Result
+from dubash.voice_check import judge, last_price
+
+NOTICE = "नमस्ते, मैं दुभाष, AI असिस्टेंट हूँ, और यह कॉल रिकॉर्ड हो रही है।"
+
+
+def turn(speaker, text, start, end, heard=None, language="Hindi"):
+    return Turn(speaker, text, text if heard is None else heard, start, end, language)
+
+
+def talk(*changes, price=68000, outcome="offer"):
+    turns = [
+        turn("dubash", NOTICE, 0, 5000),
+        turn("supplier", "जी, एक का दाम ₹680 है।", 6000, 8000),
+        turn("dubash", "₹680 प्रति पीस, सही है?", 10000, 12000),
+        turn("supplier", "हाँ जी, सही है।", 13000, 14000),
+        turn("dubash", "धन्यवाद। नमस्ते।", 16000, 17000),
+    ]
+    for index, new in changes:
+        turns[index] = new
+    offers = [{"price_paise": price, "valid": 1, "confirmed": 1}]
+    return Result({"outcome": outcome}, turns, offers, None, 0)
+
+
+def test_a_good_conversation_passes():
+    assert judge(talk()) == []
+
+
+@pytest.mark.parametrize(
+    ("result", "problem"),
+    [
+        (talk((0, turn("dubash", NOTICE, 0, 900, heard="नमस्ते, मैं"))), "records"),
+        (talk(price=65000), "last price was ₹680"),
+        (talk((2, turn("dubash", "₹680 प्रति पीस, सही है?", 11500, 12000))), "3.5 s to answer"),
+        (talk((0, turn("dubash", NOTICE, 0, 7800))), "spoke on for 1.8 s"),
+        (talk(outcome=None), "not finished"),
+    ],
+)
+def test_each_failure_is_named(result, problem):
+    assert problem in " ".join(judge(result))
+
+
+def test_a_price_that_was_cut_off_does_not_count():
+    turns = [
+        turn("supplier", "₹720", 0, 900),
+        turn("supplier", "चलिए ₹700 दे दूँगा", 2000, 2400, heard="चलिए"),
+        turn("dubash", "₹650?", 3000, 4000),
+        turn("supplier", "₹650 नहीं हो पाएगा।", 5000, 6000),
+    ]
+    assert last_price(turns) == 72000

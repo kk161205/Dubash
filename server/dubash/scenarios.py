@@ -165,6 +165,12 @@ def right_price(result: Result) -> list[str]:
     )
 
 
+def corrected_price(result: Result) -> list[str]:
+    return needs(
+        (result.confirmed_prices == [70000], "The corrected price of 700 was not the one saved")
+    )
+
+
 def follows_language(result: Result) -> list[str]:
     pairs = [
         (before.language, after.language)
@@ -270,6 +276,9 @@ SCENARIOS: dict[str, tuple[str, Check]] = {
     "X22": ("test_cannot_hear", right_price),
     "X24": ("test_cuts_opening", right_price),
     "X23": ("test_owner_away", busy),
+    "X25": ("test_hold_on", right_price),
+    "X26": ("test_corrects_price", corrected_price),
+    "X27": ("test_unsure", right_price),
 }
 
 

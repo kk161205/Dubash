@@ -259,3 +259,25 @@ def test_a_reply_that_was_never_said_leaves_no_trace():
     talk.take_back()
     assert talk._history == before and talk.turns == 1
     assert talk.reply_to("Can you do better, for 50?").price_paise == 70000
+
+
+def test_a_supplier_who_asks_to_wait_comes_back_with_the_answer():
+    talk = brain(thought("जी, बोलिए।"), thought("हाँ, {price}"), card="test_hold_on")
+    talk.reply_to("Hello")
+    away = talk.reply_to("What is the price?")
+    assert (away.away_seconds, away.price_paise) == (9, None)
+    back = talk.reply_to("Sure, take your time.")
+    assert (back.away_seconds, back.price_paise) == (0, 72000)
+    prompt = talk._llm.prompts[-1][0]["content"]
+    assert "you are back now" in prompt and "say {price} at once" in prompt
+
+
+def test_a_supplier_corrects_its_price_once():
+    talk = brain(
+        thought("{price}"), thought("Sorry, {price}"), thought("Yes."), card="test_corrects_price"
+    )
+    talk.reply_to("What is the price?")
+    corrected = talk.reply_to("So 720 rupees for each piece. Is that right?")
+    assert corrected.price_paise == 70000 and "आख़िरी" in corrected.say
+    assert "wrong rate" in talk._llm.prompts[-1][0]["content"]
+    assert talk.reply_to("So 700 rupees for each piece. Is that right?").price_paise is None

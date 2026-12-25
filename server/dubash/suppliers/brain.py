@@ -78,6 +78,10 @@ do not agree to any other price."""
 )
 SAME_PRICE = """Your price is still {price}. Say it only if Dubash asks.""" + EXACTLY
 
+CORRECTS = """You looked at the wrong rate before. Say sorry, and that the right price is {price}.
+You cannot go below it."""
+BACK = "You asked Dubash to wait and you are back now. Answer what it asked before that."
+
 PRICE_LINE = {"Hindi": "एक का दाम {price} है।", "English": "It is {price} for one piece."}
 # Said when the model gives nothing usable. It has every term, so the talk can move on.
 FALLBACK = {
@@ -167,6 +171,8 @@ class SupplierReply:
     language: str
     price_paise: int | None
     goodbye: bool
+    # The supplier puts the phone down for this long before it goes on.
+    away_seconds: int = 0
 
     @property
     def language_code(self) -> str:
@@ -186,6 +192,9 @@ class SupplierBrain:
         self._gave_price = False
         # Dubash spoke over the last price, so it still has to be said.
         self._owes_price = False
+        # What Dubash said just before the supplier went away for a moment.
+        self._unanswered: str | None = None
+        self._correction = card.behaviour.corrects_to
         self._before: tuple[Any, ...] | None = None
         self.prices = PriceBook(card.pricing) if card.pricing else None
         self.turns = 0
@@ -251,22 +260,39 @@ class SupplierBrain:
             self._vague_price,
             self._owes_price,
             self.turns,
+            self._unanswered,
+            self._correction,
         )
         language = self.language_now()
+        away = self.card.behaviour.away
+        if away and self.turns + 1 == away.reply:
+            self._unanswered = heard
+            self.turns += 1
+            self._history += [
+                {"role": "user", "content": heard or "(silence)"},
+                {"role": "assistant", "content": away.say},
+            ]
+            return SupplierReply(away.say, language, None, False, away.seconds)
         self._history.append({"role": "user", "content": heard or "(silence)"})
-        owed, wrong = self._owes_price, self._repeats_wrongly(heard)
+        back = self._unanswered is not None
+        if back:
+            heard, self._unanswered = f"{self._unanswered} {heard}", None
+        corrects = self._corrects(heard)
+        owed, wrong = self._owes_price, corrects or self._repeats_wrongly(heard)
         asked_less = None if owed or wrong else self._bargain(heard)
         about_price = FIRST_PRICE
         if owed:
             about_price = UNHEARD_PRICE
         elif wrong:
-            about_price = WRONG_PRICE
+            about_price = CORRECTS if corrects else WRONG_PRICE
         elif self._gave_price:
             about_price = {None: SAME_PRICE, True: COMES_DOWN, False: STAYS}[asked_less]
             if asked_less is False and not self.prices.is_final:
                 about_price = REFUSES
         if self.prices:
             about_price = about_price.replace("NUMBER", format_rupees(self.prices.current))
+        if back:
+            about_price = f"{BACK}\n{about_price}"
         thought = self._think(language, about_price)
         must_say = (
             owed
@@ -274,7 +300,7 @@ class SupplierBrain:
             or asked_less is not None
             or (not self._gave_price and bool(ASKS_PRICE.search(heard)))
         )
-        bargained = asked_less is not None or (owed and self.prices.is_final)
+        bargained = corrects or asked_less is not None or (owed and self.prices.is_final)
         say, price = self._fill_price(thought.say, language, must_say, bargained)
         self._owes_price = False
         asks = self.card.behaviour.asks
@@ -289,10 +315,11 @@ class SupplierBrain:
         """Forget the last reply. Dubash went on speaking, so it was never said."""
         if self._before is None:
             return
-        length, prices, gave, vague, owes, turns = self._before
+        length, prices, gave, vague, owes, turns, unanswered, correction = self._before
         del self._history[length:]
         self.prices, self._gave_price, self._vague_price = prices, gave, vague
         self._owes_price, self.turns, self._before = owes, turns, None
+        self._unanswered, self._correction = unanswered, correction
 
     def was_cut(self, reply: SupplierReply, heard: str) -> None:
         """Dubash spoke over the last reply and heard only this much of it."""
@@ -305,6 +332,16 @@ class SupplierBrain:
     def _amounts(self, heard: str) -> list[int]:
         numbers = RIVAL.findall(NOT_PRICES.sub("", with_digits(heard)))
         return [int(number.replace(",", "")) * 100 for number in numbers]
+
+    def _corrects(self, heard: str) -> bool:
+        """The supplier notices its own mistake when it hears the price again."""
+        if not (self._correction and self.prices and CHECKS_TERMS.search(heard)):
+            return False
+        if self.prices.current not in self._amounts(heard):
+            return False
+        self.prices.stand_by(self._correction)
+        self._correction = None
+        return True
 
     def _repeats_wrongly(self, heard: str) -> bool:
         """ "So 650 rupees, is that right?", when the price is 680."""

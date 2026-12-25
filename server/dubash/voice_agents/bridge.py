@@ -120,10 +120,13 @@ class AudioBridge(AsyncAudioInterface):
         recording: Path,
         on_finished: Callable[[Utterance], None] | None = None,
         on_sound: Callable[[bytes, bytes], None] | None = None,
+        phone: Callable[[bytes], bytes] | None = None,
     ) -> None:
         self._recording = recording
         self._on_finished = on_finished
         self._on_sound = on_sound
+        # Changes how the supplier sounds to Dubash and in the recording.
+        self._phone = phone
         self._send: Callable[[bytes, int], Awaitable[None]] | None = None
         self._wave: wave.Wave_write | None = None
         self._loop: asyncio.Task[None] | None = None
@@ -270,6 +273,9 @@ class AudioBridge(AsyncAudioInterface):
         """Move both sides forward by 20 milliseconds."""
         left, played = self._take(self._from_dubash)
         right, said = self._take(self._from_supplier)
+        supplier_loud = is_loud(right)
+        if self._phone:
+            right = self._phone(right)
         if self._wave:
             stereo = bytearray(CHUNK * 2)
             for byte in range(2):
@@ -284,7 +290,7 @@ class AudioBridge(AsyncAudioInterface):
         if self._spoken and not self._from_supplier and not self._spoken.open:
             self._spoken = None
         self._ticks += 1
-        if is_loud(left) or is_loud(right):
+        if is_loud(left) or supplier_loud:
             self._last_sound_ms = self.position_ms
         if self._utterance:
             self._utterance.played_bytes += played
@@ -296,7 +302,7 @@ class AudioBridge(AsyncAudioInterface):
                 if self._quiet_ms >= QUIET_MS and not is_loud(self._from_dubash):
                     self._from_dubash.clear()
                     self._finish_utterance(interrupted=False)
-        self._give_way(bool(played), is_loud(right))
+        self._give_way(bool(played), supplier_loud)
         if self._on_sound:
             self._on_sound(left, right)
         if self._send:

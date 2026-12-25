@@ -284,3 +284,18 @@ def test_a_price_above_the_limit_goes_to_the_user(new_talk, say_offer, confirmed
     late = new_talk("Supplier 4")
     say_offer(late, 650, delivery_date="2027-01-20")
     assert "will not work out" in say_offer(late, 650, delivery_date="2027-01-20")["say"]
+
+
+def test_a_corrected_price_replaces_the_agreed_one(db, new_talk, say_offer):
+    talk = new_talk("Supplier 1")
+    assert say_offer(talk, 680, final=True, original_words="₹680, final")["move"] == "REPEAT_BACK"
+    again = say_offer(
+        talk,
+        700,
+        confirmed=True,
+        final=True,
+        original_words="माफ़ कीजिए, ग़लत रेट देख लिया, सही दाम ₹700 है। यह आख़िरी दाम है।",
+    )
+    assert again["move"] == "REPEAT_BACK" and "700" in again["say"]
+    offers = db.execute("SELECT price_paise, confirmed FROM offers WHERE valid = 1").fetchall()
+    assert [tuple(offer) for offer in offers] == [(70000, 0)]

@@ -50,6 +50,15 @@ class Delivery(Strict):
         return today + timedelta(days=self.days)
 
 
+class Away(Strict):
+    """Puts the phone down for a moment, such as to look up the price."""
+
+    # The reply that this happens in, counted from 1.
+    reply: int = Field(gt=0)
+    say: str
+    seconds: int = Field(gt=0, le=20)
+
+
 class Behaviour(Strict):
     interrupts: Literal["never", "sometimes", "often"] = "never"
     asks_budget: bool = False
@@ -63,6 +72,9 @@ class Behaviour(Strict):
     cut_ins: list[str] = []
     # Questions added by code, one in each reply from the second on.
     asks: list[str] = []
+    away: Away | None = None
+    # A higher price, given when Dubash repeats the first one that was agreed.
+    corrects_to: int | None = Field(default=None, gt=0)
     # Said instead of the first price, to test an unclear answer.
     vague_price: str | None = None
 

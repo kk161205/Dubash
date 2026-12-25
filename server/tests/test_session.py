@@ -381,3 +381,19 @@ def test_a_pause_inside_a_sentence_is_not_the_end(db, make):
     ]
     heard = live._brain._llm.prompts[-1][-1]["content"]
     assert heard.startswith("That is a lot. Is 650 possible?")
+
+
+def test_the_supplier_goes_away_and_comes_back(db, make):
+    live, _, _, _ = make(
+        fake_agent(["Hello", "What is the price?", "Sure"]),
+        thought("जी"),
+        thought("नमस्ते", goodbye=True),
+        card="test_hold_on",
+    )
+    live._brain.card.behaviour.away.seconds = 1
+    asyncio.run(live.run())
+    turns = db.execute("SELECT speaker, start_ms, end_ms FROM turns ORDER BY start_ms").fetchall()
+    assert [turn["speaker"] for turn in turns] == ["dubash", "supplier"] * 3
+    assert turns[5]["start_ms"] - turns[3]["end_ms"] >= 1000
+    heard = live._brain._llm.prompts[-1][-1]["content"]
+    assert heard.startswith("Sure")

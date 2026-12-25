@@ -144,6 +144,11 @@ def _amounts(words: str) -> tuple[set[int | None], set[int | None]]:
     return said, refused
 
 
+def prices_given(words: str) -> set[int | None]:
+    """The prices in the supplier's words that it really offered."""
+    return _amounts(with_digits(words.replace("’", "'")))[0]
+
+
 def _only_what_was_said(heard: Offer, words: str | None, pieces: int) -> Offer:
     """Check the agent's claims against the supplier's own words."""
     if words is None:
