@@ -14,7 +14,7 @@ delivery:
   days: 5
   quantity_available: 200
 behaviour:
-  scene: >-
-    Answer questions about the order. In your second reply, also ask for the full delivery
-    address. In your third reply, also ask how the buyer will pay. In your fourth reply,
-    also ask which colour they want.
+  asks:
+    - What is the full delivery address?
+    - How will the buyer pay?
+    - Which colour do they want?

@@ -52,6 +52,8 @@ FOR_ONE = re.compile(
     r"\b(?:each|per|apiece|one|ek)\b|प्रति|(?:एक|हर) (?:का|के|की|पीस|कुर्सी|piece)", re.IGNORECASE
 )
 
+STAY_OPEN = " Do not call the price fine or accept it."
+
 
 @dataclass(frozen=True)
 class DeskReply:
@@ -253,7 +255,7 @@ def _wording(
             )
             if value is None
         ]
-        return f"Ask politely {' and '.join(missing)}."
+        return f"Ask politely {' and '.join(missing)}." + STAY_OPEN
     if move is Move.REPEAT_BACK:
         return (
             f"Repeat this back and ask if it is right: {format_rupees(offer.price_paise)} rupees"
@@ -264,7 +266,7 @@ def _wording(
     if move is Move.ASK_TERMS:
         return (
             f"Ask politely if they can supply {limits.quantity} pieces"
-            f" by {spoken_date(limits.needed_by)}. Do not talk about the price now."
+            f" by {spoken_date(limits.needed_by)}. Do not talk about the price now." + STAY_OPEN
         )
     if move is Move.MENTION_RIVAL:
         return (
@@ -281,7 +283,7 @@ def _wording(
         )
     return (
         "Thank them warmly for their time, say only that it will not work out this time, and"
-        " say goodbye. In Hindi: इस बार बात नहीं बन पाएगी। Give no reason. Never mention a price,"
+        " say goodbye. Give no reason. Never mention a price,"
         " a budget or a limit."
         ' In the same reply, call finish_conversation with "no_offer".'
     )
@@ -321,6 +323,21 @@ def _talk_so_far(
     return talk, same_round
 
 
+def _just_asked_terms(db: sqlite3.Connection, conversation: sqlite3.Row) -> bool:
+    last = db.execute(
+        "SELECT move, created_at FROM desk_moves WHERE conversation_id = ?"
+        " ORDER BY rowid DESC LIMIT 1",
+        (conversation["id"],),
+    ).fetchone()
+    return (
+        conversation["session_type"] == "voice"
+        and last is not None
+        and last["move"] == Move.ASK_TERMS
+        and now() - datetime.fromisoformat(last["created_at"])
+        < timedelta(seconds=SAME_ROUND_SECONDS)
+    )
+
+
 def record_offer(
     db: sqlite3.Connection,
     conversation: sqlite3.Row,
@@ -343,6 +360,9 @@ def record_offer(
         return DeskReply(Move.ASK_LOWER, _wording(Move.ASK_LOWER, limits, offer, None, item, asks))
     rival = best_rival_paise(db, conversation["task_id"], conversation["contact_id"], limits)
     move = next_move(limits, talk, offer, rival)
+    if move is Move.DECLINE and _just_asked_terms(db, conversation):
+        # The same sentence again. They have not answered yet.
+        return DeskReply(Move.ASK_TERMS, _wording(Move.ASK_TERMS, limits, offer, None, item, 0))
     if move is Move.REPEAT_BACK:
         repeats = db.execute(
             "SELECT COUNT(*) FROM desk_moves WHERE offer_id = ? AND move = 'REPEAT_BACK'",

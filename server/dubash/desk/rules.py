@@ -92,19 +92,21 @@ def next_move(limits: Limits, talk: Talk, offer: Offer, rival_paise: int | None)
     )
     if bad_terms and talk.terms_asks < MAX_TERMS_ASKS:
         return Move.ASK_TERMS
-    if not bad_terms:
-        if (
-            rival_paise is not None
-            and rival_paise < offer.price_paise
-            and (talk.lowest_rival_told is None or rival_paise < talk.lowest_rival_told)
-        ):
-            return Move.MENTION_RIVAL
-        if still_bargaining(talk, offer):
-            return Move.ASK_LOWER
+    if bad_terms:
+        # They were asked once and cannot. Repeating a useless offer back only annoys.
+        return Move.DECLINE
+    if (
+        rival_paise is not None
+        and rival_paise < offer.price_paise
+        and (talk.lowest_rival_told is None or rival_paise < talk.lowest_rival_told)
+    ):
+        return Move.MENTION_RIVAL
+    if still_bargaining(talk, offer):
+        return Move.ASK_LOWER
     if offer.has_missing_terms:
         return Move.ASK_MISSING
     if not offer.confirmed:
         return Move.REPEAT_BACK
-    if not bad_terms and offer.price_paise <= limits.max_price_paise:
+    if offer.price_paise <= limits.max_price_paise:
         return Move.HOLD
     return Move.DECLINE

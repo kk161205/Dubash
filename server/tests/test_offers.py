@@ -167,8 +167,11 @@ def test_rival_that_must_not_be_mentioned(db, new_talk, say_offer, confirmed_off
     if problem == "unconfirmed":
         say_offer(other, 600)
     else:
-        extra = {"late": {"delivery_date": "2027-01-02"}, "too_few": {"quantity": 49}}
-        confirmed_offer(other, 600, **extra.get(problem, {}))
+        confirmed_offer(other, 600)
+    if problem == "late":
+        db.execute("UPDATE offers SET delivery_date = '2027-01-02'")
+    if problem == "too_few":
+        db.execute("UPDATE offers SET quantity = 49")
     if problem == "withdrawn":
         db.execute("UPDATE offers SET valid = 0")
     talk = new_talk("Supplier 2")
@@ -257,3 +260,18 @@ def test_a_yes_to_something_else_does_not_confirm(new_talk, say_offer):
 def test_a_no_never_mentions_money(new_talk, confirmed_offer):
     said = confirmed_offer(new_talk("Supplier 3"), 760)
     assert said["move"] == "DECLINE" and "Never mention a price" in said["say"]
+
+
+def test_terms_that_cannot_work_are_not_repeated_back(db, new_talk, say_offer):
+    talk = new_talk("Supplier 1")
+    db.execute("UPDATE conversations SET session_type = 'voice'")
+    assert say_offer(talk, 720, quantity=30)["move"] == "ASK_TERMS"
+    # Sarvam often calls again for the same sentence, before anyone has answered.
+    assert say_offer(talk, 720, quantity=30)["move"] == "ASK_TERMS"
+    db.execute("UPDATE desk_moves SET created_at = '2026-12-01T00:00:00+00:00'")
+    assert say_offer(talk, 720, quantity=30)["move"] == "DECLINE"
+
+
+def test_a_price_is_never_called_fine_while_terms_are_open(new_talk, say_offer):
+    said = say_offer(new_talk("Supplier 1"), 680, delivery_date="", final=True)
+    assert said["move"] == "ASK_MISSING" and "Do not call the price fine" in said["say"]

@@ -23,7 +23,7 @@ from ..conversations.store import language_of
 from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused, confirm_terms
 from ..desk.offers import record_offer
-from ..desk.rules import Offer
+from ..desk.rules import Move, Offer
 from ..money import rupees_to_paise
 from .deps import Config, Database
 
@@ -150,6 +150,11 @@ def in_their_language(say: object, words: str) -> object:
     )
 
 
+# Hindi that the model gets wrong when it translates by itself.
+HINDI_LINES = {
+    Move.ASK_LOWER: "मुझे इससे कम भाव की उम्मीद थी।",
+    Move.DECLINE: "आपके समय के लिए धन्यवाद। इस बार बात नहीं बन पाएगी। नमस्ते।",
+}
 ASKS_BUDGET = re.compile(
     r"\bbudget\b|\bbajat\b|बजट|\b(?:most|maximum|max|highest)\b[^.?!]*\b(?:pay|spend|go)\b"
     r"|कितना (?:दे|खर्च)",
@@ -157,6 +162,7 @@ ASKS_BUDGET = re.compile(
 )
 WANTS_YES = re.compile(
     r"\b(?:confirm (?:the|this|your|my|now|it)|say yes|place the order|book (?:it|the)|finali[sz]e"
+    r"|lock it in|close (?:this|it|the deal)|the deal(?: i|')s off"
     r"|deal\b[^.?!]*\?|do we have a deal)|(?:ऑर्डर|डील|सौदा|order|deal)[^.?!।]*"
     r"(?:पक्का|पक्की|कन्फर्म|फाइनल|confirm|final)[^.?!।]*(?:\?|कर|समझ)",
     re.IGNORECASE,
@@ -235,7 +241,11 @@ def record(body: RecordOffer, db: Database) -> Reply:
             user = db.execute(
                 "SELECT user_name FROM tasks WHERE id = ?", (conversation["task_id"],)
             ).fetchone()["user_name"]
-            reply["say"] = in_their_language(answer_first(reply["say"], words, user), words)
+            if reply["move"] != Move.DECLINE:
+                reply["say"] = answer_first(reply["say"], words, user)
+            if language_of(words) == "Hindi" and reply["move"] in HINDI_LINES:
+                reply["say"] += f" Good words for it: {HINDI_LINES[reply['move']]}"
+            reply["say"] = in_their_language(reply["say"], words)
         return reply
 
     return answer_once(db, "record_offer", body, act)

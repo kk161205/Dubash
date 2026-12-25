@@ -6,7 +6,7 @@ from datetime import date
 
 import pytest
 
-from dubash.suppliers.brain import SupplierBrain
+from dubash.suppliers.brain import SupplierBrain, without_refused
 from dubash.suppliers.cards import CARDS, PriceBook, Pricing, load_card
 
 SUPPLIER_2 = Pricing(
@@ -200,3 +200,21 @@ def test_supplier_knows_its_own_price_when_it_is_repeated():
     reply = talk.reply_to("720 rupees, is that right?")
     assert reply.say == "हाँ, ₹720 सही है। 200 तक दे सकता हूँ।"
     assert "720 rupees now" in talk._llm.prompts[1][0]["content"]
+
+
+def test_only_the_price_book_calls_a_price_final():
+    talk = brain(thought("{price} is my final word."), thought("It is {price} for one."))
+    assert "final" not in talk.reply_to("What is the price?").say
+
+
+def test_dubashs_own_price_may_be_turned_down():
+    say = "₹650 नहीं हो पाएगा, ₹690 दे दीजिए।"
+    assert without_refused(say, "क्या ₹650 हो सकता है?") == "₹ नहीं हो पाएगा, ₹690 दे दीजिए।"
+
+
+def test_planned_questions_are_asked_one_by_one():
+    card = load_card("test_questions")
+    answers = [thought("Yes?"), thought("{price}"), thought("Fine, {price}")]
+    talk = SupplierBrain(card, FakeLLM(*answers), date(2026, 12, 25))
+    said = [talk.reply_to(words).say for words in ("Hello", "The price?", "Can you do less?")]
+    assert "?" not in said[0][4:] and "address?" in said[1] and "pay?" in said[2]

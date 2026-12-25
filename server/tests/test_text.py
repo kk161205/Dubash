@@ -203,3 +203,7 @@ def test_every_scenario_has_a_card():
 def test_borrowed_words_do_not_make_hindi_english():
     assert language_of("हाँ, 50 पीस Tuesday 29 December तक deliver हो जाएँगे।") == "Hindi"
     assert language_of("Thank you, I will get back to you. नमस्ते") == "English"
+
+
+def test_calling_a_price_fine_is_an_agreement():
+    assert AGREES.search("जी, ₹680 पर ठीक है।") and not AGREES.search("₹650 पर ठीक है ना?")

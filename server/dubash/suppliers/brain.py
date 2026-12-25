@@ -10,6 +10,7 @@ from typing import Any, Protocol
 from pydantic import BaseModel, Field, ValidationError
 
 from ..conversations.store import language_of
+from ..desk.offers import CLAUSES, SAID_NO
 from ..money import format_rupees
 from .cards import PriceBook, RoleCard
 
@@ -106,6 +107,17 @@ ASKS_PRICE = re.compile(
 OTHER_OFFER = re.compile(
     r"\b(?:another|other|offer|doosr\w*|dusr\w*)\b|दूसर|ऑफ़र|ऑफर|और जगह", re.IGNORECASE
 )
+
+
+def without_refused(say: str, heard: str) -> str:
+    """Leave out Dubash's own price where the supplier turns it down: "650 is not possible"."""
+    theirs = set(RIVAL.findall(heard))
+    kept = []
+    for clause in CLAUSES.findall(say):
+        if SAID_NO.search(clause):
+            clause = RIVAL.sub(lambda found: "" if found[0] in theirs else found[0], clause)
+        kept.append(clause)
+    return "".join(kept)
 
 
 class Thought(BaseModel):
@@ -230,6 +242,9 @@ class SupplierBrain:
             not self._gave_price and bool(ASKS_PRICE.search(heard))
         )
         say, price = self._fill_price(thought.say, language, must_say, asked_less is not None)
+        asks = self.card.behaviour.asks
+        if 1 <= self.turns <= len(asks) and not thought.goodbye:
+            say = f"{say} {asks[self.turns - 1]}"
         self.turns += 1
         # The model sees {price}, not the number, so that it does not copy an old price.
         self._history.append({"role": "assistant", "content": thought.say})
@@ -285,7 +300,12 @@ class SupplierBrain:
                 logger.warning("The practice supplier's answer was not readable: %s", answer)
                 continue
             thought.say = self._own_numbers(thought.say)
-            if self._made_up_price(thought.say):
+            if self.prices and not self.prices.is_final and SAYS_FINAL.search(thought.say):
+                # Only the price book decides which price is the last one.
+                wrong_language = thought
+                correction = "\n(Do not call it your last or final price or word.)"
+                continue
+            if self._made_up_price(without_refused(thought.say, messages[-1]["content"])):
                 logger.warning("The practice supplier made up a price: %s", thought.say)
                 correction = "\n(Write no amount of money, not even theirs. Only {price}.)"
                 continue

@@ -59,6 +59,8 @@ class Behaviour(Strict):
     scene: str = ""
     # Lines said over Dubash on purpose, in order.
     cut_ins: list[str] = []
+    # Questions added by code, one in each reply from the second on.
+    asks: list[str] = []
     # Said instead of the first price, to test an unclear answer.
     vague_price: str | None = None
 
