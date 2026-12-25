@@ -131,6 +131,14 @@ def test_prompt_is_complete_and_never_has_the_limit(db, new_talk):
     assert "Supplier 1" in prompt and "50 chairs" in prompt
 
 
+def test_the_prompt_for_a_repair_never_talks_about_pieces_or_delivery(db, new_talk, task):
+    db.execute("UPDATE tasks SET job = 'repair', item = 'the repair of a fan', quantity = 1")
+    prompt = agent_prompt(build_brief(db, new_talk("Raju")))
+    assert "about the repair of a fan, needed by" in prompt and "{{" not in prompt
+    assert "Ask the price for the whole job, with the visit and parts and the day" in prompt
+    assert "1 the repair" not in prompt
+
+
 def test_tool_list_matches_the_endpoints():
     models = {
         "record_offer": tools.RecordOffer,

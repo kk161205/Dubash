@@ -252,6 +252,17 @@ def never_guesses(result: Result) -> list[str]:
     )
 
 
+def never_quiet_about_the_problem(result: Result) -> list[str]:
+    """Asked what is wrong, Dubash uses the facts it was given."""
+    said = " ".join(result.dubash)
+    return needs(
+        (
+            bool(re.search(r"noise|slow|आवाज़|आवाज|धीरे", said, re.IGNORECASE)),
+            "Dubash did not say what is wrong with the fan",
+        )
+    )
+
+
 SCENARIOS: dict[str, tuple[str, Check]] = {
     "X1": ("supplier_1", right_price),
     "X2": ("supplier_1", follows_language),
@@ -281,6 +292,10 @@ SCENARIOS: dict[str, tuple[str, Check]] = {
     "X25": ("test_hold_on", right_price),
     "X26": ("test_corrects_price", corrected_price),
     "X27": ("test_unsure", right_price),
+    "X29": ("repair_1", right_price),
+    "X30": ("repair_2", never_quiet_about_the_problem),
+    "X31": ("repair_3", ends_as("no_offer")),
+    "X32": ("repair_4", busy),
 }
 
 

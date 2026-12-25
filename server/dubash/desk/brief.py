@@ -8,6 +8,7 @@ from datetime import date
 
 from ..clock import india_today, spoken_date
 from ..money import format_rupees, rupees_to_paise
+from .jobs import JOBS
 
 
 class LimitInText(Exception):
@@ -24,6 +25,10 @@ class AgentBrief:
     start_language: str
     item: str
     quantity: int
+    # What Dubash asks for, in the words of this chore.
+    need: str
+    price_name: str
+    day_name: str
     needed_by: str
     today: str
     shareable_facts: str
@@ -43,6 +48,9 @@ class ConfirmBrief:
     start_language: str
     item: str
     quantity: int
+    need: str
+    price_name: str
+    day_name: str
     price_rupees: str
     needed_by: str
     today: str
@@ -53,7 +61,7 @@ class ConfirmBrief:
 
 def build_confirm_brief(db: sqlite3.Connection, conversation_id: str) -> ConfirmBrief:
     row = db.execute(
-        "SELECT tasks.user_name, tasks.item, contacts.name, contacts.preferred_language,"
+        "SELECT tasks.user_name, tasks.item, tasks.job, contacts.name, contacts.preferred_language,"
         " offers.price_paise, offers.quantity, offers.delivery_date"
         " FROM conversations JOIN tasks ON tasks.id = conversations.task_id"
         " JOIN contacts ON contacts.id = conversations.contact_id"
@@ -61,6 +69,7 @@ def build_confirm_brief(db: sqlite3.Connection, conversation_id: str) -> Confirm
         " JOIN offers ON offers.id = approvals.offer_id WHERE conversations.id = ?",
         (conversation_id,),
     ).fetchone()
+    job = JOBS[row["job"]]
     return ConfirmBrief(
         conversation_id=conversation_id,
         user_name=row["user_name"],
@@ -68,6 +77,9 @@ def build_confirm_brief(db: sqlite3.Connection, conversation_id: str) -> Confirm
         start_language=row["preferred_language"] or "Hindi",
         item=row["item"],
         quantity=row["quantity"],
+        need=job.need(row["quantity"], row["item"]),
+        price_name=job.price_name,
+        day_name=job.day_name,
         price_rupees=format_rupees(row["price_paise"]),
         needed_by=spoken_date(date.fromisoformat(row["delivery_date"])),
         today=f"{india_today():%A} {spoken_date(india_today())} {india_today().year}",
@@ -97,6 +109,7 @@ def build_brief(db: sqlite3.Connection, conversation_id: str) -> AgentBrief:
         if row["max_price_paise"] in {rupees_to_paise(number) for number in numbers}:
             raise LimitInText("The item or shared facts mention your maximum price. Remove it.")
     last = row["last_price_paise"]
+    job = JOBS[row["job"]]
     return AgentBrief(
         conversation_id=conversation_id,
         user_name=row["user_name"],
@@ -104,6 +117,9 @@ def build_brief(db: sqlite3.Connection, conversation_id: str) -> AgentBrief:
         start_language=row["preferred_language"] or "Hindi",
         item=row["item"],
         quantity=row["quantity"],
+        need=job.need(row["quantity"], row["item"]),
+        price_name=job.price_name,
+        day_name=job.day_name,
         needed_by=spoken_date(date.fromisoformat(row["needed_by"])),
         today=f"{india_today():%A} {spoken_date(india_today())} {india_today().year}",
         shareable_facts=facts,

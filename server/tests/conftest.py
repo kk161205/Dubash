@@ -77,7 +77,9 @@ def api(settings: Settings, db: sqlite3.Connection):
 def task(db: sqlite3.Connection) -> str:
     task_id = new_id("task")
     db.execute(
-        "INSERT INTO tasks VALUES (?, 'Talking', 'the user', 'Hindi', 'chairs', 50, ?, ?, ?, ?)",
+        "INSERT INTO tasks (id, state, user_name, user_language, item, quantity, needed_by,"
+        " max_price_paise, shareable_facts, created_at)"
+        " VALUES (?, 'Talking', 'the user', 'Hindi', 'chairs', 50, ?, ?, ?, ?)",
         (task_id, NEEDED_BY, LIMIT_PAISE, json.dumps(["Delivery to the shop"]), to_text(now())),
     )
     return task_id

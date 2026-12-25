@@ -21,7 +21,7 @@ from ..memory import remember
 from ..reporter.report import gather_facts, write_report
 from ..speech import SarvamSpeech
 from ..suppliers.brain import SupplierBrain
-from ..suppliers.cards import load_card
+from ..suppliers.cards import RoleCard, fit_to_task, load_card
 from ..voice_agents.session import VoiceSession
 from .store import Turn
 from .text import TextSession
@@ -361,7 +361,7 @@ class ConversationManager:
         again: bool = False,
     ) -> None:
         try:
-            card = load_card(card_id, again)
+            card = self._fitted(load_card(card_id, again), conversation)
             brain = SupplierBrain(card, self._llm, self._today(), conversation)
             if confirm_paise is not None:
                 brain.already_offered(confirm_paise)
@@ -402,6 +402,19 @@ class ConversationManager:
             self._interrupted(conversation)
         finally:
             self._sessions.pop(conversation, None)
+
+    def _fitted(self, card: RoleCard, conversation: str) -> RoleCard:
+        db = connect(self._settings.database_path)
+        try:
+            task = db.execute(
+                "SELECT max_price_paise, quantity, needed_by FROM tasks JOIN conversations"
+                " ON conversations.task_id = tasks.id WHERE conversations.id = ?",
+                (conversation,),
+            ).fetchone()
+        finally:
+            db.close()
+        days_left = (date.fromisoformat(task["needed_by"]) - self._today()).days
+        return fit_to_task(card, task["max_price_paise"], task["quantity"], days_left)
 
     def _interrupted(self, conversation: str) -> None:
         db = connect(self._settings.database_path)

@@ -91,6 +91,7 @@ class RoleCard(Strict):
     id: str
     display_name: str
     persona: str
+    work: Literal["goods", "repair"] = "goods"
     languages: Languages
     voice: Voice
     pricing: Pricing | None = None
@@ -105,6 +106,38 @@ class RoleCard(Strict):
         if (self.behaviour.interrupts == "never") != (not self.behaviour.cut_ins):
             raise ValueError("a supplier who interrupts needs cut_ins, and only that supplier")
         return self
+
+
+# The prices on the cards suit a buyer who pays at most this much.
+CARD_LIMIT = 70000
+CARD_QUANTITY = 50
+
+
+def fit_to_task(card: RoleCard, limit_paise: int, quantity: int, days_left: int) -> RoleCard:
+    """Practice suppliers must make sense for any task, such as 5 laptops or 500 pens.
+
+    Only code uses the user's limit here, to set sensible prices. The supplier's model
+    sees neither the limit nor the task, and Dubash never learns how the prices were set.
+    """
+    if card.pricing is None or card.delivery is None:
+        return card
+    unit = max(10, 5 * 10 ** (len(str(limit_paise)) - 3))
+
+    def scale(paise: int | None) -> int | None:
+        return paise and max(unit, round(paise * limit_paise / CARD_LIMIT / unit) * unit)
+
+    pricing = card.pricing.model_copy(
+        update={
+            name: scale(getattr(card.pricing, name))
+            for name in ("opening", "floor", "floor_with_rival", "rival_must_be_below", "step")
+        }
+    )
+    enough = -(-card.delivery.quantity_available * quantity // CARD_QUANTITY)
+    delivery = Delivery(
+        days=min(card.delivery.days, max(0, days_left)),
+        quantity_available=max(card.delivery.quantity_available, enough),
+    )
+    return card.model_copy(update={"pricing": pricing, "delivery": delivery})
 
 
 def load_card(card_id: str, again: bool = False) -> RoleCard:

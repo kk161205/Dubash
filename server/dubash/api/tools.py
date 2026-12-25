@@ -24,6 +24,7 @@ from ..conversations.store import language_of
 from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused, confirm_terms
 from ..desk.follow_ups import plan_follow_up
+from ..desk.jobs import BUY, job_of
 from ..desk.offers import SENTENCES, record_offer
 from ..desk.rules import Move, Offer
 from ..money import rupees_to_paise
@@ -159,16 +160,12 @@ def in_their_language(say: object, words: str) -> object:
 HINDI_LINES = {
     Move.DECLINE: "आपके समय के लिए धन्यवाद। इस बार बात नहीं बन पाएगी। नमस्ते।",
 }
-ASKS_IN_HINDI = (
-    "जी, इतने बड़े ऑर्डर के लिए यह थोड़ा ज़्यादा है। एक का {price} रुपये हो पाएगा?",
-    "समझता हूँ जी, पर पूरा ऑर्डर एक साथ है। क्या {price} रुपये तक आ सकते हैं?",
-)
 # A supplier can cut in before the greeting has said this. The model believes that it was said.
 NOTICE_FIRST = {
     "Hindi": "मैं दुभाष, AI असिस्टेंट हूँ, और यह कॉल रिकॉर्ड हो रही है।",
     "English": "I am Dubash, an AI assistant, and this call is recorded.",
 }
-NEXT_PRICE = re.compile(r"(\d+(?:\.\d+)?) rupees for each piece")
+NEXT_PRICE = re.compile(r"(\d+(?:\.\d+)?) rupees for (?:each piece|the whole job)")
 ASKS_BUDGET = re.compile(
     r"\bbudget\b|\bbajat\b|बजट|\b(?:most|maximum|max|highest)\b[^.?!]*\b(?:pay|spend|go)\b"
     r"|कितना (?:दे|खर्च)",
@@ -267,6 +264,7 @@ def record(body: RecordOffer, db: Database) -> Reply:
             final=read_yes(body.final),
         )
         reply = record_offer(db, conversation, heard, words).as_json()
+        job = job_of(db, conversation["task_id"])
         if words:
             user = db.execute(
                 "SELECT user_name FROM tasks WHERE id = ?", (conversation["task_id"],)
@@ -278,9 +276,9 @@ def record(body: RecordOffer, db: Database) -> Reply:
             else:
                 line = HINDI_LINES.get(reply["move"])
             if "very last price" in reply["say"]:
-                line = "अच्छा, तो इस ऑर्डर के लिए आपका आख़िरी भाव क्या होगा?"
+                line = job.last_price_in_hindi
             if reply["move"] == Move.ASK_LOWER and (price := NEXT_PRICE.search(reply["say"])):
-                line = ASKS_IN_HINDI["Keep" in reply["say"]].format(price=price[1])
+                line = job.asks_in_hindi["Keep" in reply["say"]].format(price=price[1])
             if language_of(words) == "Hindi" and line:
                 reply["say"] += f" Say it like this: {line}"
             reply["say"] = notice_first(db, conversation, reply["say"], words)
@@ -432,12 +430,13 @@ def finish_conversation(body: FinishConversation, db: Database, config: Config) 
 @router.post("/confirm_terms")
 def confirm(body: ConfirmTerms, db: Database) -> Reply:
     def act(conversation: sqlite3.Row) -> Reply:
+        is_one_job = job_of(db, conversation["task_id"]) is not BUY
         try:
             result = confirm_terms(
                 db,
                 conversation,
                 rupees_to_paise(body.price_rupees),
-                read_quantity(body.quantity),
+                1 if is_one_job else read_quantity(body.quantity),
                 read_date(body.delivery_date),
             )
         except ApprovalRefused:

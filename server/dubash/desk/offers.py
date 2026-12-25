@@ -9,6 +9,7 @@ from ..clock import now, spoken_date, to_text
 from ..db import new_id
 from ..money import format_rupees, rupees_to_paise
 from ..numbers import with_digits
+from .jobs import BUY, Job, job_of
 from .rules import (
     MAX_REPEATS,
     Limits,
@@ -70,8 +71,8 @@ FOR_ONE = re.compile(
 
 # Words about a day. Without them, the user's own date must not be saved as the supplier's.
 ABOUT_A_DAY = re.compile(
-    r"\b(?:by|until|till|deliver\w*|within|days?|weeks?|tomorrow|today|tak|din|hafte|kal)\b"
-    r"|तक|डिलीवर|डिलिवर|पहुँच|पहुंच|भेज|दिन|हफ|कल|परसों|आज",
+    r"\b(?:by|until|till|deliver\w*|within|days?|weeks?|tomorrow|today|come|coming|visit|tak|din|hafte|kal)\b"
+    r"|तक|डिलीवर|डिलिवर|पहुँच|पहुंच|भेज|दिन|हफ|कल|परसों|आज|आऊँ|आऊं|आएँ|आएं|आ जा",
     re.IGNORECASE,
 )
 
@@ -261,59 +262,68 @@ def _terms(offer: Offer) -> tuple[int | None, int | None, date | None]:
     return offer.price_paise, offer.quantity, offer.delivery_date
 
 
-def _ask_lower(limits: Limits, offer: Offer, asks: int, item: str) -> str:
+def _ask_lower(limits: Limits, offer: Offer, asks: int, item: str, job: Job) -> str:
     """Each request has a new, honest reason."""
     counter = counter_price(offer.price_paise, asks)
     calm = " Do not thank them for the price, repeat it back or accept it."
     if counter is None:
-        return "Ask kindly what their very last price is for this order." + calm
-    price = f"{format_rupees(counter)} rupees for each piece"
+        return (
+            f"Ask kindly what their very last price is for this {'order' if job is BUY else 'job'}."
+            + calm
+        )
+    price = f"{format_rupees(counter)} rupees {job.each}"
     if asks == 0:
         return (
-            f"Bargain. Say that this is a bit high for an order of {limits.quantity} {item},"
+            f"Bargain. Say that {job.first_reason.format(quantity=limits.quantity, item=item)},"
             f" and ask if {price} is possible." + calm
         )
-    return (
-        f"Keep bargaining. Say that all {limits.quantity} {item} are one single order,"
-        f" and ask if they can come to {price}." + calm
-    )
+    reason = job.second_reason.format(quantity=limits.quantity, item=item)
+    return f"Keep bargaining. Say that {reason}, and ask if they can come to {price}." + calm
 
 
 def _wording(
-    move: Move, limits: Limits, offer: Offer, rival_paise: int | None, item: str, asks: int
+    move: Move,
+    limits: Limits,
+    offer: Offer,
+    rival_paise: int | None,
+    item: str,
+    asks: int,
+    job: Job,
 ) -> str:
     """What the agent is told. It must never hint at the user's limit."""
     if move is Move.ASK_MISSING:
         missing = [
             name
             for name, value in (
-                ("what the price for one piece is", offer.price_paise),
+                (f"what {job.price_name} is", offer.price_paise),
                 (f"if they can supply all {limits.quantity} pieces", offer.quantity),
-                ("what the exact delivery date is", offer.delivery_date),
+                (job.ask_day, offer.delivery_date),
             )
             if value is None
         ]
         return f"Ask politely {' and '.join(missing)}." + STAY_OPEN
     if move is Move.REPEAT_BACK:
+        terms = job.repeat.format(
+            price=format_rupees(offer.price_paise),
+            quantity=offer.quantity,
+            item=item,
+            day=spoken_date(offer.delivery_date),
+        )
         return (
-            f"Repeat this back and ask if it is right: {format_rupees(offer.price_paise)} rupees"
-            f" for each piece, for an order of {offer.quantity} {item},"
-            f" by {spoken_date(offer.delivery_date)}."
+            f"Repeat this back and ask if it is right: {terms}."
             " They must clearly say yes. When they answer, call record_offer again."
         )
     if move is Move.ASK_TERMS:
-        return (
-            f"Ask politely if they can supply {limits.quantity} pieces"
-            f" by {spoken_date(limits.needed_by)}. Do not talk about the price now." + STAY_OPEN
-        )
+        can_do = job.can_do.format(quantity=limits.quantity, day=spoken_date(limits.needed_by))
+        return f"Ask politely if they {can_do}. Do not talk about the price now." + STAY_OPEN
     if move is Move.MENTION_RIVAL:
         return (
-            f"There is another offer at {format_rupees(rival_paise)} rupees for each piece."
+            f"There is another offer at {format_rupees(rival_paise)} rupees {job.each}."
             " Ask kindly if they can do better. Do not say who made it, and do not thank"
             " them for the price."
         )
     if move is Move.ASK_LOWER:
-        return _ask_lower(limits, offer, asks, item)
+        return _ask_lower(limits, offer, asks, item, job)
     if move is Move.HOLD:
         return (
             "Thank them, say you will tell the user and come back to them, and say goodbye."
@@ -392,6 +402,9 @@ def record_offer(
 ) -> DeskReply:
     """Call inside a transaction, so two suppliers cannot change the picture midway."""
     limits = load_limits(db, conversation["task_id"])
+    job = job_of(db, conversation["task_id"])
+    if job is not BUY:
+        heard = replace(heard, quantity=limits.quantity)
     heard = _only_what_was_said(heard, original_words, limits)
     if heard.quantity is not None and heard.quantity > limits.quantity:
         # "I have 200" means enough for this order. The repeat asks about the order itself.
@@ -403,12 +416,16 @@ def record_offer(
     talk, same_round = _talk_so_far(db, conversation, offer)
     if same_round:
         asks = talk.price_asks - 1
-        return DeskReply(Move.ASK_LOWER, _wording(Move.ASK_LOWER, limits, offer, None, item, asks))
+        return DeskReply(
+            Move.ASK_LOWER, _wording(Move.ASK_LOWER, limits, offer, None, item, asks, job)
+        )
     rival = best_rival_paise(db, conversation["task_id"], conversation["contact_id"], limits)
     move = next_move(limits, talk, offer, rival)
     if move is Move.DECLINE and _just_asked_terms(db, conversation):
         # The same sentence again. They have not answered yet.
-        return DeskReply(Move.ASK_TERMS, _wording(Move.ASK_TERMS, limits, offer, None, item, 0))
+        return DeskReply(
+            Move.ASK_TERMS, _wording(Move.ASK_TERMS, limits, offer, None, item, 0, job)
+        )
     if move is Move.REPEAT_BACK:
         repeats = db.execute(
             "SELECT COUNT(*) FROM desk_moves WHERE offer_id = ? AND move = 'REPEAT_BACK'",
@@ -427,4 +444,4 @@ def record_offer(
         "INSERT INTO desk_moves VALUES (?, ?, ?, ?, ?, ?)",
         (new_id("move"), conversation["id"], offer_id, move.value, told, to_text(now())),
     )
-    return DeskReply(move, _wording(move, limits, offer, rival, item, talk.price_asks), told)
+    return DeskReply(move, _wording(move, limits, offer, rival, item, talk.price_asks, job), told)

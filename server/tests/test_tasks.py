@@ -12,7 +12,7 @@ from openpyxl import Workbook
 
 from dubash.clock import now, to_text
 from dubash.conversations.manager import ConversationManager
-from dubash.db import new_id
+from dubash.db import create_tables, new_id
 from dubash.main import create_app
 from dubash.memory import find_or_add, remember
 from dubash.money import with_commas
@@ -55,7 +55,7 @@ class Scripted:
 
     def answer(self, messages, **options):
         system = messages[0]["content"]
-        if system.startswith("Read a buying request"):
+        if system.startswith("Read a request"):
             return json.dumps(READ)
         return json.dumps({"say": "हाँ, सही है। यह आख़िरी दाम है।", "goodbye": False})
 
@@ -135,6 +135,43 @@ def test_from_request_to_agreed_deal(web, db):
     web.manager.wait(task)
     assert web.get(f"/api/tasks/{task}").json()["state"] == "Agreed"
     assert web.post(f"/api/offers/{offer}/approve").status_code == 409
+
+
+REPAIR = {
+    **{name: value for name, value in CARD.items() if name != "quantity"},
+    "job": "repair",
+    "item": "the repair of a ceiling fan",
+    "quantity": 7,
+    "shareable_facts": ["It turns slowly"],
+}
+
+
+def test_a_repair_is_one_job_with_a_visit(web, db):
+    task = start(web, REPAIR)
+    web.manager.wait(task)
+    shown = web.get(f"/api/tasks/{task}").json()
+    assert (shown["job"], shown["quantity"], shown["state"]) == (
+        "repair",
+        1,
+        "AwaitingDealApproval",
+    )
+    assert "₹680 for the whole job, with a visit on 30 December" in shown["report"]
+    assert "Nothing is booked yet" in shown["report"]
+    cards = [row[0] for row in db.execute("SELECT card_id FROM task_contacts ORDER BY position")]
+    assert cards == ["repair_1", "repair_2", "repair_3", "repair_4"]
+    offer = shown["good_offers"][0]
+    assert web.post(f"/api/offers/{offer}/approve", json={}).status_code == 200
+    web.manager.wait(task)
+    assert web.get(f"/api/tasks/{task}").json()["state"] == "Agreed"
+
+
+def test_old_databases_get_the_new_column(settings, db):
+    db.execute("DROP TABLE tasks")
+    db.execute("CREATE TABLE tasks (id TEXT PRIMARY KEY)")
+    db.execute("INSERT INTO tasks VALUES ('old')")
+    for _ in range(2):
+        create_tables(settings.database_path)
+    assert db.execute("SELECT job FROM tasks").fetchone()[0] == "buy"
 
 
 def test_changed_terms_return_to_the_user(web):

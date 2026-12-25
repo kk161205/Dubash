@@ -1,13 +1,13 @@
 [
   {
     "name": "record_offer",
-    "description": "Save the supplier's offer. Call it each time you hear a price, a quantity, a delivery date or a change, and again after they answer your repeat. The reply tells you what to do next.",
+    "description": "Save the supplier's offer. Call it each time you hear a price, a quantity, a day or a change, and again after they answer your repeat. The reply tells you what to do next.",
     "parameters": {
       "type": "object",
       "properties": {
-        "price_rupees": { "type": "number", "description": "Price for one piece in whole rupees, such as 720. Send 0 if they have not said it." },
-        "quantity": { "type": "integer", "description": "Pieces the supplier said they can supply. Send 0 if they have not said it." },
-        "delivery_date": { "type": "string", "description": "The delivery date the supplier said, as YYYY-MM-DD. Send \"\" if they have not said it." },
+        "price_rupees": { "type": "number", "description": "Price in whole rupees, such as 720: for one piece, or for the whole job if it is a repair. Send 0 if they have not said it." },
+        "quantity": { "type": "integer", "description": "Pieces the supplier said they can supply. Send 1 for a repair, and 0 if they have not said it." },
+        "delivery_date": { "type": "string", "description": "The delivery date or day of the visit that the supplier said, as YYYY-MM-DD. Send \"\" if they have not said it." },
         "confirmed": { "type": "boolean", "description": "True only after they clearly said yes to your repeat of these terms." },
         "final": { "type": "boolean", "description": "True only if they said it is their last price." },
         "original_words": { "type": "string", "description": "The supplier's latest words, exactly as they said them." }

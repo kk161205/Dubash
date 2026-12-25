@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import json
 import sys
 from datetime import date, timedelta
 
@@ -20,15 +21,28 @@ from .voice_agents.session import VoiceNotSetUp, VoiceSession
 
 
 def make_example(db, card: RoleCard, today: date, session_type: str = "voice") -> str:
-    """The demo task: 50 chairs within a week, at most ₹700 each."""
+    """The demo task: 50 chairs within a week, at most ₹700 each, or the repair of a fan."""
+    repair = card.work == "repair"
+    item, quantity, facts = "chairs", 50, []
+    if repair:
+        item, quantity = "the repair of a ceiling fan", 1
+        facts = ["It makes a loud noise and turns slowly", "It is in a flat in Jaipur"]
     task, contact, conversation = new_id("task"), new_id("contact"), new_id("conv")
     moment = to_text(now())
     with transaction(db):
         db.execute(
             "INSERT INTO tasks (id, state, user_name, user_language, item, quantity, needed_by,"
-            " max_price_paise, created_at)"
-            " VALUES (?, 'Talking', 'Asha', 'Hindi', 'chairs', 50, ?, 70000, ?)",
-            (task, (today + timedelta(days=7)).isoformat(), moment),
+            " max_price_paise, shareable_facts, created_at, job)"
+            " VALUES (?, 'Talking', 'Asha', 'Hindi', ?, ?, ?, 70000, ?, ?, ?)",
+            (
+                task,
+                item,
+                quantity,
+                (today + timedelta(days=7)).isoformat(),
+                json.dumps(facts),
+                moment,
+                "repair" if repair else "buy",
+            ),
         )
         db.execute(
             "INSERT INTO contacts (id, name, preferred_language) VALUES (?, ?, ?)",

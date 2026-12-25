@@ -5,9 +5,9 @@
     "parameters": {
       "type": "object",
       "properties": {
-        "price_rupees": { "type": "number", "description": "Price for one piece in rupees." },
-        "quantity": { "type": "integer", "description": "Number of pieces." },
-        "delivery_date": { "type": "string", "description": "Delivery date as YYYY-MM-DD." }
+        "price_rupees": { "type": "number", "description": "Price in rupees: for one piece, or for the whole job if it is a repair." },
+        "quantity": { "type": "integer", "description": "Number of pieces, or 1 for a repair." },
+        "delivery_date": { "type": "string", "description": "Delivery date or day of the visit, as YYYY-MM-DD." }
       },
       "required": ["price_rupees", "quantity", "delivery_date"]
     }

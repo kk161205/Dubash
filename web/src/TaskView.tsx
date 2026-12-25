@@ -3,7 +3,7 @@ import { call, clock, day, read, rupees, type Conversation, type Task } from "./
 
 const HEADINGS: Record<string, string> = {
   AwaitingPlanApproval: "The plan is waiting for you",
-  Talking: "Dubash is talking to your suppliers",
+  Talking: "Dubash is talking to them",
   AwaitingDealApproval: "The offers are in. You decide.",
   NoGoodOffer: "No offer met your terms",
   Confirming: "Dubash is confirming the deal",
@@ -77,6 +77,11 @@ export function TaskView({ id, busy, run, leave }: Props) {
           .filter((c) => c.kind === "quote" && c.offer && c.supplier === confirmed?.supplier)
           .pop()
       : undefined;
+  const repair = task.job === "repair";
+  const terms = (price: number, date: string) =>
+    repair
+      ? `for the whole job, visit on ${day(date)}`
+      : `${rupees(price * task.quantity)} in all, by ${day(date)}`;
   const talks = [...task.conversations].sort((a, b) => a.kind.localeCompare(b.kind));
 
   return (
@@ -84,17 +89,17 @@ export function TaskView({ id, busy, run, leave }: Props) {
       <header className="state">
         <h2 aria-live="polite">{HEADINGS[task.state] ?? task.state}</h2>
         <p>
-          {task.quantity} {task.item} by {day(task.needed_by)}, at most{" "}
-          {rupees(task.max_price_paise)} each
+          {repair ? `${task.item}, visit` : `${task.quantity} ${task.item}`} by{" "}
+          {day(task.needed_by)}, at most {rupees(task.max_price_paise)} {repair ? "in all" : "each"}
         </p>
         {lost && <p role="alert">{lost}</p>}
       </header>
 
       {agreed?.offer && (
         <p className="agreed">
-          {agreed.supplier}: <strong>{rupees(agreed.offer.price_paise!)}</strong> each,{" "}
-          {rupees(agreed.offer.price_paise! * task.quantity)} in all, delivered by{" "}
-          {day(agreed.offer.delivery_date!)}
+          {agreed.supplier}: <strong>{rupees(agreed.offer.price_paise!)}</strong>
+          {repair ? " " : " each, "}
+          {terms(agreed.offer.price_paise!, agreed.offer.delivery_date!)}
         </p>
       )}
 
@@ -112,17 +117,14 @@ export function TaskView({ id, busy, run, leave }: Props) {
               <strong>{rupees(talk.offer!.price_paise!)}</strong>
               <span>
                 {talk.supplier}
-                <small>
-                  {rupees(talk.offer!.price_paise! * task.quantity)} in all, by{" "}
-                  {day(talk.offer!.delivery_date!)}
-                </small>
+                <small>{terms(talk.offer!.price_paise!, talk.offer!.delivery_date!)}</small>
               </span>
               <button
                 className={index ? "" : "main"}
                 disabled={busy}
                 onClick={() => act(`/offers/${talk.offer!.id}/approve`)}
               >
-                Approve this deal
+                {repair ? "Book this visit" : "Approve this deal"}
               </button>
             </li>
           ))}

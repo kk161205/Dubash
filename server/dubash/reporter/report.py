@@ -10,6 +10,7 @@ from typing import Any
 
 from ..clock import spoken_time
 from ..desk.follow_ups import next_call
+from ..desk.jobs import JOBS
 from ..desk.offers import best_offers, load_limits
 from ..money import with_commas
 
@@ -77,7 +78,7 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
         fact = {"name": row["name"], "result": OUTCOMES[row["outcome"]]}
         if offer:
             fact |= {
-                "price": f"₹{with_commas(offer['price_paise'])} for each piece",
+                "price": f"₹{with_commas(offer['price_paise'])} {JOBS[task['job']].each}",
                 "delivery": spoken_day(offer["delivery_date"]),
             }
             if offer["price_paise"] > task["max_price_paise"]:
@@ -86,9 +87,11 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
         if not offer and (due := next_call(db, task_id, row["contact_id"])):
             fact[CALL_AGAIN] = spoken_time(due)
         suppliers.append(fact)
+    need = JOBS[task["job"]].need(task["quantity"], task["item"])
     facts: dict[str, Any] = {
-        "wanted": f"{task['quantity']} {task['item']} by {spoken_day(task['needed_by'])}",
-        "user's limit": f"₹{with_commas(task['max_price_paise'])} for each piece",
+        "job": task["job"],
+        "wanted": f"{need} by {spoken_day(task['needed_by'])}",
+        "user's limit": f"₹{with_commas(task['max_price_paise'])} {JOBS[task['job']].each}",
         "suppliers": suppliers,
         "best offer": None,
     }
@@ -155,6 +158,7 @@ def in_hindi(when: str) -> str:
 def _others(facts: dict[str, Any], language: str) -> str:
     """One short sentence for each supplier who did not make the best offer."""
     best = facts["best offer"]
+    by, until = ("for a visit on", "को आकर") if facts.get("job") == "repair" else ("by", "तक")
     lines = []
     for fact in facts["suppliers"]:
         name, price, time = fact["name"], fact.get("price"), fact.get(CALL_AGAIN)
@@ -166,7 +170,7 @@ def _others(facts: dict[str, Any], language: str) -> str:
             if price:
                 extra = ", जो आपकी सीमा से ज़्यादा है" if above else ""
                 lines.append(
-                    f"{name} ने {price} का दाम दिया, {in_hindi(fact['delivery'])} तक{extra}।"
+                    f"{name} ने {price} का दाम दिया, {in_hindi(fact['delivery'])} {until}{extra}।"
                 )
             elif fact["result"] == OUTCOMES["busy"]:
                 again = f" मैं {in_hindi(time)} फिर बात करूँगा।" if time else ""
@@ -175,7 +179,7 @@ def _others(facts: dict[str, Any], language: str) -> str:
                 lines.append(f"{name} से कोई दाम नहीं मिला।")
         elif price:
             extra = ", which is above your limit" if above else ""
-            lines.append(f"{name} offered {price} by {fact['delivery']}{extra}.")
+            lines.append(f"{name} offered {price} {by} {fact['delivery']}{extra}.")
         elif fact["result"] == OUTCOMES["busy"]:
             again = f" I will call again at {time}." if time else ""
             lines.append(f"{name} was busy.{again}")
@@ -190,6 +194,12 @@ def _first_and_last(facts: dict[str, Any], language: str) -> tuple[str, str]:
     if language == "Hindi":
         if not best:
             return "आपकी सीमा के अंदर कोई दाम नहीं मिला।", "आप क्या करना चाहेंगे?"
+        if facts.get("job") == "repair":
+            return (
+                f"सबसे अच्छा दाम {best['name']} का है: पूरे काम के {best['price']}, और"
+                f" {in_hindi(best['delivery'])} को आ जाएँगे।",
+                "अभी कुछ पक्का नहीं हुआ है। क्या मैं समय पक्का कर दूँ?",
+            )
         return (
             f"सबसे अच्छा दाम {best['name']} का है: एक का {best['price']}, कुल {best['total']}, "
             f"{in_hindi(best['delivery'])} तक।",
@@ -197,6 +207,12 @@ def _first_and_last(facts: dict[str, Any], language: str) -> tuple[str, str]:
         )
     if not best:
         return "No offer was within your limit.", "What would you like to do?"
+    if facts.get("job") == "repair":
+        return (
+            f"The best offer is from {best['name']}: {best['price']} for the whole job,"
+            f" with a visit on {best['delivery']}.",
+            "Nothing is booked yet. Shall I book it?",
+        )
     return (
         f"The best offer is from {best['name']}: {best['price']} each, {best['total']} in all,"
         f" by {best['delivery']}.",

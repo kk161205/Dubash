@@ -26,8 +26,8 @@ SWITCHED_TURNS = range(3, 6)
 
 PROMPT = """You are playing a person in a spoken conversation. Stay in character.
 {persona}
-You sell furniture. An assistant called Dubash is calling you about an order. Unless you are
-told otherwise here, talk only about the thing that Dubash wants to buy.
+{work} Unless you are told otherwise here,
+talk only about what Dubash is calling for.
 {directions}
 
 Speak {language} in this reply, the way people talk in a shop. One or two short sentences,
@@ -47,6 +47,15 @@ If Dubash names a price, do not repeat its number.
 You can supply any order of up to {quantity} pieces, delivered by {delivery}. Do not promise
 anything else. If Dubash repeats the order with the right price and date, begin with a clear
 yes. An order for fewer pieces is fine, so never correct the number."""
+REPAIR_PRICES = """Never write a price yourself, in digits or words. Write {{price}} where it goes.
+If Dubash names a price, do not repeat its number.
+{{price}} is always for the whole job, with your visit and the usual parts. You can come on
+{delivery}. Do not promise anything else. You do this kind of work, whatever is broken. If
+Dubash repeats the job with the right price and day, begin with a clear yes."""
+WORK = {
+    "goods": "You sell the kind of thing that Dubash asks for, and it is calling about an order.",
+    "repair": "You repair things in people's homes, and Dubash is calling about a job.",
+}
 WITHOUT_PRICES = "Never give a price, a quantity or a delivery date."
 
 # What the supplier does about its price in this reply. Code decides it before the model speaks.
@@ -59,13 +68,13 @@ EXACTLY = """
 That is NUMBER rupees now. If Dubash says NUMBER, the price is right. Write {price} for it."""
 COMES_DOWN = (
     """Dubash asked for a better price. After a little hesitation, you come down to {price}.
-Sound reluctant, in your own words, and give a short reason, such as the size of the order.
+Sound reluctant, in your own words, and give a short reason, such as wanting the work.
 Do not agree to any other price."""
     + EXACTLY
 )
 REFUSES = (
     """Dubash asked for a better price. Say no this time. Give one short reason of a real shop
-owner, such as the cost of the wood or your small profit, and stay at {price}. Do not say
+owner, such as your costs or your small profit, and stay at {price}. Do not say
 that it is your last price."""
     + EXACTLY
 )
@@ -82,11 +91,20 @@ CORRECTS = """You looked at the wrong rate before. Say sorry, and that the right
 You cannot go below it."""
 BACK = "You asked Dubash to wait and you are back now. Answer what it asked before that."
 
-PRICE_LINE = {"Hindi": "एक का दाम {price} है।", "English": "It is {price} for one piece."}
+PRICE_LINE = {
+    "goods": {"Hindi": "एक का दाम {price} है।", "English": "It is {price} for one piece."},
+    "repair": {"Hindi": "पूरे काम के {price} लगेंगे।", "English": "It is {price} for the whole job."},
+}
 # Said when the model gives nothing usable. It has every term, so the talk can move on.
 FALLBACK = {
-    "Hindi": "एक का दाम {{price}} है। {quantity} पीस {day} तक मिल जाएँगे।",
-    "English": "It is {{price}} for one piece. I can send {quantity} pieces by {day}.",
+    "goods": {
+        "Hindi": "एक का दाम {{price}} है। {quantity} पीस {day} तक मिल जाएँगे।",
+        "English": "It is {{price}} for one piece. I can send {quantity} pieces by {day}.",
+    },
+    "repair": {
+        "Hindi": "पूरे काम के {{price}} लगेंगे। मैं {day} को आ जाऊँगा।",
+        "English": "It is {{price}} for the whole job. I can come on {day}.",
+    },
 }
 NO_PRICE = {"Hindi": "अभी दाम की बात नहीं हो सकती।", "English": "I cannot talk about prices now."}
 FINAL = {"Hindi": "यह आख़िरी दाम है।", "English": "That is my final price."}
@@ -202,7 +220,7 @@ class SupplierBrain:
         self._fallback = NO_PRICE
         if card.delivery:
             day = card.delivery.date_from(today)
-            self._numbers = WITH_PRICES.format(
+            self._numbers = (REPAIR_PRICES if card.work == "repair" else WITH_PRICES).format(
                 quantity=card.delivery.quantity_available,
                 delivery=f"{day:%A} {day.day} {day:%B}",
             )
@@ -210,7 +228,7 @@ class SupplierBrain:
                 language: line.format(
                     quantity=card.delivery.quantity_available, day=f"{day.day} {day:%B}"
                 )
-                for language, line in FALLBACK.items()
+                for language, line in FALLBACK[card.work].items()
             }
 
     def already_offered(self, paise: int) -> None:
@@ -246,6 +264,7 @@ class SupplierBrain:
             directions.append("Mix common English words into your Hindi, in Latin letters.")
         return PROMPT.format(
             persona=self.card.persona,
+            work=WORK[self.card.work],
             directions="\n".join(directions),
             language=language,
             numbers=self._numbers,
@@ -449,7 +468,7 @@ class SupplierBrain:
         if self.prices is None:
             return say, None
         if must_say and "{price}" not in say:
-            say = f"{say} {PRICE_LINE[language]}"
+            say = f"{say} {PRICE_LINE[self.card.work][language]}"
         if "{price}" not in say:
             return say, None
         if self._vague_price:

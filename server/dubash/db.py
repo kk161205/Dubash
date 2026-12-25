@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     needed_by TEXT NOT NULL,
     max_price_paise INTEGER NOT NULL CHECK (max_price_paise > 0),
     shareable_facts TEXT NOT NULL DEFAULT '[]',
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    job TEXT NOT NULL DEFAULT 'buy' CHECK (job IN ('buy', 'repair'))
 );
 CREATE TABLE IF NOT EXISTS contacts (
     id TEXT PRIMARY KEY,
@@ -159,6 +160,9 @@ def create_tables(path: Path) -> None:
     try:
         db.execute("PRAGMA journal_mode = WAL")
         db.executescript(SCHEMA)
+        if "job" not in [column["name"] for column in db.execute("PRAGMA table_info(tasks)")]:
+            # A database from before 26 December. Every task was for buying something.
+            db.execute("ALTER TABLE tasks ADD COLUMN job TEXT NOT NULL DEFAULT 'buy'")
     finally:
         db.close()
 

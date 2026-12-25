@@ -7,7 +7,7 @@ from datetime import date
 import pytest
 
 from dubash.suppliers.brain import SupplierBrain, without_refused
-from dubash.suppliers.cards import CARDS, PriceBook, Pricing, load_card
+from dubash.suppliers.cards import CARDS, PriceBook, Pricing, fit_to_task, load_card
 
 SUPPLIER_2 = Pricing(
     opening=74000, floor=74000, floor_with_rival=65000, rival_must_be_below=74000, step=9000
@@ -287,3 +287,23 @@ def test_the_supplier_does_not_hang_up_on_a_question():
     talk = brain(thought("बाद में।", True), thought("ठीक है।", True), card="test_later")
     assert not talk.reply_to("मैं फिर कब कॉल करूँ?").goodbye
     assert talk.reply_to("जी, नमस्ते।").goodbye
+
+
+def test_practice_prices_fit_any_task():
+    card = load_card("supplier_1")
+    same = fit_to_task(card, 70000, 50, 7)
+    assert (same.pricing, same.delivery) == (card.pricing, card.delivery)
+    laptops = fit_to_task(card, 45_000_00, 5, 2)
+    assert laptops.pricing.floor < 45_000_00 < laptops.pricing.opening
+    assert laptops.pricing.opening % 500_00 == 0 and laptops.delivery.days == 2
+    pens = fit_to_task(card, 10_00, 500, 7)
+    assert pens.pricing.floor < 10_00 < pens.pricing.opening
+    assert pens.delivery.quantity_available >= 500
+
+
+def test_a_repairer_talks_about_a_job_not_pieces():
+    llm = FakeLLM(thought("जी, {price}"))
+    talk = SupplierBrain(load_card("repair_1"), llm, date(2026, 12, 25))
+    assert talk.reply_to("क्या दाम लगेगा?").price_paise == 78000
+    prompt = llm.prompts[0][0]["content"]
+    assert "for the whole job" in prompt and "27 December" in prompt and "piece" not in prompt

@@ -8,20 +8,25 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, Field, ValidationError
 
 from ..conversations.store import language_of
+from ..desk.jobs import Kind
 from ..money import format_rupees, rupees_to_paise
 from .days import day_within
 
-PROMPT = """Read a buying request and return its details as JSON.
+PROMPT = """Read a request for a chore and return its details as JSON.
 Today is {today}. The request may be in Hindi, English or both.
 
-item: what to buy, in English, without the quantity, price or date.
-quantity: the number of pieces, or null.
-needed_by: the last acceptable delivery date as YYYY-MM-DD, or null. "By Friday" means the
-next Friday after today.
+job: "repair" if something must be repaired, serviced, installed or cleaned by a person who
+comes to do it, such as an electrician or a plumber. Otherwise "buy".
+item: in English, without the quantity, price or date. For "buy", the thing to buy, such as
+"plastic chairs". For "repair", the work, such as "the repair of a ceiling fan".
+quantity: the number of pieces, or null. For "repair", always 1.
+needed_by: the last acceptable day for the delivery or the visit, as YYYY-MM-DD, or null.
+"By Friday" means the next Friday after today.
 max_price_rupees: the most the user will pay for ONE piece, or null. If the user gave only
-a total, use null.
+a total for several pieces, use null. For "repair", the most for the whole job.
 user_language: the main language of the request, "Hindi" or "English".
-shareable_facts: other useful facts for a supplier, in English, such as where to deliver.
+shareable_facts: other useful facts for a supplier, in English, such as where to deliver, or
+what is wrong with the thing to repair.
 Leave out who it is for. Never put a budget, a price or a limit here.
 
 Use null for anything that is not said. Never guess.
@@ -35,6 +40,7 @@ SCHEMA = {
         "schema": {
             "type": "object",
             "properties": {
+                "job": {"type": "string", "enum": ["buy", "repair"]},
                 "item": {"type": ["string", "null"]},
                 "quantity": {"type": ["integer", "null"]},
                 "needed_by": {"type": ["string", "null"]},
@@ -43,6 +49,7 @@ SCHEMA = {
                 "shareable_facts": {"type": "array", "items": {"type": "string"}},
             },
             "required": [
+                "job",
                 "item",
                 "quantity",
                 "needed_by",
@@ -61,6 +68,7 @@ class PlanFailed(Exception):
 
 
 class Read(BaseModel):
+    job: Kind = "buy"
     item: str | None = None
     quantity: int | None = None
     needed_by: date | None = None
@@ -70,6 +78,7 @@ class Read(BaseModel):
 
 
 class TaskCard(BaseModel):
+    job: Kind
     item: str | None
     quantity: int | None
     needed_by: date | None
@@ -108,11 +117,16 @@ def make_plan(llm: Thinker, words: str, today: date) -> TaskCard:
     needed_by = day_within(words, today) or read.needed_by
     values = {
         "item": (read.item or "").strip()[:100] or None,
-        "quantity": read.quantity if read.quantity and read.quantity > 0 else None,
+        "quantity": 1
+        if read.job == "repair"
+        else read.quantity
+        if read.quantity and read.quantity > 0
+        else None,
         "needed_by": needed_by if needed_by and needed_by >= today else None,
         "max_price_rupees": format_rupees(paise) if paise else None,
     }
     return TaskCard(
+        job=read.job,
         **values,
         # The words themselves show the language better than the model does.
         user_language=language_of(words),

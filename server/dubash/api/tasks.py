@@ -14,6 +14,7 @@ from ..conversations.manager import MAX_AT_ONCE, ConversationManager, NotPossibl
 from ..credits import SpendingRefused
 from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused
+from ..desk.jobs import Kind
 from ..desk.offers import best_offers, prices_given
 from ..memory import find_or_add
 from ..money import rupees_to_paise
@@ -29,6 +30,8 @@ router = APIRouter(prefix="/api", dependencies=[Depends(local_only)])
 REPORT_VOICES = {"Hindi": "simran_hi_assistant", "English": "simran_en_customer"}
 # A little sound before and after the words, so that they do not start or end sharply.
 PROOF_MARGIN_MS = 300
+# Who plays the people that Dubash talks to.
+CARDS: dict[str, str] = {"buy": "supplier", "repair": "repair"}
 MAX_AUDIO_BYTES = 5 * 1024 * 1024
 
 
@@ -57,6 +60,7 @@ class Supplier(BaseModel):
 class NewTask(BaseModel):
     user_name: str = Field(min_length=1, max_length=80)
     user_language: Literal["Hindi", "English"]
+    job: Kind = "buy"
     item: str = Field(min_length=1, max_length=100)
     quantity: int = Field(gt=0, le=1_000_000)
     needed_by: date
@@ -128,24 +132,27 @@ def create_task(task: NewTask, db: Database) -> dict[str, str]:
     task_id = new_id("task")
     with transaction(db):
         db.execute(
-            "INSERT INTO tasks VALUES (?, 'AwaitingPlanApproval', ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO tasks (id, state, user_name, user_language, item, quantity, needed_by,"
+            " max_price_paise, shareable_facts, created_at, job)"
+            " VALUES (?, 'AwaitingPlanApproval', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 task_id,
                 task.user_name,
                 task.user_language,
                 task.item,
-                task.quantity,
+                1 if task.job == "repair" else task.quantity,
                 task.needed_by.isoformat(),
                 limit,
                 json.dumps(task.shareable_facts),
                 to_text(now()),
+                task.job,
             ),
         )
         for position, supplier in enumerate(task.suppliers, start=1):
             contact = find_or_add(db, supplier.name.strip(), supplier.language)
             db.execute(
                 "INSERT INTO task_contacts VALUES (?, ?, ?, ?)",
-                (task_id, contact, position, f"supplier_{position}"),
+                (task_id, contact, position, f"{CARDS[task.job]}_{position}"),
             )
     return {"id": task_id}
 
@@ -199,6 +206,7 @@ def show_task(task_id: str, db: Database, manager: Manager) -> dict[str, Any]:
     return {
         "id": task_id,
         "state": task["state"],
+        "job": task["job"],
         "item": task["item"],
         "quantity": task["quantity"],
         "needed_by": task["needed_by"],

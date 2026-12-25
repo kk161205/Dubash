@@ -1,0 +1,18 @@
+id: repair_1
+display_name: Repairer 1
+persona: Friendly neighbourhood technician who likes a chat and is proud of careful work.
+work: repair
+languages:
+  start: Hindi
+  plan: switch_and_return
+voice:
+  model: bulbul:v4-flash
+  speaker: sumit_hi_conversational
+pricing:
+  opening: 78000
+  floor: 68000
+  step: 5000
+  refuses: [2]
+delivery:
+  days: 2
+  quantity_available: 1

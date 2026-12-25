@@ -1,21 +1,33 @@
 import { useEffect, useRef, useState } from "react";
-import { read, type Language, type Plan, type Supplier } from "./api";
+import { read, type Job, type Language, type Plan, type Supplier } from "./api";
 
 const MAX_SECONDS = 29;
 const MAX_SUPPLIERS = 4;
-const EXAMPLE: Supplier[] = ["Sharma Furniture", "City Chairs", "Gupta Traders", "Verma Stores"].map(
-  (name) => ({ name, language: "Hindi" }),
-);
+const people = (...names: string[]): Supplier[] =>
+  names.map((name) => ({ name, language: "Hindi" }));
+const PRACTICE: Record<Job, Supplier[]> = {
+  buy: people("Sharma Store", "City Traders", "Gupta Traders", "Verma Stores"),
+  repair: people("Raju Repairs", "HomeFix", "Khan Services", "Verma Works"),
+};
 
 const EXAMPLES = [
   {
-    name: "हिन्दी में",
+    name: "50 कुर्सियाँ",
     words:
       "मुझे एक हफ़्ते में 50 प्लास्टिक की कुर्सियाँ चाहिए, एक के 700 रुपये से ज़्यादा नहीं।",
   },
   {
-    name: "In English",
-    words: "I need 50 plastic chairs within a week, at most 700 rupees for each one.",
+    name: "Fan repair",
+    words:
+      "My ceiling fan makes a loud noise and turns slowly. Find someone to repair it within 3 days, for at most 700 rupees.",
+  },
+  {
+    name: "नल की मरम्मत",
+    words: "रसोई का नल टपक रहा है। दो दिन में कोई ठीक कर दे, 500 रुपये से ज़्यादा नहीं।",
+  },
+  {
+    name: "Office chairs",
+    words: "I need 12 office chairs within a week, at most 3500 rupees for each one.",
   },
 ];
 
@@ -24,11 +36,16 @@ type Props = { busy: boolean; run: (work: () => Promise<void>) => void; open: (i
 export function Request({ busy, run, open }: Props) {
   const [words, setWords] = useState("");
   const [plan, setPlan] = useState<Plan>();
-  const [suppliers, setSuppliers] = useState<Supplier[]>(EXAMPLE);
+  const [suppliers, setSuppliers] = useState<Supplier[]>(PRACTICE.buy);
   const [note, setNote] = useState("");
 
   const understand = () =>
-    run(async () => setPlan(await read<Plan>("/plan", { text: words })));
+    run(async () => {
+      const next = await read<Plan>("/plan", { text: words });
+      // Keep the names that the user typed or read from a file.
+      if (Object.values(PRACTICE).includes(suppliers)) setSuppliers(PRACTICE[next.job]);
+      setPlan(next);
+    });
 
   const useFile = (file: File) =>
     run(async () => {
@@ -46,7 +63,7 @@ export function Request({ busy, run, open }: Props) {
   return (
     <>
       <section className="ask">
-        <label htmlFor="words">What should Dubash get for you?</label>
+        <label htmlFor="words">What should Dubash do for you?</label>
         <textarea
           id="words"
           rows={3}
@@ -161,6 +178,7 @@ function PlanForm({
   start: (card: object) => void;
 }) {
   const [card, setCard] = useState({
+    job: plan.job,
     user_name: localStorage.getItem("name") ?? "",
     item: plan.item ?? "",
     quantity: plan.quantity?.toString() ?? "",
@@ -174,6 +192,7 @@ function PlanForm({
     onChange: (event: { target: { value: string } }) =>
       setCard({ ...card, [name]: event.target.value }),
   });
+  const repair = card.job === "repair";
   const change = (index: number, value: Partial<Supplier>) =>
     setSuppliers(suppliers.map((one, at) => (at === index ? { ...one, ...value } : one)));
 
@@ -186,7 +205,7 @@ function PlanForm({
         const { facts, ...rest } = card;
         start({
           ...rest,
-          quantity: Number(card.quantity),
+          quantity: repair ? 1 : Number(card.quantity),
           shareable_facts: facts.split("\n").map((fact) => fact.trim()).filter(Boolean),
           suppliers,
         });
@@ -199,19 +218,28 @@ function PlanForm({
           <input required maxLength={80} {...field("user_name")} />
         </label>
         <label>
-          What to buy
+          Kind of chore
+          <select {...field("job")}>
+            <option value="buy">Buy something</option>
+            <option value="repair">Get something repaired</option>
+          </select>
+        </label>
+        <label>
+          {repair ? "What needs to be done" : "What to buy"}
           <input required maxLength={100} {...field("item")} />
         </label>
+        {!repair && (
+          <label>
+            How many
+            <input required type="number" min={1} max={1000000} {...field("quantity")} />
+          </label>
+        )}
         <label>
-          How many
-          <input required type="number" min={1} max={1000000} {...field("quantity")} />
-        </label>
-        <label>
-          Needed by
+          {repair ? "Visit by" : "Needed by"}
           <input required type="date" {...field("needed_by")} />
         </label>
         <label className="private">
-          Most you will pay for one (₹)
+          {repair ? "Most you will pay in all (₹)" : "Most you will pay for one (₹)"}
           <input required inputMode="decimal" {...field("max_price_rupees")} />
           <small>Private. Dubash's voice never learns it, so it cannot slip out.</small>
         </label>
@@ -223,14 +251,15 @@ function PlanForm({
           </select>
         </label>
         <label className="wide">
-          What suppliers may know (one fact on each line)
+          What they may know (one fact on each line)
           <textarea rows={2} {...field("facts")} />
         </label>
       </div>
 
-      <h3>Suppliers</h3>
+      <h3>{repair ? "Who to ask" : "Suppliers"}</h3>
       <p className="quiet">
-        These are practice suppliers. Each name is played by an AI, and nobody is phoned.
+        These are for practice. Each name is played by an AI with prices near yours, and nobody is
+        phoned.
       </p>
       <ol className="suppliers">
         {suppliers.map((supplier, index) => (
@@ -293,7 +322,7 @@ function PlanForm({
         <button className="main" disabled={busy}>
           Approve and start talking
         </button>
-        <span className="quiet">Dubash only asks for prices now. You decide on the deal later.</span>
+        <span className="quiet">Dubash only asks for prices now. {repair ? "Nothing is booked until you say yes." : "You decide on the deal later."}</span>
       </div>
     </form>
   );

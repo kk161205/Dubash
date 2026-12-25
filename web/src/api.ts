@@ -1,6 +1,8 @@
 export type Language = "Hindi" | "English";
+export type Job = "buy" | "repair";
 export type Supplier = { name: string; language: Language | null };
 export type Plan = {
+  job: Job;
   item: string | null;
   quantity: number | null;
   needed_by: string | null;
@@ -41,6 +43,7 @@ export type Conversation = {
 export type Task = {
   id: string;
   state: string;
+  job: Job;
   item: string;
   quantity: number;
   needed_by: string;
