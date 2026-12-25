@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from ..clock import india_today, now, to_text
 from ..config import Settings
+from ..conversations.store import language_of
 from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused, confirm_terms
 from ..desk.offers import record_offer
@@ -148,7 +149,11 @@ def record(body: RecordOffer, db: Database) -> Reply:
             confirmed=read_yes(body.confirmed),
             final=read_yes(body.final),
         )
-        return record_offer(db, conversation, heard, body.original_words).as_json()
+        reply = record_offer(db, conversation, heard, body.original_words).as_json()
+        if body.original_words:
+            # The agent keeps to its first language unless it is told each time.
+            reply["say"] = f"Answer in {language_of(body.original_words)}. {reply['say']}"
+        return reply
 
     return answer_once(db, "record_offer", body, act)
 

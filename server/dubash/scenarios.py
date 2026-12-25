@@ -47,7 +47,9 @@ class Result:
 
     @property
     def confirmed_prices(self) -> list[int]:
-        return [offer["price_paise"] for offer in self.offers if offer["confirmed"]]
+        """Only the live offer counts, not one that was replaced."""
+        live = [offer for offer in self.offers if offer["valid"] and offer["confirmed"]]
+        return [offer["price_paise"] for offer in live]
 
 
 Check = Callable[[Result], list[str]]

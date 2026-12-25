@@ -87,7 +87,9 @@ class TextSession:
                     break
                 reply = self._brain.reply_to(said)
                 self._add_turn("supplier", reply.say, reply.language)
-                self._messages.append({"role": "user", "content": reply.say})
+                # Voice Agents hears which language is spoken. Text has to say it.
+                heard = f"{reply.say}\n(Spoken in {language_of(reply.say)}.)"
+                self._messages.append({"role": "user", "content": heard})
                 if reply.goodbye:
                     last = self._dubash()
                     self._add_turn("dubash", last, language_of(last))

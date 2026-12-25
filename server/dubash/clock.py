@@ -25,8 +25,8 @@ def india_today() -> date:
 
 
 def spoken_date(day: date) -> str:
-    """The way a person says a date. Dubash must not read out 2027-01-01."""
-    return f"{day.day} {day:%B %Y}"
+    """The way a person says a date. Dubash must not read out 2027-01-01 or the year."""
+    return f"{day.day} {day:%B}"
 
 
 def hours_later(moment: datetime, hours: int) -> datetime:

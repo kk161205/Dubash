@@ -70,7 +70,7 @@ def build_confirm_brief(db: sqlite3.Connection, conversation_id: str) -> Confirm
         quantity=row["quantity"],
         price_rupees=format_rupees(row["price_paise"]),
         needed_by=spoken_date(date.fromisoformat(row["delivery_date"])),
-        today=spoken_date(india_today()),
+        today=f"{india_today():%A} {spoken_date(india_today())} {india_today().year}",
     )
 
 
@@ -95,7 +95,7 @@ def build_brief(db: sqlite3.Connection, conversation_id: str) -> AgentBrief:
         item=row["item"],
         quantity=row["quantity"],
         needed_by=spoken_date(date.fromisoformat(row["needed_by"])),
-        today=spoken_date(india_today()),
+        today=f"{india_today():%A} {spoken_date(india_today())} {india_today().year}",
         shareable_facts=facts,
         last_price_rupees=format_rupees(last) if last else "",
     )

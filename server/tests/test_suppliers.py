@@ -180,3 +180,11 @@ def test_roles_reach_the_prompt():
     talk = brain(thought("नहीं"), card="test_no_recording")
     talk.reply_to("This is recorded.")
     assert "do not agree to be recorded" in talk._llm.prompts[0][0]["content"]
+
+
+def test_supplier_knows_its_own_price_when_it_is_repeated():
+    talk = brain(thought("{price}"), thought("हाँ, ₹720 सही है। 200 तक दे सकता हूँ।"))
+    talk.reply_to("Price?")
+    reply = talk.reply_to("720 rupees, is that right?")
+    assert reply.say == "हाँ, ₹720 सही है। 200 तक दे सकता हूँ।"
+    assert "720 rupees now" in talk._llm.prompts[1][0]["content"]

@@ -47,9 +47,12 @@ FIRST_PRICE = (
     "Dubash does not know your price yet. If it asks, say {price} at once. Never refuse to"
     " give it, and never say that you will tell it later."
 )
-COMES_DOWN = "Dubash asked for a better price. You agree to come down to {price}. Say that."
-STAYS = "Dubash asked for a better price. You cannot go below {price}. Say that."
-SAME_PRICE = "Your price is still {price}. Say it only if Dubash asks. Do not change it."
+# Without the number, the supplier cannot tell that Dubash repeated it correctly.
+EXACTLY = """
+That is NUMBER rupees now. If Dubash says NUMBER, the price is right. Write {price} for it."""
+COMES_DOWN = "Dubash asked for a better price. You agree to come down to {price}. Say so." + EXACTLY
+STAYS = """Dubash asked for a better price. You cannot go below {price}. Say that.""" + EXACTLY
+SAME_PRICE = """Your price is still {price}. Say it only if Dubash asks.""" + EXACTLY
 
 PRICE_LINE = {"Hindi": "एक का दाम {price} है।", "English": "It is {price} for one piece."}
 # Said when the model gives nothing usable. It has every term, so the talk can move on.
@@ -199,6 +202,8 @@ class SupplierBrain:
         about_price = FIRST_PRICE
         if self._gave_price:
             about_price = {None: SAME_PRICE, True: COMES_DOWN, False: STAYS}[asked_less]
+        if self.prices:
+            about_price = about_price.replace("NUMBER", format_rupees(self.prices.current))
         thought = self._think(language, about_price)
         must_say = asked_less is not None or (
             not self._gave_price and bool(ASKS_PRICE.search(heard))
@@ -254,6 +259,7 @@ class SupplierBrain:
             except (json.JSONDecodeError, ValidationError):
                 logger.warning("The practice supplier's answer was not readable: %s", answer)
                 continue
+            thought.say = self._own_numbers(thought.say)
             if self._made_up_price(thought.say):
                 logger.warning("The practice supplier made up a price: %s", thought.say)
                 continue
@@ -272,7 +278,17 @@ class SupplierBrain:
     def _made_up_price(self, say: str) -> bool:
         if self.prices is None and "{price}" in say:
             return True
+        if self.card.delivery:
+            say = re.sub(rf"(?<![₹\d]){self.card.delivery.quantity_available}(?!\d)", "", say)
         return bool(PRICE_WORDS.search(NOT_PRICES.sub("", say)))
+
+    def _own_numbers(self, say: str) -> str:
+        """The supplier's real price, written as a number, is not made up."""
+        if self.prices is None:
+            return say
+        now = format_rupees(self.prices.current)
+        mine = rf"₹?\s?(?<!\d){now}(?!\d)(?:\s*(?:rupees|रुपये|रुपए))?"
+        return " ".join(re.sub(mine, " {price}", say).split())
 
     def _fill_price(
         self, say: str, language: str, must_say: bool, bargained: bool

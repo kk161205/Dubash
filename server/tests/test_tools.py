@@ -120,3 +120,12 @@ def test_an_offer_nobody_confirmed_is_not_an_offer(api, db, new_talk):
     api.post("/tools/record_offer", json=offer_body(talk))
     api.post("/tools/finish_conversation", json={"conversation_id": talk, "outcome": "offer"})
     assert db.execute("SELECT outcome FROM conversations").fetchone()[0] == "no_offer"
+
+
+@pytest.mark.parametrize(
+    ("words", "language"), [("It is 720 rupees.", "English"), ("720 रुपये लगेंगे", "Hindi")]
+)
+def test_the_reply_says_which_language_to_answer_in(api, new_talk, words, language):
+    body = offer_body(new_talk("Shop"), original_words=words)
+    said = api.post("/tools/record_offer", json=body).json()["say"]
+    assert said.startswith(f"Answer in {language}.")

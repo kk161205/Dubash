@@ -93,7 +93,7 @@ def test_known_terms_are_kept_and_the_real_price_wins(db, new_talk, say_offer):
     said = "50 pieces for 680 rupees"
     reply = say_offer(talk, 0, quantity=0, delivery_date="", original_words=said)
     assert reply["move"] == "REPEAT_BACK" and "680 rupees" in reply["say"]
-    assert "1 January 2027" in reply["say"]
+    assert "by 1 January." in reply["say"]
     prices = [row[0] for row in db.execute("SELECT price_paise FROM offers ORDER BY rowid")]
     assert prices == [72000, 68000]
 
