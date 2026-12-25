@@ -16,7 +16,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from ..clock import now, to_text
+from ..clock import india_today, now, to_text
 from ..config import Settings
 from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused, confirm_terms
@@ -85,8 +85,11 @@ def read_quantity(value: Any) -> int | None:
 
 
 def read_date(value: Any) -> date | None:
+    """People say "30 December", so the agent guesses the year. The next such day is meant."""
+    today = india_today()
     try:
-        return date.fromisoformat(str(value).strip())
+        said = date.fromisoformat(str(value).strip()).replace(year=today.year)
+        return said if said >= today else said.replace(year=today.year + 1)
     except ValueError:
         return None
 
@@ -190,17 +193,29 @@ def forget_conversation(
             audio.unlink(missing_ok=True)
 
 
+def has_deal(db: sqlite3.Connection, conversation: sqlite3.Row) -> bool:
+    """The agent may say that there is an offer. The database knows."""
+    if conversation["kind"] == "confirm":
+        query = "SELECT 1 FROM approvals WHERE id = ? AND result = 'MATCH'"
+        return db.execute(query, (conversation["approval_id"],)).fetchone() is not None
+    query = "SELECT 1 FROM offers WHERE conversation_id = ? AND valid = 1 AND confirmed = 1"
+    return db.execute(query, (conversation["id"],)).fetchone() is not None
+
+
 @router.post("/finish_conversation")
 def finish_conversation(body: FinishConversation, db: Database, config: Config) -> Reply:
     if body.outcome not in OUTCOMES:
         raise HTTPException(422, f"outcome must be one of: {', '.join(sorted(OUTCOMES))}.")
 
     def act(conversation: sqlite3.Row) -> Reply:
-        if body.outcome == "recording_refused":
+        outcome = body.outcome
+        if outcome == "recording_refused":
             forget_conversation(db, conversation, config)
+        if outcome == "offer" and not has_deal(db, conversation):
+            outcome = "no_offer"
         db.execute(
             "UPDATE conversations SET state = 'finished', outcome = ?, ended_at = ? WHERE id = ?",
-            (body.outcome, to_text(now()), conversation["id"]),
+            (outcome, to_text(now()), conversation["id"]),
         )
         # A confirming conversation that ended without an answer returns to the user.
         if conversation["kind"] == "confirm":

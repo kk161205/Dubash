@@ -106,3 +106,17 @@ def test_refused_recording_is_deleted(api, db, settings, new_talk, confirmed_off
         assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0  # noqa: S608
     row = db.execute("SELECT outcome, recording_path FROM conversations").fetchone()
     assert tuple(row) == ("recording_refused", None)
+
+
+@pytest.mark.parametrize("said", ["2025-12-30", "2026-12-30", "2027-12-30"])
+def test_the_year_comes_from_the_calendar(api, db, new_talk, said):
+    """The supplier says "30 December", so the agent has to guess the year."""
+    api.post("/tools/record_offer", json=offer_body(new_talk("Shop"), delivery_date=said))
+    assert db.execute("SELECT delivery_date FROM offers").fetchone()[0] == "2026-12-30"
+
+
+def test_an_offer_nobody_confirmed_is_not_an_offer(api, db, new_talk):
+    talk = new_talk("Shop")
+    api.post("/tools/record_offer", json=offer_body(talk))
+    api.post("/tools/finish_conversation", json={"conversation_id": talk, "outcome": "offer"})
+    assert db.execute("SELECT outcome FROM conversations").fetchone()[0] == "no_offer"

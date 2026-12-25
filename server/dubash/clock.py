@@ -20,6 +20,10 @@ def india_day_start(moment: datetime) -> datetime:
     return local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
 
 
+def india_today() -> date:
+    return now().astimezone(INDIA).date()
+
+
 def spoken_date(day: date) -> str:
     """The way a person says a date. Dubash must not read out 2027-01-01."""
     return f"{day.day} {day:%B %Y}"

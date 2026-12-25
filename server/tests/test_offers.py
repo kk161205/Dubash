@@ -37,7 +37,17 @@ def test_agent_cannot_skip_repeating_back(new_talk, say_offer):
 
 @pytest.mark.parametrize(
     "words",
-    ["जी, एक का दाम ₹720 है।", "It is ₹720 for one piece.", "नहीं, ये सही नहीं है", "Not right", None],
+    [
+        "जी, एक का दाम ₹720 है।",
+        "It is ₹720 for one piece.",
+        "नहीं, ये सही नहीं है",
+        "Not right",
+        "ठीक है, सोचकर बताता हूँ।",
+        "Yes, but by 2 January.",
+        "Is that right?",
+        "Nahi ji, do sau piece hain. Haan, yeh sahi hai.",
+        None,
+    ],
 )
 def test_repeating_the_price_is_not_a_yes(db, new_talk, say_offer, words):
     """From a real test: the agent claimed a yes and a last price that nobody had said."""
@@ -49,12 +59,32 @@ def test_repeating_the_price_is_not_a_yes(db, new_talk, say_offer, words):
 
 
 @pytest.mark.parametrize(
-    "words", ["Yes, that is correct.", "हाँ जी, इससे कम नहीं होगा", "ji haan sahi hai"]
+    "words",
+    [
+        "Yes, that is correct.",
+        "हाँ जी, इससे कम नहीं होगा",
+        "ji haan sahi hai",
+        "Haan ji, bilkul sahi hai. Isse zyada kuch promise nahi kar sakta.",
+    ],
 )
 def test_a_clear_yes_counts(new_talk, say_offer, words):
     talk = new_talk("Supplier 1")
     say_offer(talk, 680)
     assert say_offer(talk, 680, confirmed=True, original_words=words)["move"] == "ASK_LOWER"
+
+
+def test_without_a_yes_dubash_stops_asking(db, task, new_talk, say_offer):
+    talk = new_talk("Supplier 1")
+    moves = [say_offer(talk, 680, original_words="Hmm")["move"] for _ in range(4)]
+    assert moves == ["REPEAT_BACK"] * 3 + ["HOLD"]
+    assert best_offers(db, task) == []
+
+
+def test_the_words_of_the_yes_are_kept(db, new_talk, say_offer, confirmed_offer):
+    talk = new_talk("Supplier 1")
+    confirmed_offer(talk, 720)
+    say_offer(talk, 720, original_words="I cannot go lower.")
+    assert db.execute("SELECT original_words FROM offers").fetchone()[0].startswith("Yes")
 
 
 def test_known_terms_are_kept_and_the_real_price_wins(db, new_talk, say_offer):

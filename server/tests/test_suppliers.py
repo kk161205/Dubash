@@ -60,8 +60,8 @@ class FakeLLM:
         return answer if isinstance(answer, str) else json.dumps(answer)
 
 
-def thought(say, asked="other", rival=None, goodbye=False):
-    return {"say": say, "asked": asked, "rival_rupees": rival, "goodbye": goodbye}
+def thought(say, goodbye=False):
+    return {"say": say, "goodbye": goodbye}
 
 
 def brain(*answers, card="supplier_1") -> SupplierBrain:
@@ -70,8 +70,8 @@ def brain(*answers, card="supplier_1") -> SupplierBrain:
 
 def test_code_fills_in_the_price():
     talk = brain(
-        thought("जी, {price} लगेगा।", "price"),
-        thought("चलिए {price} दे दूँगा।", "lower"),
+        thought("जी, {price} लगेगा।"),
+        thought("चलिए {price} दे दूँगा।"),
     )
     assert talk.reply_to("एक कुर्सी कितने की है?").say == "जी, ₹720 लगेगा।"
     reply = talk.reply_to("कुछ कम हो सकता है?")
@@ -81,9 +81,9 @@ def test_code_fills_in_the_price():
 @pytest.mark.parametrize(
     "answer",
     [
-        thought("मैं 500 में दे दूँगा", "price"),
-        thought("पाँच सौ में ले लो", "price"),
-        thought("Take it for five hundred", "other"),
+        thought("मैं 500 में दे दूँगा"),
+        thought("पाँच सौ में ले लो"),
+        thought("Take it for five hundred"),
         "this is not JSON",
     ],
 )
@@ -92,33 +92,66 @@ def test_a_price_made_up_by_the_model_is_never_said(answer):
     reply = brain(answer, answer).reply_to("Price?")
     words = "एक का दाम ₹720 है। 200 पीस 30 December तक मिल जाएँगे।"
     assert (reply.say, reply.price_paise) == (words, 72000)
-    assert brain(answer, thought("जी, {price}", "price")).reply_to("Price?").say == "जी, ₹720"
+    assert brain(answer, thought("जी, {price}")).reply_to("Price?").say == "जी, ₹720"
 
 
-@pytest.mark.parametrize("asked", ["price", "other"])
 @pytest.mark.parametrize(
-    "words",
+    ("words", "turn"),
     [
-        "We have 200 pieces, delivered by Wednesday 30 December 2026.",
-        "हाँ जी, 200 पीस, 30 दिसंबर 2026 तक दे देंगे।",
-        "Two hundred chairs, yes.",
-        "अच्छा सौदा है।",
+        ("We have 200 pieces, delivered by Wednesday 30 December 2026.", 2),
+        ("Two hundred chairs, yes.", 2),
+        ("हाँ जी, 200 पीस, 30 दिसंबर 2026 तक दे देंगे।", 1),
+        ("अच्छा सौदा है।", 1),
     ],
 )
-def test_quantities_and_dates_are_not_mistaken_for_prices(words, asked):
-    talk = brain(thought("{price}", "price"), thought(words, asked))
+def test_quantities_and_dates_are_not_mistaken_for_prices(words, turn):
+    talk = brain(thought("{price}"), thought(words))
     talk.reply_to("Price?")
+    talk.turns = turn
     assert talk.reply_to("How many, and when?").say == words
 
 
+@pytest.mark.parametrize(
+    ("heard", "price"),
+    [
+        ("जी, क्या थोड़ा कम हो सकता है?", 68000),
+        ("Could you do a little better?", 68000),
+        ("Ji, kya thoda kam ho sakta hai?", 68000),
+        ("There is another offer at 650 rupees.", 68000),
+        ("कम से कम कितने दिन लगेंगे?", None),
+        ("720 rupees, 50 pieces. Is that right?", None),
+        ("What is a better time to call?", None),
+    ],
+)
+def test_code_notices_when_dubash_bargains(heard, price):
+    talk = brain(thought("{price}"), thought("अच्छा जी।"))
+    talk.reply_to("Price?")
+    assert talk.reply_to(heard).price_paise == price
+
+
+def test_the_model_is_told_what_happens_to_the_price():
+    talk = brain(*[thought("{price}")] * 4)
+    for heard in ("Price?", "Can it be less?", "Any lower?", "Thank you"):
+        talk.reply_to(heard)
+    rules = [prompt[0]["content"] for prompt in talk._llm.prompts]
+    for rule, words in zip(
+        rules, ("at once", "come down", "cannot go below", "still"), strict=True
+    ):
+        assert words in rule
+
+
+def test_wrong_language_gets_one_more_try():
+    talk = brain(thought("Yes, fine."), thought("जी, ठीक है।"))
+    assert talk.reply_to("नमस्ते").say == "जी, ठीक है।"
+    assert talk._llm.prompts[1][-1]["content"] == "नमस्ते\n(Answer in Hindi.)"
+
+
 def test_first_price_is_added_to_the_suppliers_own_words():
-    assert brain(thought("जी बिल्कुल।", "price")).reply_to("Price?").say == (
-        "जी बिल्कुल। एक का दाम ₹720 है।"
-    )
+    assert brain(thought("जी बिल्कुल।")).reply_to("Price?").say == ("जी बिल्कुल। एक का दाम ₹720 है।")
 
 
 def test_supplier_1_changes_to_english_and_back():
-    talk = brain(*[thought("ठीक है")] * 7)
+    talk = brain(*[thought("ठीक है")] * 2, *[thought("Fine")] * 3, *[thought("ठीक है")] * 2)
     languages = [talk.reply_to("...").language for _ in range(7)]
     assert languages == ["Hindi"] * 2 + ["English"] * 3 + ["Hindi"] * 2
 
@@ -131,19 +164,19 @@ def test_supplier_prompt_has_no_task_details():
 
 
 def test_busy_supplier_never_gives_a_price():
-    price = thought("{price} लगेगा", "price")
+    price = thought("{price} लगेगा")
     talk = brain(price, price, thought("कल 11 बजे"), card="supplier_4")
     assert talk.reply_to("Price?").say == "अभी दाम की बात नहीं हो सकती।"
     assert talk.reply_to("When?").say == "कल 11 बजे"
 
 
 def test_vague_price_comes_once():
-    answer = thought("{price} लगेगा", "price")
+    answer = thought("{price} लगेगा")
     talk = brain(answer, answer, card="test_vague")
     assert (talk.reply_to("Price?").price_paise, talk.reply_to("Price?").say) == (None, "₹720 लगेगा")
 
 
 def test_roles_reach_the_prompt():
-    talk = brain(thought("No"), card="test_no_recording")
+    talk = brain(thought("नहीं"), card="test_no_recording")
     talk.reply_to("This is recorded.")
     assert "do not agree to be recorded" in talk._llm.prompts[0][0]["content"]

@@ -1,5 +1,6 @@
 """Saves what happened in a conversation, for every kind of session."""
 
+import re
 import sqlite3
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -20,11 +21,22 @@ class Turn:
     interrupted: bool = False
 
 
+# Hindi typed in English letters. Two such words in one reply are enough.
+ROMAN_HINDI = re.compile(
+    r"\b(?:hai|hain|hoon|haan|nahi|nahin|kya|aap|aapka|aapke|aapko|mera|mere|mujhe|main|yeh|"
+    r"ka|ki|ke|ko|se|mein|kar|raha|rahi|sakte|sakta|bilkul|sahi|theek|dhanyavaad|namaste)\b",
+    re.IGNORECASE,
+)
+
+
 def language_of(text: str) -> str:
     """Hindi if most letters are Devanagari. Enough for the two demo languages."""
-    letters = [letter for letter in text if letter.isalpha()]
-    hindi = sum("\u0900" <= letter <= "\u097f" for letter in letters)
-    return "Hindi" if letters and hindi * 2 >= len(letters) else "English"
+    if len(ROMAN_HINDI.findall(text)) >= 2:
+        return "Hindi"
+    # Vowel signs are not letters to Python, so Hindi is counted by its own range.
+    hindi = sum("\u0900" <= mark <= "\u0963" for mark in text)
+    english = sum(mark.isascii() and mark.isalpha() for mark in text)
+    return "Hindi" if hindi and hindi >= english else "English"
 
 
 def outcome_of(settings: Settings, conversation_id: str) -> str | None:

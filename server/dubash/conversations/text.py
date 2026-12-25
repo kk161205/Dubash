@@ -73,7 +73,10 @@ class TextSession:
             db.close()
         self._messages = [
             {"role": "system", "content": agent_prompt(brief)},
-            {"role": "user", "content": "(The supplier has answered. Begin.)"},
+            {
+                "role": "user",
+                "content": f"(The supplier has answered. Begin in {brief.start_language}.)",
+            },
         ]
         ended_well = False
         try:
@@ -137,6 +140,8 @@ class TextSession:
                 self._messages.append(
                     {"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)}
                 )
+            if spoken and outcome_of(self._settings, self._id):
+                break  # The goodbye has been said.
         return " ".join(spoken) or "..."
 
     def _use_tool(self, name: str, arguments: str) -> dict[str, Any]:

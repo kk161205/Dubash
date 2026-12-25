@@ -7,7 +7,7 @@ from datetime import date, timedelta
 
 from sarvamai import SarvamAI
 
-from .clock import INDIA, now, to_text
+from .clock import india_today, now, to_text
 from .config import get_settings
 from .credits import CreditGuard, SpendingRefused
 from .db import connect, create_tables, new_id, transaction
@@ -70,7 +70,7 @@ def main() -> int:
     create_tables(settings.database_path)
     guard = CreditGuard(settings.database_path, settings)
     client = SarvamAI(api_subscription_key=settings.sarvam_api_key.get_secret_value())
-    today = now().astimezone(INDIA).date()
+    today = india_today()
     db = connect(settings.database_path)
     try:
         conversation = make_example(db, card, today)

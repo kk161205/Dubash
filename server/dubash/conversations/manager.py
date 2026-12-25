@@ -9,7 +9,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import date
 from typing import Protocol
 
-from ..clock import INDIA, now, to_text
+from ..clock import india_today, now, to_text
 from ..config import Settings
 from ..credits import CreditGuard, SpendingRefused
 from ..db import connect, new_id, transaction
@@ -50,7 +50,7 @@ class ConversationManager:
         speech: SarvamSpeech | None,
         *,
         head_start_seconds: float = HEAD_START_SECONDS,
-        today: Callable[[], date] = lambda: now().astimezone(INDIA).date(),
+        today: Callable[[], date] = india_today,
     ) -> None:
         self._settings = settings
         self._guard = guard

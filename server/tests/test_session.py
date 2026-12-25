@@ -118,7 +118,7 @@ def saved(db, talk):
 def test_a_conversation_is_held_and_saved(db, make, ready):
     live, speech, guard, talk = make(
         fake_agent(["Kya daam hai?", "Dhanyavaad"]),
-        thought("जी, {price}", "price"),
+        thought("जी, {price}"),
         thought("नमस्ते", goodbye=True),
     )
     asyncio.run(live.run())
@@ -222,7 +222,7 @@ def test_planned_interruption(db, make, monkeypatch):
     assert [message["content"] for message in history[-3:]] == [
         cut_off["heard_text"],
         cut_in["text"],
-        "Fifty pieces",
+        "Fifty pieces\n(Answer in Hindi.)",
     ]
 
 

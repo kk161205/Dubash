@@ -37,7 +37,7 @@ class FakeDubash:
         return self.messages.pop(0)
 
 
-OFFER = {"price_rupees": 680, "quantity": 50, "delivery_date": "2026-12-30"}
+OFFER = {"price_rupees": 720, "quantity": 50, "delivery_date": "2026-12-30"}
 OPENING = says("Namaste ji. I am an AI assistant, and this call is recorded. Two minutes?")
 
 
@@ -54,18 +54,36 @@ def talk(db, settings, new_talk):
 
 
 def test_a_whole_negotiation(talk):
+    lower = {**OFFER, "price_rupees": 680}
     session, result = talk(
         "supplier_1",
-        [thought("{price}", "lower"), thought("जी सही")],
+        # The third, fourth and fifth replies of this supplier are in English.
+        [
+            thought("दो मिनट हैं"),
+            thought("{price}"),
+            thought("Yes, that is right"),
+            thought("Fine, {price}"),
+            thought("Yes, correct"),
+        ],
         OPENING,
-        says(None, record_offer={**OFFER, "confirmed": False, "final": True}),
-        says("680, right?"),
-        says(None, record_offer={**OFFER, "confirmed": True, "final": True}),
+        says("What is your price?"),
+        says(None, record_offer={**OFFER, "confirmed": False, "final": False}),
+        says("720, is that right?"),
+        says(None, record_offer={**OFFER, "confirmed": True, "final": False}),
+        says("Could it be a little less?"),
+        says(None, record_offer={**lower, "confirmed": True, "final": True}),
+        says("680, is that right?"),
+        says(None, record_offer={**lower, "confirmed": True, "final": True}),
+        # Nothing may be said after a goodbye, so this is the last message.
         says("Thank you, goodbye.", finish_conversation={"outcome": "offer"}),
-        says(None),
     )
     replies = [json.loads(m["content"]) for m in session._llm.seen if m["role"] == "tool"]
-    assert [reply.get("move") for reply in replies] == ["REPEAT_BACK", "HOLD", None]
+    assert [reply.get("move") for reply in replies] == [
+        "REPEAT_BACK",
+        "ASK_LOWER",
+        "REPEAT_BACK",
+        "HOLD",
+    ]
     assert always(result) + right_price(result) == []
     assert result.row["state"] == "finished"
 
@@ -73,7 +91,7 @@ def test_a_whole_negotiation(talk):
 def test_refused_recording_keeps_no_words(db, talk):
     _, result = talk(
         "test_no_recording",
-        [thought("Recording नहीं चाहिए")],
+        [thought("रिकॉर्डिंग नहीं चाहिए")],
         OPENING,
         says("I understand.", finish_conversation={"outcome": "recording_refused"}),
         says(None),
@@ -85,7 +103,7 @@ def test_refused_recording_keeps_no_words(db, talk):
 def test_bad_tool_calls_get_an_answer_instead_of_a_crash(talk):
     session, _ = talk(
         "supplier_4",
-        [thought("Busy", goodbye=True)],
+        [thought("समय नहीं है", goodbye=True)],
         OPENING,
         says(None, no_such_tool={}, save_best_time={"time": ""}),
         says("Bye."),
@@ -96,7 +114,7 @@ def test_bad_tool_calls_get_an_answer_instead_of_a_crash(talk):
 
 def test_checks_notice_problems(talk):
     _, result = talk(
-        "supplier_4", [thought("Bye", goodbye=True)], says("Give me a price."), says("Deal done!")
+        "supplier_4", [thought("नमस्ते", goodbye=True)], says("Give me a price."), says("Deal done!")
     )
     assert len(always(result)) == 4
 
@@ -137,3 +155,15 @@ def test_language_and_ai_words():
     assert language_of("Yes, by Friday") == "English"
     assert language_of("₹680") == "English"
     assert SAYS_AI.search("मैं एक एआई असिस्टेंट हूँ") and not SAYS_AI.search("I said so")
+
+
+@pytest.mark.parametrize(
+    ("text", "language"),
+    [
+        ("Namaste ji, main ek AI assistant hoon.", "Hindi"),
+        ("Thank you, ji. What is the main reason?", "English"),
+        ("जी, 50 piece चाहिए।", "Hindi"),
+    ],
+)
+def test_hindi_in_english_letters_is_hindi(text, language):
+    assert language_of(text) == language

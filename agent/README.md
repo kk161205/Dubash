@@ -3,7 +3,7 @@
 Everything needed to create the agent. Nothing here is secret.
 
 1. Create an agent and paste [system_prompt.md](system_prompt.md) as its instructions.
-2. Add these variables, all text except `quantity`: `conversation_id`, `user_name`, `supplier_name`, `start_language`, `item`, `quantity`, `needed_by`, `shareable_facts`, `last_price_rupees`. Hide `conversation_id` from the model.
+2. Add these variables, all text except `quantity`: `conversation_id`, `user_name`, `supplier_name`, `start_language`, `item`, `quantity`, `needed_by`, `today`, `shareable_facts`, `last_price_rupees`. Hide `conversation_id` from the model.
 3. Use these settings: Hindi and English, language switching on, interruptions on, medium sound sensitivity, normal eagerness to respond, temperature 0.3 and no background sound.
 4. Add the HTTP tools below. Each is a `POST` to `PUBLIC_BASE_URL/tools/<name>` with the header `X-Dubash-Secret`.
 5. Commit the version, then put its number in `SARVAM_APP_VERSION`.

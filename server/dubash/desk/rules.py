@@ -6,6 +6,7 @@ from enum import StrEnum
 
 MAX_PRICE_ASKS = 2
 MAX_TERMS_ASKS = 1
+MAX_REPEATS = 3
 
 
 class Move(StrEnum):

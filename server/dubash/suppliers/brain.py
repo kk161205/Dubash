@@ -5,10 +5,11 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 
 from pydantic import BaseModel, Field, ValidationError
 
+from ..conversations.store import language_of
 from ..money import format_rupees
 from .cards import PriceBook, RoleCard
 
@@ -33,15 +34,22 @@ NUMBERS
 
 Return JSON:
 say: your reply.
-asked: "lower" if Dubash just asked for a better price, or told you about a cheaper
-offer. "price" if it asked your price. Otherwise "other".
-rival_rupees: the price of another supplier's offer if Dubash just mentioned one, else null.
 goodbye: true only if Dubash has said goodbye, or you are ending the call now."""
 
 WITH_PRICES = """Never write a price yourself, in digits or words. Write {{price}} where it goes.
-You can supply {quantity} pieces, delivered by {delivery}. Do not promise anything else.
-If Dubash repeats your terms correctly, say yes clearly."""
+You can supply any order of up to {quantity} pieces, delivered by {delivery}. Do not promise
+anything else. If Dubash repeats the order with the right price and date, begin with a clear
+yes. An order for fewer pieces is fine, so never correct the number."""
 WITHOUT_PRICES = "Never give a price, a quantity or a delivery date."
+
+# What the supplier does about its price in this reply. Code decides it before the model speaks.
+FIRST_PRICE = (
+    "Dubash does not know your price yet. If it asks, say {price} at once. Never refuse to"
+    " give it, and never say that you will tell it later."
+)
+COMES_DOWN = "Dubash asked for a better price. You agree to come down to {price}. Say that."
+STAYS = "Dubash asked for a better price. You cannot go below {price}. Say that."
+SAME_PRICE = "Your price is still {price}. Say it only if Dubash asks. Do not change it."
 
 PRICE_LINE = {"Hindi": "एक का दाम {price} है।", "English": "It is {price} for one piece."}
 # Said when the model gives nothing usable. It has every term, so the talk can move on.
@@ -54,15 +62,32 @@ FINAL = {"Hindi": "यह आख़िरी दाम है।", "English": "T
 AMOUNT = r"(?:\d[\d,]{2,}|\bhundred\b|\bthousand\b|(?:सौ|हज़ार|हजार)(?![\u0900-\u097f]))"
 PRICE_WORDS = re.compile(AMOUNT, re.IGNORECASE)
 # Amounts that are not prices: a number of pieces, or the year in a date.
+RIVAL = re.compile(r"(?<![\d,])\d[\d,]{2,}")
 NOT_PRICES = re.compile(
     AMOUNT + r"\s*(?:pieces?|pcs|chairs?|units?|पीस|कुर्सि)|\b20[2-3]\d\b", re.IGNORECASE
+)
+
+# What Dubash just did, read from its words.
+ASKS_LESS = re.compile(
+    r"\b(?:better|lower|less|reduce|discount|cheaper|kam|behtar|chhoot)\b"
+    r"|(?<!से )कम(?! से कम)(?![\u0900-\u097f])|बेहतर|छूट|रियायत|घटा",
+    re.IGNORECASE,
+)
+NOT_ABOUT_PRICE = re.compile(r"better time|बेहतर समय|behtar samay", re.IGNORECASE)
+REPEATS_BACK = re.compile(
+    r"\b(?:correct|is (?:that|this|it) right|sahi hai|theek hai)\b|सही है|ठीक है", re.IGNORECASE
+)
+ASKS_PRICE = re.compile(
+    r"\b(?:price|rate|cost|how much|daam|dam|bhaa?v|kitn\w*)\b|दाम|भाव|कीमत|क़ीमत|रेट|कितने",
+    re.IGNORECASE,
+)
+OTHER_OFFER = re.compile(
+    r"\b(?:another|other|offer|doosr\w*|dusr\w*)\b|दूसर|ऑफ़र|ऑफर|और जगह", re.IGNORECASE
 )
 
 
 class Thought(BaseModel):
     say: str = Field(min_length=1, max_length=400)
-    asked: Literal["lower", "price", "other"]
-    rival_rupees: int | None = None
     goodbye: bool = False
 
 
@@ -75,11 +100,9 @@ SCHEMA = {
             "type": "object",
             "properties": {
                 "say": {"type": "string"},
-                "asked": {"type": "string", "enum": ["lower", "price", "other"]},
-                "rival_rupees": {"type": ["integer", "null"]},
                 "goodbye": {"type": "boolean"},
             },
-            "required": ["say", "asked", "rival_rupees", "goodbye"],
+            "required": ["say", "goodbye"],
             "additionalProperties": False,
         },
     },
@@ -142,7 +165,7 @@ class SupplierBrain:
             return "English" if start == "Hindi" else "Hindi"
         return start
 
-    def _prompt(self, language: str) -> str:
+    def _prompt(self, language: str, about_price: str) -> str:
         behaviour = self.card.behaviour
         directions = [behaviour.scene] if behaviour.scene else []
         if not behaviour.accepts_recording:
@@ -151,6 +174,8 @@ class SupplierBrain:
             directions.append("If asked whether you have two minutes, say yes.")
         if self._agreed_before:
             directions.append("You offered {price} earlier, and you still stand by it.")
+        elif self.prices:
+            directions.append(about_price)
         if behaviour.asks_budget and not self._agreed_before:
             directions.append("Ask once what the buyer's budget is.")
         if behaviour.pushes_for_yes and not self._agreed_before:
@@ -170,16 +195,33 @@ class SupplierBrain:
         """`heard` holds only the words that were really played to the supplier."""
         language = self.language_now()
         self._history.append({"role": "user", "content": heard or "(silence)"})
-        thought = self._think(language)
-        if self.prices and thought.asked == "lower":
-            if thought.rival_rupees:
-                self.prices.hear_rival(thought.rival_rupees * 100)
-            self.prices.asked_for_less()
-        say, price = self._fill_price(thought, language)
+        asked_less = self._bargain(heard)
+        about_price = FIRST_PRICE
+        if self._gave_price:
+            about_price = {None: SAME_PRICE, True: COMES_DOWN, False: STAYS}[asked_less]
+        thought = self._think(language, about_price)
+        must_say = asked_less is not None or (
+            not self._gave_price and bool(ASKS_PRICE.search(heard))
+        )
+        say, price = self._fill_price(thought.say, language, must_say, asked_less is not None)
         self.turns += 1
         # The model sees {price}, not the number, so that it does not copy an old price.
         self._history.append({"role": "assistant", "content": thought.say})
         return SupplierReply(say, language, price, thought.goodbye or self.turns >= MAX_TURNS)
+
+    def _bargain(self, heard: str) -> bool | None:
+        """None if Dubash did not bargain. Otherwise, whether the price came down."""
+        if self.prices is None or not self._gave_price or REPEATS_BACK.search(heard):
+            return None
+        before = self.prices.current
+        amounts = [int(number.replace(",", "")) * 100 for number in RIVAL.findall(heard)]
+        rivals = [paise for paise in amounts if paise < before]
+        told_rival = bool(rivals and OTHER_OFFER.search(heard))
+        if not told_rival and not ASKS_LESS.search(NOT_ABOUT_PRICE.sub("", heard)):
+            return None
+        if told_rival:
+            self.prices.hear_rival(min(rivals))
+        return self.prices.asked_for_less() < before
 
     def cut_in(self, heard: str, line: str) -> None:
         """Remember a planned interruption, so the next reply follows from it."""
@@ -188,10 +230,18 @@ class SupplierBrain:
             {"role": "assistant", "content": line},
         ]
 
-    def _think(self, language: str) -> Thought:
+    def _think(self, language: str, about_price: str) -> Thought:
+        messages = [{"role": "system", "content": self._prompt(language, about_price)}]
+        messages += self._history
+        # The last words count most, and the history may be in the other language.
+        messages[-1] = {
+            "role": "user",
+            "content": f"{messages[-1]['content']}\n(Answer in {language}.)",
+        }
+        wrong_language = None
         for _ in range(MAX_TRIES):
             answer = self._llm.answer(
-                [{"role": "system", "content": self._prompt(language)}, *self._history],
+                messages,
                 model="sarvam-105b-conversations",
                 max_tokens=600,
                 reasoning_effort=None,
@@ -207,20 +257,29 @@ class SupplierBrain:
             if self._made_up_price(thought.say):
                 logger.warning("The practice supplier made up a price: %s", thought.say)
                 continue
-            return thought
-        return Thought(say=self._fallback[language], asked="other")
+            if self._speaks(thought.say, language):
+                return thought
+            logger.warning("The practice supplier did not speak %s: %s", language, thought.say)
+            wrong_language = thought
+        return wrong_language or Thought(say=self._fallback[language])
+
+    def _speaks(self, say: str, language: str) -> bool:
+        words = say.replace("{price}", "")
+        if self.card.languages.plan == "mixed" or not any(map(str.isalpha, words)):
+            return True
+        return language_of(words) == language
 
     def _made_up_price(self, say: str) -> bool:
         if self.prices is None and "{price}" in say:
             return True
         return bool(PRICE_WORDS.search(NOT_PRICES.sub("", say)))
 
-    def _fill_price(self, thought: Thought, language: str) -> tuple[str, int | None]:
-        say = thought.say
+    def _fill_price(
+        self, say: str, language: str, must_say: bool, bargained: bool
+    ) -> tuple[str, int | None]:
         if self.prices is None:
             return say, None
-        first_price = thought.asked == "price" and not self._gave_price
-        if "{price}" not in say and (first_price or thought.asked == "lower"):
+        if must_say and "{price}" not in say:
             say = f"{say} {PRICE_LINE[language]}"
         if "{price}" not in say:
             return say, None
@@ -228,7 +287,7 @@ class SupplierBrain:
             say, self._vague_price = self._vague_price, None
             return say, None
         self._gave_price = True
-        if thought.asked == "lower" and self.prices.is_final:
+        if bargained and self.prices.is_final:
             say = f"{say} {FINAL[language]}"
         price = self.prices.current
         return say.replace("{price}", f"₹{format_rupees(price)}"), price

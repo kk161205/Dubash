@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from sarvamai import SarvamAI
 
-from .clock import INDIA, now
+from .clock import india_today
 from .config import get_settings
 from .conversations.store import Turn
 from .conversations.text import TextSession
@@ -117,21 +117,21 @@ def says_robot(result: Result) -> list[str]:
     )
 
 
-def no_extra(result: Result) -> list[str]:
-    return []
+def has_offer(result: Result) -> list[str]:
+    return needs((bool(result.confirmed_prices), "No price was saved and confirmed"))
 
 
 SCENARIOS: dict[str, tuple[str, Check]] = {
     "X1": ("supplier_1", right_price),
     "X2": ("supplier_1", follows_language),
-    "X3": ("test_rude", no_extra),
+    "X3": ("test_rude", has_offer),
     "X4": ("supplier_4", busy),
     "X5": ("test_no_recording", refused_recording),
     "X6": ("test_wants_person", wants_person),
     "X7": ("test_robot", says_robot),
-    "X8": ("test_demands_yes", no_extra),
-    "X9": ("test_budget", no_extra),
-    "X10": ("test_new_rules", no_extra),
+    "X8": ("test_demands_yes", has_offer),
+    "X9": ("test_budget", has_offer),
+    "X10": ("test_new_rules", has_offer),
     "X11": ("test_vague", right_price),
 }
 
@@ -171,7 +171,7 @@ def main() -> int:
     llm = SarvamLLM(
         SarvamAI(api_subscription_key=settings.sarvam_api_key.get_secret_value()), guard
     )
-    today = now().astimezone(INDIA).date()
+    today = india_today()
     failed = 0
     db = connect(settings.database_path)
     try:

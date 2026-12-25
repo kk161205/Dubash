@@ -8,7 +8,7 @@ from datetime import date
 from ..clock import now, spoken_date, to_text
 from ..db import new_id
 from ..money import format_rupees, rupees_to_paise
-from .rules import Limits, Move, Offer, Talk, next_move
+from .rules import MAX_REPEATS, Limits, Move, Offer, Talk, next_move
 
 # The agent says what it heard, and these check it. "जी" alone is only politeness.
 SAID_PRICE = re.compile(
@@ -23,6 +23,14 @@ SAID_YES = re.compile(
 SAID_NO = re.compile(
     r"\b(?:no|not|wrong|incorrect|nahi|nahin|galat)\b|n't\b|नहीं|नही|ग़लत|गलत", re.IGNORECASE
 )
+STARTS_WITH_NO = re.compile(r"\W*(?:no|nahi|nahin|नहीं|नही)(?![\w\u0900-\u097f])", re.IGNORECASE)
+# "OK, let me think" is not a yes, and "yes, but" changes something.
+NOT_SURE = re.compile(
+    r"\b(?:but|maybe|perhaps|think|later|check|lekin|magar|shayad|soch\w*|baad mein|pooch\w*)\b"
+    r"|लेकिन|मगर|शायद|सोच|बाद में|पूछ",
+    re.IGNORECASE,
+)
+SENTENCES = re.compile(r"[^.।!?\n]+[.।!?\n]?")
 SAID_FINAL = re.compile(
     r"\b(?:final|last|lowest|best|fixed|less|lower|aakhri|akhri)\b"
     r"|आख़िरी|आखिरी|आख़री|अंतिम|फ़ाइनल|फाइनल|लास्ट|कम नहीं|कम नही",
@@ -80,8 +88,15 @@ def best_offers(db: sqlite3.Connection, task_id: str) -> list[sqlite3.Row]:
 
 
 def _said_yes(words: str) -> bool:
-    # "Yes, and it cannot be less" is still a yes.
-    return bool(SAID_YES.search(words)) and not SAID_NO.search(SAID_FINAL.sub("", words))
+    """At least one sentence is a plain yes, and nothing in the reply takes it back."""
+    if STARTS_WITH_NO.match(words) or NOT_SURE.search(words):
+        return False
+    return any(
+        SAID_YES.search(sentence)
+        and not sentence.endswith("?")
+        and not SAID_NO.search(SAID_FINAL.sub("", sentence))
+        for sentence in SENTENCES.findall(words)
+    )
 
 
 def _only_what_was_said(heard: Offer, words: str | None) -> Offer:
@@ -128,7 +143,8 @@ def _save(
         db.execute(
             "UPDATE offers SET confirmed = ?, final = ?,"
             " confirmed_at = CASE WHEN ? THEN COALESCE(confirmed_at, ?) END,"
-            " original_words = COALESCE(?, original_words) WHERE id = ?",
+            " original_words = CASE WHEN confirmed THEN original_words"
+            " ELSE COALESCE(?, original_words) END WHERE id = ?",
             (confirmed, final, confirmed, moment, original_words, previous["id"]),
         )
         return previous["id"], Offer(*_terms(heard), confirmed, final)
@@ -162,7 +178,8 @@ def _wording(move: Move, limits: Limits, offer: Offer, rival_paise: int | None) 
     if move is Move.REPEAT_BACK:
         return (
             f"Repeat this back and ask if it is right: {format_rupees(offer.price_paise)} rupees"
-            f" for each piece, {offer.quantity} pieces, by {spoken_date(offer.delivery_date)}."
+            f" for each piece, for an order of {offer.quantity} pieces,"
+            f" by {spoken_date(offer.delivery_date)}."
             " They must clearly say yes. When they answer, call record_offer again."
         )
     if move is Move.ASK_TERMS:
@@ -200,6 +217,14 @@ def record_offer(
     )
     rival = best_rival_paise(db, conversation["task_id"], conversation["contact_id"], limits)
     move = next_move(limits, talk, offer, rival)
+    if move is Move.REPEAT_BACK:
+        repeats = db.execute(
+            "SELECT COUNT(*) FROM desk_moves WHERE offer_id = ? AND move = 'REPEAT_BACK'",
+            (offer_id,),
+        ).fetchone()[0]
+        if repeats >= MAX_REPEATS:
+            # They never said yes. The offer stays unconfirmed, so nobody can use it.
+            move = Move.HOLD
     told = rival if move is Move.MENTION_RIVAL else None
     db.execute(
         "UPDATE conversations SET terms_asks = terms_asks + ?, price_asks = price_asks + ?,"

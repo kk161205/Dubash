@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Resp
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ..clock import INDIA, now, to_text
+from ..clock import india_today, now, to_text
 from ..conversations.manager import MAX_AT_ONCE, ConversationManager, NotPossible
 from ..credits import SpendingRefused
 from ..db import new_id, transaction
@@ -108,7 +108,7 @@ def read_file(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
 @router.post("/plan")
 def plan(words: Words, state: Sarvam) -> TaskCard:
     try:
-        return make_plan(state.llm, words.text, now().astimezone(INDIA).date())
+        return make_plan(state.llm, words.text, india_today())
     except SpendingRefused as refused:
         raise HTTPException(402, str(refused)) from None
     except PlanFailed as failed:

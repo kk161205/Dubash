@@ -2,6 +2,7 @@ import json
 import socket
 import sqlite3
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from dubash.main import create_app
 SECRET = "test-secret"
 LIMIT_PAISE = 70000
 NEEDED_BY = "2027-01-01"
+TODAY = date(2026, 12, 25)
 
 
 @pytest.fixture(autouse=True)
@@ -34,6 +36,13 @@ def no_network(monkeypatch):
     monkeypatch.setattr(
         socket, "getaddrinfo", lambda *a, **k: pytest.fail(f"A free test looked up {a[0]}")
     )
+
+
+@pytest.fixture(autouse=True)
+def fixed_day(monkeypatch):
+    """The dates in these tests must not go out of date."""
+    for module in ("api.tools", "api.tasks", "desk.brief"):
+        monkeypatch.setattr(f"dubash.{module}.india_today", lambda: TODAY)
 
 
 @pytest.fixture

@@ -6,7 +6,7 @@ import sqlite3
 from dataclasses import asdict, dataclass
 from datetime import date
 
-from ..clock import spoken_date
+from ..clock import india_today, spoken_date
 from ..money import format_rupees, rupees_to_paise
 
 
@@ -25,6 +25,7 @@ class AgentBrief:
     item: str
     quantity: int
     needed_by: str
+    today: str
     shareable_facts: str
     last_price_rupees: str
 
@@ -44,6 +45,7 @@ class ConfirmBrief:
     quantity: int
     price_rupees: str
     needed_by: str
+    today: str
 
     def as_variables(self) -> dict[str, str | int]:
         return asdict(self)
@@ -68,6 +70,7 @@ def build_confirm_brief(db: sqlite3.Connection, conversation_id: str) -> Confirm
         quantity=row["quantity"],
         price_rupees=format_rupees(row["price_paise"]),
         needed_by=spoken_date(date.fromisoformat(row["delivery_date"])),
+        today=spoken_date(india_today()),
     )
 
 
@@ -92,6 +95,7 @@ def build_brief(db: sqlite3.Connection, conversation_id: str) -> AgentBrief:
         item=row["item"],
         quantity=row["quantity"],
         needed_by=spoken_date(date.fromisoformat(row["needed_by"])),
+        today=spoken_date(india_today()),
         shareable_facts=facts,
         last_price_rupees=format_rupees(last) if last else "",
     )
