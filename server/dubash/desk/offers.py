@@ -40,6 +40,12 @@ FLOOR = re.compile(
     r"\b(?:below|under|less than|lower than|beneath)\b|से (?:कम|नीचे)|\bse (?:kam|neeche)\b",
     re.IGNORECASE,
 )
+# "Shall I make it 700?" is an offer, but "650?" only repeats what Dubash said.
+SHALL_I = re.compile(
+    r"\b(?:shall|should|can) i\b|\b(?:kar|de) d(?:oo|u)n?\b|(?:कर|दे|लगा) दूँ|(?:कर|दे|लगा) दूं"
+    r"|चलेगा",
+    re.IGNORECASE,
+)
 SENTENCES = re.compile(r"[^.।!?\n]+[.।!?\n]?")
 # A comma inside 1,200 does not end a clause.
 CLAUSES = re.compile(r"(?:[^.।!?\n,]|(?<=\d),(?=\d))+[.।!?\n,]?")
@@ -123,7 +129,8 @@ def _amounts(words: str) -> tuple[set[int | None], set[int | None]]:
     for clause in CLAUSES.findall(words):
         amounts = {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(clause)}
         turned_down = SAID_NO.search(SAID_FINAL.sub("", clause)) and not FLOOR.search(clause)
-        no = clause.endswith("?") or turned_down
+        repeats = clause.endswith("?") and not SHALL_I.search(clause)
+        no = repeats or turned_down
         (refused if no else said).update(amounts)
     return said, refused
 

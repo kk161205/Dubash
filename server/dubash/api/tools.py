@@ -22,9 +22,10 @@ from ..config import Settings
 from ..conversations.store import language_of
 from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused, confirm_terms
-from ..desk.offers import record_offer
+from ..desk.offers import SENTENCES, record_offer
 from ..desk.rules import Move, Offer
 from ..money import rupees_to_paise
+from ..numbers import with_digits
 from .deps import Config, Database
 
 # Without a call length, only a request repeated this quickly counts as the same one.
@@ -175,7 +176,11 @@ def answer_first(say: object, words: str, user_name: str) -> object:
         first = "First say that you do not know the budget."
     elif WANTS_YES.search(words):
         first = f"First say that nothing is ordered yet, and {user_name} will decide."
-    elif "?" in words:
+    elif any(
+        # "Shall I make it 700?" is an offer. A yes to it would sound like a deal.
+        clause.endswith("?") and not re.search(r"₹|\d{3}", with_digits(clause))
+        for clause in SENTENCES.findall(words)
+    ):
         first = (
             "They asked something. Answer that first in a few words. If you were not told the"
             f" answer, say that you will ask {user_name}."

@@ -184,3 +184,10 @@ def test_a_hindi_line_is_given_only_for_hindi(api, new_talk):
     english = offer_body(new_talk("Shop 2"), original_words="It is ₹720 for one.")
     assert "उम्मीद" in api.post("/tools/record_offer", json=hindi).json()["say"]
     assert "उम्मीद" not in api.post("/tools/record_offer", json=english).json()["say"]
+
+
+@pytest.mark.parametrize("words", ["एक piece का ₹700 कर दूँ?", "Shall I make it seven hundred?"])
+def test_a_price_asked_as_a_question_is_only_an_offer(api, new_talk, words):
+    body = offer_body(new_talk("Shop"), price_rupees=700, original_words=words)
+    reply = api.post("/tools/record_offer", json=body).json()
+    assert reply["move"] == "ASK_LOWER" and "They asked something" not in reply["say"]
