@@ -203,3 +203,19 @@ def test_every_language_can_be_checked_with_sarvam():
         plan = {**READ, "needed_by": "2027-01-05", "user_language": language}
         model = SimpleNamespace(answer=lambda *a, plan=plan, **k: json.dumps(plan))
         assert wrong_in(make_plan(model, words, TODAY), language) == []
+
+
+@pytest.mark.parametrize(
+    ("words", "limit"),
+    [
+        ("पंखा दुरुस्त करून द्या, 700 रुपयांपेक्षा जास्त नको", "700"),
+        ("மின்விசிறியை சரி செய்யுங்கள், 1,200 ரூபாய்க்குள்", "1,200"),
+        ("Repair my fan. The last one took ₹500, now at most 700 rupees", None),
+        ("Repair my fan within 3 days", None),
+    ],
+)
+def test_the_limit_of_a_repair_is_found_even_if_the_model_misses_it(words, limit):
+    read = {**READ, "job": "repair", "max_price_rupees": None}
+    model = SimpleNamespace(answer=lambda *a, **k: json.dumps(read))
+    found = make_plan(model, words, TODAY).max_price_rupees
+    assert (found or "").replace(",", "") == (limit or "").replace(",", "")

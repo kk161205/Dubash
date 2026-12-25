@@ -1,0 +1,13 @@
+# The free website sleeps after 15 quiet minutes. This visits it, so that nobody has to wait.
+name: Keep the website awake
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  visit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: curl --silent --show-error --fail --retry 5 --retry-all-errors --max-time 90 https://dubash.onrender.com/api/health
