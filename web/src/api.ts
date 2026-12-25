@@ -1,4 +1,19 @@
 export type Language = "Hindi" | "English";
+// The user may write and hear any of these. Suppliers are spoken to in Hindi or English.
+export const USER_LANGUAGES = [
+  "Hindi",
+  "English",
+  "Bengali",
+  "Gujarati",
+  "Kannada",
+  "Malayalam",
+  "Marathi",
+  "Odia",
+  "Punjabi",
+  "Tamil",
+  "Telugu",
+] as const;
+export type UserLanguage = (typeof USER_LANGUAGES)[number];
 export type Job = "buy" | "repair";
 export type Supplier = { name: string; language: Language | null };
 export type Plan = {
@@ -7,7 +22,7 @@ export type Plan = {
   quantity: number | null;
   needed_by: string | null;
   max_price_rupees: string | null;
-  user_language: Language;
+  user_language: UserLanguage;
   shareable_facts: string[];
   missing: string[];
 };
@@ -51,12 +66,13 @@ export type Task = {
   // Hidden while someone plays the shopkeeper.
   max_price_paise: number | null;
   game: { cost_paise: number } | null;
-  user_language: Language;
+  user_language: UserLanguage;
   conversations: Conversation[];
   follow_ups: { supplier: string; due_at: string; state: "waiting" | "missed" }[];
   good_offers: string[];
   closest_offer: string | null;
   report: string | null;
+  report_language: string | null;
 };
 export type Status = {
   sarvam_key_set: boolean;

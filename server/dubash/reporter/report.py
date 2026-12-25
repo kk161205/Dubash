@@ -14,6 +14,7 @@ from ..desk.jobs import JOBS
 from ..desk.offers import best_offers, load_limits
 from ..money import with_commas
 
+WRITTEN_BY_CODE = ("Hindi", "English")
 CALL_AGAIN = "I will call them again on my own at"
 ABOVE_LIMIT = "gave an offer above the limit"
 OUTCOMES = {

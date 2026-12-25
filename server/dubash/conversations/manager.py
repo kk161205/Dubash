@@ -7,7 +7,7 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import date
-from typing import Protocol
+from typing import Any, Protocol
 
 from ..clock import india_today, now, to_text
 from ..config import Settings
@@ -18,11 +18,12 @@ from ..desk.follow_ups import due_follow_ups
 from ..desk.offers import best_offers
 from ..llm import SarvamLLM
 from ..memory import remember
-from ..reporter.report import gather_facts, write_report
+from ..reporter.report import WRITTEN_BY_CODE, gather_facts, write_report
 from ..speech import SarvamSpeech
 from ..suppliers.brain import SupplierBrain
 from ..suppliers.cards import RoleCard, fit_to_task, load_card
 from ..suppliers.person import PERSON, PersonBrain, PersonLeft
+from ..translate import SarvamTranslate
 from ..voice_agents.session import VoiceSession
 from .store import Turn
 from .text import TextSession
@@ -53,6 +54,7 @@ class ConversationManager:
         llm: SarvamLLM | None,
         speech: SarvamSpeech | None,
         *,
+        translator: SarvamTranslate | None = None,
         head_start_seconds: float = HEAD_START_SECONDS,
         today: Callable[[], date] = india_today,
     ) -> None:
@@ -60,6 +62,7 @@ class ConversationManager:
         self._guard = guard
         self._llm = llm
         self._speech = speech
+        self._translator = translator
         self._head_start = head_start_seconds
         self._today = today
         self._pool = ThreadPoolExecutor(MAX_AT_ONCE, thread_name_prefix="conversation")
@@ -212,22 +215,35 @@ class ConversationManager:
     def _finish_quotes(self, task_id: str) -> None:
         db = connect(self._settings.database_path)
         try:
+            task = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            if task["state"] != "Talking":
+                return
+            language, text = self._report(gather_facts(db, task_id), task["user_language"])
             with transaction(db):
+                # The user may have cancelled while the report was translated.
                 state = db.execute("SELECT state FROM tasks WHERE id = ?", (task_id,)).fetchone()
                 if state["state"] != "Talking":
                     return
                 self._decide_state(db, task_id)
-            facts = gather_facts(db, task_id)
-            language = db.execute(
-                "SELECT user_language FROM tasks WHERE id = ?", (task_id,)
-            ).fetchone()[0]
-            text = write_report(facts, language)
-            db.execute(
-                "INSERT OR REPLACE INTO reports VALUES (?, ?, ?, ?)",
-                (task_id, language, text, to_text(now())),
-            )
+                db.execute(
+                    "INSERT OR REPLACE INTO reports VALUES (?, ?, ?, ?)",
+                    (task_id, language, text, to_text(now())),
+                )
         finally:
             db.close()
+
+    def _report(self, facts: dict[str, Any], language: str) -> tuple[str, str]:
+        """Code writes Hindi and English. Other languages are translated, or stay English."""
+        if language in WRITTEN_BY_CODE:
+            return language, write_report(facts, language)
+        english = write_report(facts, "English")
+        if self._translator:
+            try:
+                return language, self._translator.from_english(english, language)
+            except Exception as problem:
+                # Anything that goes wrong here must not cost the user the report itself.
+                logger.warning("The report stays in English: %s", type(problem).__name__)
+        return "English", english
 
     @staticmethod
     def _decide_state(db: sqlite3.Connection, task_id: str) -> None:

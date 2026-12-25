@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Resp
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from .. import documents
 from ..clock import india_today, now, to_text
 from ..conversations.manager import MAX_AT_ONCE, ConversationManager, NotPossible
 from ..credits import SpendingRefused
@@ -17,19 +18,19 @@ from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused
 from ..desk.jobs import Kind
 from ..desk.offers import best_offers, prices_given
+from ..documents import DocumentProblem
+from ..languages import LANGUAGES, UserLanguage
 from ..memory import find_or_add
 from ..money import rupees_to_paise
 from ..planner.files import MAX_BYTES, FileProblem, read_suppliers
 from ..planner.plan import PlanFailed, TaskCard, make_plan, mentions_price
 from ..reporter.report import closest_offer
 from ..speech import MAX_LISTEN_SECONDS
-from ..suppliers.brain import LANGUAGE_CODES
 from ..suppliers.person import PERSON, ROUNDS, Round
 from .deps import Config, Database, local_only, manager, share_of
 
 router = APIRouter(prefix="/api", dependencies=[Depends(local_only)])
 
-REPORT_VOICES = {"Hindi": "simran_hi_assistant", "English": "simran_en_customer"}
 # A little sound before and after the words, so that they do not start or end sharply.
 PROOF_MARGIN_MS = 300
 # Who plays the people that Dubash talks to.
@@ -61,7 +62,7 @@ class Supplier(BaseModel):
 
 class NewTask(BaseModel):
     user_name: str = Field(min_length=1, max_length=80)
-    user_language: Literal["Hindi", "English"]
+    user_language: UserLanguage
     job: Kind = "buy"
     item: str = Field(min_length=1, max_length=100)
     quantity: int = Field(gt=0, le=1_000_000)
@@ -117,6 +118,21 @@ def plan(words: Words, state: Sarvam) -> TaskCard:
         raise HTTPException(402, str(refused)) from None
     except PlanFailed as failed:
         raise HTTPException(422, str(failed)) from None
+
+
+@router.post("/document", dependencies=[share_of("document")])
+def read_document(state: Sarvam, file: Annotated[UploadFile, File()]) -> TaskCard:
+    """A photo or PDF of a bill or quote becomes a plan to get the same thing for less.
+
+    The paper is read once and not kept.
+    """
+    try:
+        words = state.documents.read(file.file.read(documents.MAX_BYTES + 1))
+        return make_plan(state.llm, words, india_today(), paper=True)
+    except SpendingRefused as refused:
+        raise HTTPException(402, str(refused)) from None
+    except (DocumentProblem, PlanFailed) as problem:
+        raise HTTPException(422, str(problem)) from None
 
 
 @router.post("/tasks")
@@ -253,7 +269,9 @@ def show_task(task_id: str, db: Database, manager: Manager) -> dict[str, Any]:
         " WHERE task_id = ? AND state IN ('waiting', 'missed') ORDER BY due_at",
         (task_id,),
     ).fetchall()
-    report = db.execute("SELECT text FROM reports WHERE task_id = ?", (task_id,)).fetchone()
+    report = db.execute(
+        "SELECT text, language FROM reports WHERE task_id = ?", (task_id,)
+    ).fetchone()
     game = game_of(db, task)
     playing = game is not None and task["state"] == "Talking"
     return {
@@ -271,6 +289,7 @@ def show_task(task_id: str, db: Database, manager: Manager) -> dict[str, Any]:
         "good_offers": good,
         "closest_offer": closest["id"] if closest else None,
         "report": report["text"] if report else None,
+        "report_language": LANGUAGES[report["language"]].code if report else None,
     }
 
 
@@ -374,8 +393,8 @@ def speak_report(task_id: str, db: Database, config: Config, state: Sarvam) -> R
         try:
             sound = state.speech.speak(
                 row["text"],
-                language_code=LANGUAGE_CODES[row["language"]],
-                speaker=REPORT_VOICES[row["language"]],
+                language_code=LANGUAGES[row["language"]].code,
+                speaker=LANGUAGES[row["language"]].voice,
             )
         except SpendingRefused as refused:
             raise HTTPException(402, str(refused)) from None

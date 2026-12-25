@@ -111,7 +111,7 @@ export function TaskView({ id, busy, run, leave }: Props) {
 
       {task.report && ["AwaitingDealApproval", "NoGoodOffer"].includes(task.state) && (
         <section className="report">
-          <p lang={task.user_language === "Hindi" ? "hi" : "en"}>{task.report}</p>
+          <p lang={task.report_language ?? undefined}>{task.report}</p>
           <ReadAloud id={id} busy={busy} run={run} />
         </section>
       )}

@@ -21,11 +21,12 @@ from .credits import CreditGuard
 from .db import create_tables
 from .llm import SarvamLLM
 from .speech import SarvamSpeech
+from .translate import SarvamTranslate
 
 logger = logging.getLogger(__name__)
 
 # What one visitor may do in a day.
-A_DAY = {"plan": 10, "speech": 10, "talk": 3, "deal": 6, "report": 6, "game": 5}
+A_DAY = {"plan": 10, "speech": 10, "talk": 3, "deal": 6, "report": 6, "game": 5, "document": 3}
 # People who share an internet connection count together, but get more room.
 SAME_ADDRESS = 4
 MAX_VISITORS = 30
@@ -47,12 +48,14 @@ class Visitors:
         guard: CreditGuard,
         llm: SarvamLLM | None,
         speech: SarvamSpeech | None,
+        translator: SarvamTranslate | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._settings = settings
         self._guard = guard
         self._llm = llm
         self._speech = speech
+        self._translator = translator
         self._clock = clock
         self._lock = threading.Lock()
         self._visitors: dict[str, Visitor] = {}
@@ -69,7 +72,9 @@ class Visitors:
                     update={"data_dir": self._settings.data_path / "visitors" / name}
                 )
                 create_tables(settings.database_path)
-                manager = ConversationManager(settings, self._guard, self._llm, self._speech)
+                manager = ConversationManager(
+                    settings, self._guard, self._llm, self._speech, translator=self._translator
+                )
                 manager.watch()
                 visitor = self._visitors[name] = Visitor(settings, manager)
             visitor.seen = self._clock()

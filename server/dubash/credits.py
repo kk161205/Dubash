@@ -58,6 +58,16 @@ def saaras_paise(seconds: int) -> int:
     return _round_up(seconds * 49, 60)
 
 
+def translate_paise(characters: int) -> int:
+    """Sarvam Translate: ₹2 for 1,000 characters."""
+    return _round_up(characters * 200, 1000)
+
+
+def document_paise(pages: int) -> int:
+    """Document AI, Parse: ₹0.50 a page."""
+    return pages * 50
+
+
 def voice_agents_paise(seconds: int) -> int:
     """Voice Agents: ₹3.50 for each started minute."""
     return _round_up(seconds, 60) * 350

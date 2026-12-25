@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { read, type Job, type Language, type Plan, type Supplier } from "./api";
+import { read, USER_LANGUAGES, type Job, type Language, type Plan, type Supplier } from "./api";
 
 const MAX_SECONDS = 29;
 const MAX_SUPPLIERS = 4;
@@ -26,6 +26,11 @@ const EXAMPLES = [
     words: "रसोई का नल टपक रहा है। दो दिन में कोई ठीक कर दे, 500 रुपये से ज़्यादा नहीं।",
   },
   {
+    name: "50 நாற்காலிகள்",
+    words:
+      "எனக்கு ஒரு வாரத்திற்குள் 50 பிளாஸ்டிக் நாற்காலிகள் வேண்டும். ஒன்றுக்கு 700 ரூபாய்க்கு மேல் வேண்டாம்.",
+  },
+  {
     name: "Office chairs",
     words: "I need 12 office chairs within a week, at most 3500 rupees for each one.",
   },
@@ -38,13 +43,23 @@ export function Request({ busy, run, open }: Props) {
   const [plan, setPlan] = useState<Plan>();
   const [suppliers, setSuppliers] = useState<Supplier[]>(PRACTICE.buy);
   const [note, setNote] = useState("");
+  const [paper, setPaper] = useState("");
+
+  const show = (next: Plan, from = "") => {
+    // Keep the names that the user typed or read from a file.
+    if (Object.values(PRACTICE).includes(suppliers)) setSuppliers(PRACTICE[next.job]);
+    setPaper(from);
+    setPlan(next);
+  };
 
   const understand = () =>
+    run(async () => show(await read<Plan>("/plan", { text: words })));
+
+  const usePaper = (file: File) =>
     run(async () => {
-      const next = await read<Plan>("/plan", { text: words });
-      // Keep the names that the user typed or read from a file.
-      if (Object.values(PRACTICE).includes(suppliers)) setSuppliers(PRACTICE[next.job]);
-      setPlan(next);
+      const form = new FormData();
+      form.append("file", file);
+      show(await read<Plan>("/document", form), file.name);
     });
 
   const useFile = (file: File) =>
@@ -82,13 +97,40 @@ export function Request({ busy, run, open }: Props) {
               {example.name}
             </button>
           ))}
+          <button
+            disabled={busy}
+            onClick={async () => {
+              const reply = await fetch("/example-bill.png");
+              usePaper(new File([await reply.blob()], "example-bill.png"));
+            }}
+          >
+            An old bill
+          </button>
         </div>
         <div className="row">
           <Microphone busy={busy} run={run} heard={(text) => setWords(text)} />
+          <label className="file" aria-disabled={busy}>
+            Use a bill or quote
+            <input
+              type="file"
+              accept=".jpg,.jpeg,.png,.pdf"
+              disabled={busy}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) usePaper(file);
+              }}
+            />
+          </label>
           <button className="main" disabled={busy || !words.trim()} onClick={understand}>
             Make a plan
           </button>
         </div>
+        <p className="quiet">
+          Write or speak in Hindi, English, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia,
+          Punjabi, Tamil or Telugu. With a photo or PDF of a bill, Dubash looks for the same thing
+          for less.
+        </p>
       </section>
 
       {!plan && (
@@ -111,6 +153,7 @@ export function Request({ busy, run, open }: Props) {
           suppliers={suppliers}
           setSuppliers={setSuppliers}
           note={note}
+          paper={paper}
           useFile={useFile}
           busy={busy}
           start={(card) =>
@@ -181,6 +224,7 @@ function PlanForm({
   suppliers,
   setSuppliers,
   note,
+  paper,
   useFile,
   busy,
   start,
@@ -189,6 +233,7 @@ function PlanForm({
   suppliers: Supplier[];
   setSuppliers: (suppliers: Supplier[]) => void;
   note: string;
+  paper: string;
   useFile: (file: File) => void;
   busy: boolean;
   start: (card: object) => void;
@@ -228,6 +273,12 @@ function PlanForm({
       }}
     >
       <h2>Check the plan</h2>
+      {paper && (
+        <p>
+          Read from {paper}. The price on it is now the most you will pay. Fill in the day, and
+          lower the price if you like.
+        </p>
+      )}
       <div className="fields">
         <label>
           Your name
@@ -262,8 +313,9 @@ function PlanForm({
         <label>
           Report language
           <select {...field("user_language")}>
-            <option>Hindi</option>
-            <option>English</option>
+            {USER_LANGUAGES.map((name) => (
+              <option key={name}>{name}</option>
+            ))}
           </select>
         </label>
         <label className="wide">

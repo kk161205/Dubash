@@ -15,6 +15,8 @@ Built for the Sarvam Year-End Hackathon (25 to 30 December 2026), Stop Procrasti
 - Does two chores: buying something, and getting something repaired, with a visit booked.
 - Takes a spoken or typed task, such as "Use the supplier Excel and get me 50 chairs by Friday, at most ₹700 each."
 - Reads suppliers from an Excel or CSV file.
+- Lets you ask and read the report in 11 languages: Hindi, English, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil and Telugu. Suppliers are spoken to in Hindi or English.
+- Reads a photo or PDF of an old bill or a quote, and looks for the same thing for less. The paper is not kept.
 - Lets you be the shopkeeper: Dubash calls you, and you bargain against it by typing.
 - Holds conversations with up to four **dummy suppliers**. Each is a second AI with its own voice, mood and hidden lowest price.
 - Follows the other person from Hindi to English and back.
@@ -28,6 +30,8 @@ Built for the Sarvam Year-End Hackathon (25 to 30 December 2026), Stop Procrasti
 | --- | --- |
 | Voice Agents | Dubash's side of each live conversation |
 | Sarvam 105B | Plans the task, thinks for the dummy suppliers, and plays Dubash in text tests |
+| Document AI | Reading the photo or PDF of a bill or quote |
+| Sarvam Translate | The report in nine more languages. Code refuses a translation that changes a number |
 | Bulbul | The suppliers' voices and the spoken report |
 | Saaras | Turning the user's spoken task into text |
 
@@ -97,6 +101,8 @@ Create the agent as described in [agent/README.md](agent/README.md) and a key un
 Run `pytest` in `server/`. These tests are free: they block the network and never contact Sarvam.
 
 `python -m dubash.scenarios` holds text conversations with a real model and checks each one: a rude supplier, a busy one, one who refuses recording, one who demands a yes, and others. Each costs about half a rupee. Add names such as `X1 X4` to run only some.
+
+`python -m dubash.language_check` tries the user's side with Sarvam in all 11 languages, by speech: about ₹0.70 for each. Add names such as `Tamil Odia` to try only some, or `--bill ../web/public/example-bill.png` to read a bill.
 
 ## Spending limits
 
