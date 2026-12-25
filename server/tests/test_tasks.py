@@ -405,3 +405,34 @@ def test_a_voice_follow_up_is_missed_while_voice_is_off(web, db):
     )
     web.manager.follow_up()
     assert web.get(f"/api/tasks/{task}").json()["follow_ups"][0]["state"] == "missed"
+
+
+def test_the_moment_a_price_was_said_can_be_heard(web, db, settings):
+    task = start(web)
+    web.manager.wait(task)
+    talk = web.get(f"/api/tasks/{task}").json()["conversations"][0]
+    assert talk["offer"]["price_paise"] == 68000 and talk["proof"] is None
+
+    db.execute("DELETE FROM turns WHERE conversation_id = ?", (talk["id"],))
+    for speaker, words, begin in (
+        ("supplier", "एक का दाम ₹720 है।", 5000),
+        ("dubash", "₹680 हो पाएगा?", 9000),
+        ("supplier", "चलिए, छह सौ अस्सी रुपये, आख़िरी दाम।", 12000),
+        ("dubash", "तो ₹680, सही है?", 16000),
+        ("supplier", "हाँ जी, सही है।", 19000),
+    ):
+        db.execute(
+            "INSERT INTO turns (id, conversation_id, speaker, text, heard_text, start_ms, end_ms)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (new_id("turn"), talk["id"], speaker, words, words, begin, begin + 3000),
+        )
+    db.execute("UPDATE conversations SET recording_path = 'recordings/a.wav'")
+    proof = web.get(f"/api/tasks/{task}").json()["conversations"][0]["proof"]
+    assert (proof["from_seconds"], proof["to_seconds"]) == (11.7, 15.3)
+
+    sound = settings.data_path / "recordings" / "a.wav"
+    sound.parent.mkdir(exist_ok=True)
+    sound.write_bytes(b"0123456789")
+    part = web.get(f"/api/conversations/{talk['id']}/recording", headers={"Range": "bytes=2-4"})
+    # The browser jumps to the moment, so it must be able to ask for a part of the file.
+    assert (part.status_code, part.content) == (206, b"234")

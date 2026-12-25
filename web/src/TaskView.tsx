@@ -176,6 +176,26 @@ function ReadAloud({ id, busy, run }: Pick<Props, "id" | "busy" | "run">) {
   );
 }
 
+function Proof({ talk, proof }: { talk: Conversation; proof: NonNullable<Conversation["proof"]> }) {
+  const [played, setPlayed] = useState(0);
+  const price = rupees(talk.offer!.price_paise!);
+  return (
+    <div className="proof">
+      <button onClick={() => setPlayed(played + 1)}>
+        Hear {talk.supplier} say {price}
+      </button>
+      {played > 0 && (
+        <audio
+          key={played}
+          autoPlay
+          controls
+          src={`/api/conversations/${talk.id}/recording#t=${proof.from_seconds},${proof.to_seconds}`}
+        />
+      )}
+    </div>
+  );
+}
+
 function Talk({ talk }: { talk: Conversation }) {
   const words = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -225,6 +245,7 @@ function Talk({ talk }: { talk: Conversation }) {
       {talk.problem && <p role="alert">{talk.problem}</p>}
       {talk.best_time && <p>Better time to call: {talk.best_time}</p>}
       {talk.wants_person && <p>Wants a person: {talk.wants_person}</p>}
+      {talk.proof && <Proof talk={talk} proof={talk.proof} />}
       {talk.has_recording && (
         <audio controls preload="none" src={`/api/conversations/${talk.id}/recording`} />
       )}

@@ -14,7 +14,7 @@ from ..conversations.manager import MAX_AT_ONCE, ConversationManager, NotPossibl
 from ..credits import SpendingRefused
 from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused
-from ..desk.offers import best_offers
+from ..desk.offers import best_offers, prices_given
 from ..memory import find_or_add
 from ..money import rupees_to_paise
 from ..planner.files import MAX_BYTES, FileProblem, read_suppliers
@@ -27,6 +27,8 @@ from .deps import Config, Database, local_only
 router = APIRouter(prefix="/api", dependencies=[Depends(local_only)])
 
 REPORT_VOICES = {"Hindi": "simran_hi_assistant", "English": "simran_en_customer"}
+# A little sound before and after the words, so that they do not start or end sharply.
+PROOF_MARGIN_MS = 300
 MAX_AUDIO_BYTES = 5 * 1024 * 1024
 
 
@@ -214,6 +216,24 @@ def show_task(task_id: str, db: Database, manager: Manager) -> dict[str, Any]:
     }
 
 
+def proof_of(
+    db: sqlite3.Connection, conversation_id: str, price_paise: int
+) -> dict[str, Any] | None:
+    """The moment in the recording when the supplier last said this price itself."""
+    for turn in db.execute(
+        "SELECT heard_text, start_ms, end_ms FROM turns WHERE conversation_id = ?"
+        " AND speaker = 'supplier' AND start_ms IS NOT NULL ORDER BY start_ms DESC",
+        (conversation_id,),
+    ):
+        if price_paise in prices_given(turn["heard_text"] or ""):
+            return {
+                "words": turn["heard_text"],
+                "from_seconds": max(0, turn["start_ms"] - PROOF_MARGIN_MS) / 1000,
+                "to_seconds": (turn["end_ms"] + PROOF_MARGIN_MS) / 1000,
+            }
+    return None
+
+
 def show_conversation(
     db: sqlite3.Connection, manager: ConversationManager, row: sqlite3.Row
 ) -> dict[str, Any]:
@@ -244,6 +264,9 @@ def show_conversation(
         " FROM offers WHERE conversation_id = ? AND valid = 1",
         (row["id"],),
     ).fetchone()
+    proof = None
+    if offer and offer["confirmed"] and row["recording_path"]:
+        proof = proof_of(db, row["id"], offer["price_paise"])
     moves = db.execute(
         "SELECT move, rival_price_paise FROM desk_moves WHERE conversation_id = ?"
         " ORDER BY created_at",
@@ -261,6 +284,7 @@ def show_conversation(
         "best_time": row["best_time"] if row["outcome"] == "busy" else None,
         "wants_person": wants_person["reason"] if wants_person else None,
         "has_recording": row["recording_path"] is not None,
+        "proof": proof,
         "problem": manager.problems.get(row["id"]),
         "turns": said,
         "offer": dict(offer) if offer else None,

@@ -32,6 +32,7 @@ export type Conversation = {
   best_time: string | null;
   wants_person: string | null;
   has_recording: boolean;
+  proof: { words: string; from_seconds: number; to_seconds: number } | null;
   problem: string | null;
   turns: Turn[];
   offer: Offer | null;
