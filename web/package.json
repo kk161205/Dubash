@@ -9,6 +9,8 @@
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
+    "@fontsource/baloo-2": "6.0.0",
+    "@fontsource/mukta": "6.0.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

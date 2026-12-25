@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Stall } from "./Stall";
 import { read, USER_LANGUAGES, type Job, type Language, type Plan, type Supplier } from "./api";
 
 const MAX_SECONDS = 29;
@@ -13,8 +14,7 @@ const PRACTICE: Record<Job, Supplier[]> = {
 const EXAMPLES = [
   {
     name: "50 कुर्सियाँ",
-    words:
-      "मुझे एक हफ़्ते में 50 प्लास्टिक की कुर्सियाँ चाहिए, एक के 700 रुपये से ज़्यादा नहीं।",
+    words: "मुझे एक हफ़्ते में 50 प्लास्टिक की कुर्सियाँ चाहिए, एक के 700 रुपये से ज़्यादा नहीं।",
   },
   {
     name: "Fan repair",
@@ -36,9 +36,29 @@ const EXAMPLES = [
   },
 ];
 
-type Props = { busy: boolean; run: (work: () => Promise<void>) => void; open: (id: string) => void };
+const HOW = [
+  [
+    "Your limit stays secret",
+    "Dubash's voice never learns the most you will pay, so nobody can talk it out of it.",
+  ],
+  [
+    "Real offers do the pushing",
+    "When one supplier gives a good price, Dubash tells the others about it and asks for better.",
+  ],
+  [
+    "You make the deal",
+    "You see every word that was said. Nothing is bought or booked until you approve one exact offer.",
+  ],
+];
 
-export function Request({ busy, run, open }: Props) {
+type Props = {
+  publicDemo: boolean;
+  busy: boolean;
+  run: (work: () => Promise<void>) => void;
+  open: (id: string) => void;
+};
+
+export function Request({ publicDemo, busy, run, open }: Props) {
   const [words, setWords] = useState("");
   const [plan, setPlan] = useState<Plan>();
   const [suppliers, setSuppliers] = useState<Supplier[]>(PRACTICE.buy);
@@ -52,8 +72,7 @@ export function Request({ busy, run, open }: Props) {
     setPlan(next);
   };
 
-  const understand = () =>
-    run(async () => show(await read<Plan>("/plan", { text: words })));
+  const understand = () => run(async () => show(await read<Plan>("/plan", { text: words })));
 
   const usePaper = (file: File) =>
     run(async () => {
@@ -75,71 +94,95 @@ export function Request({ busy, run, open }: Props) {
       );
     });
 
-  const play = () =>
-    run(async () => open((await read<{ id: string }>("/game", {})).id));
+  const play = () => run(async () => open((await read<{ id: string }>("/game", {})).id));
 
   return (
     <>
-      <section className="ask">
-        <label htmlFor="words">What should Dubash do for you?</label>
-        <textarea
-          id="words"
-          rows={3}
-          value={words}
-          maxLength={2000}
-          placeholder="मुझे शुक्रवार तक 50 प्लास्टिक की कुर्सियाँ चाहिए, एक के 700 रुपये से ज़्यादा नहीं।"
-          onChange={(event) => setWords(event.target.value)}
-        />
-        <div className="row examples">
-          <span className="quiet">Try an example:</span>
-          {EXAMPLES.map((example) => (
-            <button key={example.name} disabled={busy} onClick={() => setWords(example.words)}>
-              {example.name}
-            </button>
-          ))}
-          <button
-            disabled={busy}
-            onClick={async () => {
-              const reply = await fetch("/example-bill.png");
-              usePaper(new File([await reply.blob()], "example-bill.png"));
-            }}
-          >
-            An old bill
-          </button>
-        </div>
-        <div className="row">
-          <Microphone busy={busy} run={run} heard={(text) => setWords(text)} />
-          <label className="file" aria-disabled={busy}>
-            Use a bill or quote
-            <input
-              type="file"
-              accept=".jpg,.jpeg,.png,.pdf"
-              disabled={busy}
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (file) usePaper(file);
-              }}
+      <section className="hero">
+        <h1>Say it once. Dubash gets you the better price.</h1>
+        <div>
+          <p>
+            It talks to four suppliers at the same time, bargains in Hindi and English, and brings
+            the offers back to you.
+            {publicDemo &&
+              " Free to try, without signing in. The suppliers here are AI, and nobody is phoned."}
+          </p>
+          <div className="ask">
+            <label htmlFor="words">What should Dubash do for you?</label>
+            <textarea
+              id="words"
+              rows={3}
+              value={words}
+              maxLength={2000}
+              placeholder="मुझे शुक्रवार तक 50 प्लास्टिक की कुर्सियाँ चाहिए, एक के 700 रुपये से ज़्यादा नहीं।"
+              onChange={(event) => setWords(event.target.value)}
             />
-          </label>
-          <button className="main" disabled={busy || !words.trim()} onClick={understand}>
-            Make a plan
-          </button>
+            <div className="row examples">
+              <span className="quiet">Try an example:</span>
+              {EXAMPLES.map((example) => (
+                <button key={example.name} disabled={busy} onClick={() => setWords(example.words)}>
+                  {example.name}
+                </button>
+              ))}
+              <button
+                disabled={busy}
+                onClick={async () => {
+                  const reply = await fetch("/example-bill.png");
+                  usePaper(new File([await reply.blob()], "example-bill.png"));
+                }}
+              >
+                An old bill
+              </button>
+            </div>
+            <div className="row">
+              <Microphone busy={busy} run={run} heard={(text) => setWords(text)} />
+              <label className="file" aria-disabled={busy}>
+                Use a bill or quote
+                <input
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.pdf"
+                  disabled={busy}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) usePaper(file);
+                  }}
+                />
+              </label>
+              <button className="main push" disabled={busy || !words.trim()} onClick={understand}>
+                Make a plan
+              </button>
+            </div>
+            <p className="quiet">
+              Ask in Hindi, English, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi,
+              Tamil or Telugu. From a photo of a bill, Dubash looks for the same thing for less.
+              {publicDemo && " Leave out private details, such as phone numbers."}
+            </p>
+          </div>
         </div>
-        <p className="quiet">
-          Write or speak in Hindi, English, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia,
-          Punjabi, Tamil or Telugu. With a photo or PDF of a bill, Dubash looks for the same thing
-          for less.
-        </p>
+        <Stall />
       </section>
 
       {!plan && (
+        <section className="how">
+          {HOW.map(([title, words]) => (
+            <div key={title}>
+              <h3>{title}</h3>
+              <p>{words}</p>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {!plan && (
         <section className="play">
-          <h2>Or be the shopkeeper</h2>
-          <p>
-            Dubash calls your shop to buy for someone else. Bargain in Hindi or English, and try to
-            get the highest price. At the end you see what the buyer would have paid.
-          </p>
+          <div>
+            <h2>Think you can out-bargain Dubash?</h2>
+            <p>
+              Be the shopkeeper. Dubash calls your shop to buy for someone else. Get the highest
+              price you can, in Hindi or English, then see what the buyer would have paid.
+            </p>
+          </div>
           <button disabled={busy} onClick={play}>
             Answer the call
           </button>
@@ -254,12 +297,17 @@ function PlanForm({
       setCard({ ...card, [name]: event.target.value }),
   });
   const repair = card.job === "repair";
+  const top = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    top.current?.scrollIntoView({ block: "start" });
+  }, []);
   const change = (index: number, value: Partial<Supplier>) =>
     setSuppliers(suppliers.map((one, at) => (at === index ? { ...one, ...value } : one)));
 
   return (
     <form
       className="plan"
+      ref={top}
       onSubmit={(event) => {
         event.preventDefault();
         localStorage.setItem("name", card.user_name);
@@ -267,7 +315,10 @@ function PlanForm({
         start({
           ...rest,
           quantity: repair ? 1 : Number(card.quantity),
-          shareable_facts: facts.split("\n").map((fact) => fact.trim()).filter(Boolean),
+          shareable_facts: facts
+            .split("\n")
+            .map((fact) => fact.trim())
+            .filter(Boolean),
           suppliers,
         });
       }}
@@ -305,11 +356,6 @@ function PlanForm({
           {repair ? "Visit by" : "Needed by"}
           <input required type="date" {...field("needed_by")} />
         </label>
-        <label className="private">
-          {repair ? "Most you will pay in all (₹)" : "Most you will pay for one (₹)"}
-          <input required inputMode="decimal" {...field("max_price_rupees")} />
-          <small>Private. Dubash's voice never learns it, so it cannot slip out.</small>
-        </label>
         <label>
           Report language
           <select {...field("user_language")}>
@@ -318,7 +364,12 @@ function PlanForm({
             ))}
           </select>
         </label>
-        <label className="wide">
+        <label className="private">
+          {repair ? "Most you will pay in all (₹)" : "Most you will pay for one (₹)"}
+          <input required inputMode="decimal" {...field("max_price_rupees")} />
+          <small>Private. Dubash's voice never learns it, so it cannot slip out.</small>
+        </label>
+        <label className="facts">
           What they may know (one fact on each line)
           <textarea rows={2} {...field("facts")} />
         </label>
@@ -390,7 +441,10 @@ function PlanForm({
         <button className="main" disabled={busy}>
           Approve and start talking
         </button>
-        <span className="quiet">Dubash only asks for prices now. {repair ? "Nothing is booked until you say yes." : "You decide on the deal later."}</span>
+        <span className="quiet">
+          Dubash only asks for prices now.{" "}
+          {repair ? "Nothing is booked until you say yes." : "You decide on the deal later."}
+        </span>
       </div>
     </form>
   );

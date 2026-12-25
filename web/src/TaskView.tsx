@@ -20,7 +20,12 @@ const ENDINGS: Record<string, string> = {
 };
 const RUNNING = ["Talking", "Confirming"];
 
-type Props = { id: string; busy: boolean; run: (work: () => Promise<void>) => void; leave: () => void };
+type Props = {
+  id: string;
+  busy: boolean;
+  run: (work: () => Promise<void>) => void;
+  leave: () => void;
+};
 
 export function TaskView({ id, busy, run, leave }: Props) {
   const [task, setTask] = useState<Task>();
@@ -37,10 +42,18 @@ export function TaskView({ id, busy, run, leave }: Props) {
         setTask(next);
         setLost("");
         // The report is written just after the talks end.
-        const waiting = !next.report && ["AwaitingDealApproval", "NoGoodOffer"].includes(next.state);
-        if (RUNNING.includes(next.state) || waiting || next.conversations.some((c) => c.state === "live"))
+        const waiting =
+          !next.report && ["AwaitingDealApproval", "NoGoodOffer"].includes(next.state);
+        if (
+          RUNNING.includes(next.state) ||
+          waiting ||
+          next.conversations.some((c) => c.state === "live")
+        )
           timer = window.setTimeout(look, 1000);
-        else if (["AwaitingDealApproval", "NoGoodOffer"].includes(next.state) && next.follow_ups.length)
+        else if (
+          ["AwaitingDealApproval", "NoGoodOffer"].includes(next.state) &&
+          next.follow_ups.length
+        )
           timer = window.setTimeout(look, 3000);
       } catch (problem) {
         if (stopped) return;
@@ -100,72 +113,73 @@ export function TaskView({ id, busy, run, leave }: Props) {
         </p>
         {lost && <p role="alert">{lost}</p>}
       </header>
-
-      {agreed?.offer && (
-        <p className="agreed">
-          {agreed.supplier}: <strong>{rupees(agreed.offer.price_paise!)}</strong>
-          {repair ? " " : " each, "}
-          {terms(agreed.offer.price_paise!, agreed.offer.delivery_date!)}
-        </p>
-      )}
-
-      {task.report && ["AwaitingDealApproval", "NoGoodOffer"].includes(task.state) && (
-        <section className="report">
-          <p lang={task.report_language ?? undefined}>{task.report}</p>
-          <ReadAloud id={id} busy={busy} run={run} />
-        </section>
-      )}
-
-      {task.state === "AwaitingDealApproval" && (
-        <ul className="offers">
-          {best.map((talk, index) => (
-            <li key={talk.id} className={index ? "" : "best"}>
-              <strong>{rupees(talk.offer!.price_paise!)}</strong>
-              <span>
-                {talk.supplier}
-                <small>{terms(talk.offer!.price_paise!, talk.offer!.delivery_date!)}</small>
-              </span>
-              <button
-                className={index ? "" : "main"}
-                disabled={busy}
-                onClick={() => act(`/offers/${talk.offer!.id}/approve`)}
-              >
-                {repair ? "Book this visit" : "Approve this deal"}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {task.state === "NoGoodOffer" && closest && (
-        <p>
-          The closest was {closest.supplier} at {rupees(closest.offer!.price_paise!)}, which is{" "}
-          {rupees(closest.offer!.price_paise! - limit)} above your limit. To accept
-          that price, start a new task with a higher limit.
-        </p>
-      )}
-
-      {!["Agreed", "Cancelled"].includes(task.state) &&
-        task.follow_ups.map((next) => (
-          <p key={next.supplier + next.due_at}>
-            {next.state === "waiting"
-              ? `Dubash will call ${next.supplier} again on its own: ${clock(next.due_at)}.`
-              : `Dubash missed the call to ${next.supplier} planned for ${clock(next.due_at)}. Voice was off or Dubash was not running.`}
+      <div className="body">
+        {agreed?.offer && (
+          <p className="agreed">
+            {agreed.supplier}: <strong>{rupees(agreed.offer.price_paise!)}</strong>
+            {repair ? " " : " each, "}
+            {terms(agreed.offer.price_paise!, agreed.offer.delivery_date!)}
           </p>
-        ))}
-
-      <div className="talks">
-        {talks.map((talk) => (
-          <Talk key={talk.id} talk={talk} limit={limit} />
-        ))}
-      </div>
-
-      <div className="row">
-        {!["Agreed", "Cancelled"].includes(task.state) && (
-          <button disabled={busy} onClick={() => act(`/tasks/${id}/cancel`)}>
-            Cancel this task
-          </button>
         )}
-        {!RUNNING.includes(task.state) && <button onClick={leave}>Start a new task</button>}
+
+        {task.report && ["AwaitingDealApproval", "NoGoodOffer"].includes(task.state) && (
+          <section className="report">
+            <p lang={task.report_language ?? undefined}>{task.report}</p>
+            <ReadAloud id={id} busy={busy} run={run} />
+          </section>
+        )}
+
+        {task.state === "AwaitingDealApproval" && (
+          <ul className="offers">
+            {best.map((talk, index) => (
+              <li key={talk.id} className={index ? "" : "best"}>
+                <strong>{rupees(talk.offer!.price_paise!)}</strong>
+                <span>
+                  {talk.supplier}
+                  <small>{terms(talk.offer!.price_paise!, talk.offer!.delivery_date!)}</small>
+                </span>
+                <button
+                  className={index ? "" : "main"}
+                  disabled={busy}
+                  onClick={() => act(`/offers/${talk.offer!.id}/approve`)}
+                >
+                  {repair ? "Book this visit" : "Approve this deal"}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {task.state === "NoGoodOffer" && closest && (
+          <p>
+            The closest was {closest.supplier} at {rupees(closest.offer!.price_paise!)}, which is{" "}
+            {rupees(closest.offer!.price_paise! - limit)} above your limit. To accept that price,
+            start a new task with a higher limit.
+          </p>
+        )}
+
+        {!["Agreed", "Cancelled"].includes(task.state) &&
+          task.follow_ups.map((next) => (
+            <p key={next.supplier + next.due_at}>
+              {next.state === "waiting"
+                ? `Dubash will call ${next.supplier} again on its own: ${clock(next.due_at)}.`
+                : `Dubash missed the call to ${next.supplier} planned for ${clock(next.due_at)}. Voice was off or Dubash was not running.`}
+            </p>
+          ))}
+
+        <div className="talks">
+          {talks.map((talk) => (
+            <Talk key={talk.id} talk={talk} limit={limit} />
+          ))}
+        </div>
+
+        <div className="row">
+          {!["Agreed", "Cancelled"].includes(task.state) && (
+            <button disabled={busy} onClick={() => act(`/tasks/${id}/cancel`)}>
+              Cancel this task
+            </button>
+          )}
+          {!RUNNING.includes(task.state) && <button onClick={leave}>Start a new task</button>}
+        </div>
       </div>
     </>
   );
@@ -179,7 +193,9 @@ function ReadAloud({ id, busy, run }: Pick<Props, "id" | "busy" | "run">) {
     <button
       disabled={busy}
       onClick={() =>
-        run(async () => setSound(URL.createObjectURL(await (await call(`/tasks/${id}/speak`, {})).blob())))
+        run(async () =>
+          setSound(URL.createObjectURL(await (await call(`/tasks/${id}/speak`, {})).blob())),
+        )
       }
     >
       Read it to me
@@ -242,7 +258,12 @@ function Talk({ talk, limit }: { talk: Conversation; limit: number }) {
           Told about another supplier's real offer of {rivals.map(rupees).join(", then ")}
         </p>
       )}
-      <div className="words" ref={words} tabIndex={0} aria-label={`Conversation with ${talk.supplier}`}>
+      <div
+        className="words"
+        ref={words}
+        tabIndex={0}
+        aria-label={`Conversation with ${talk.supplier}`}
+      >
         {talk.turns.map((turn, index) => {
           const before = talk.turns[index - 1]?.language;
           return (
@@ -251,7 +272,9 @@ function Talk({ talk, limit }: { talk: Conversation; limit: number }) {
                 <p className="switch">Now in {turn.language}</p>
               )}
               <p className={turn.speaker} lang={turn.language === "Hindi" ? "hi" : "en"}>
-                <span className="who">{turn.speaker === "dubash" ? "Dubash: " : `${talk.supplier}: `}</span>
+                <span className="who">
+                  {turn.speaker === "dubash" ? "Dubash: " : `${talk.supplier}: `}
+                </span>
                 {turn.heard_text}
                 {!!turn.interrupted && <em> (cut off)</em>}
               </p>
