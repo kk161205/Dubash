@@ -130,3 +130,18 @@ def test_the_website_finds_suppliers(web):
     web.app.state.search = Down()
     reply = web.post("/api/suppliers", json=wanted)
     assert reply.status_code == 502 and "did not work" in reply.json()["detail"]
+
+
+def test_a_directory_is_not_a_supplier():
+    page = Page("https://www.dial4trade.com/x", "Dial4Trade", "Dial4Trade. Call 98290-12345.")
+    llm = Reads(said(1, "Dial4Trade"))
+    assert find_suppliers(Pages(page), llm, "plastic chairs", "Jaipur") == []
+
+
+def test_the_whole_town_is_searched_when_an_area_has_few():
+    llm = Reads(said(1, "Sharma Furniture"))
+    search = Pages(PAGE)
+    found = find_suppliers(search, llm, "plastic chairs", "Malviya Nagar, Jaipur")
+    assert [one.name for one in found] == ["Sharma Furniture"]
+    assert "Malviya Nagar" in search.asked[0] and "Malviya Nagar" not in search.asked[-1]
+    assert "Jaipur" in search.asked[-1]
