@@ -104,8 +104,14 @@ def main() -> int:
     ROOT.mkdir(parents=True, exist_ok=True)
     address = start_server() if get_settings().sarvam_api_key else WEBSITE
     bridge = Bridge()
+    screen = webview.screens[0]
     window = webview.create_window(
-        "Dubash", address, js_api=bridge, width=1180, height=820, min_size=(380, 560)
+        "Dubash",
+        address,
+        js_api=bridge,
+        width=min(1180, int(screen.width * 0.9)),
+        height=min(820, int(screen.height * 0.85)),
+        min_size=(380, 480),
     )
     bridge._window = window
 
