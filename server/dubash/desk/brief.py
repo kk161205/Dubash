@@ -10,6 +10,9 @@ from ..clock import india_today, spoken_date
 from ..money import format_rupees, rupees_to_paise
 from .jobs import JOBS
 
+# Dubash speaks for this person if it does not know a name.
+NOBODY = "एक ग्राहक"
+
 
 class LimitInText(Exception):
     """The user's own words mention their limit, so they must not be shared."""

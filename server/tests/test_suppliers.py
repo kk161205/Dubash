@@ -307,3 +307,8 @@ def test_a_repairer_talks_about_a_job_not_pieces():
     assert talk.reply_to("क्या दाम लगेगा?").price_paise == 78000
     prompt = llm.prompts[0][0]["content"]
     assert "for the whole job" in prompt and "27 December" in prompt and "piece" not in prompt
+
+
+def test_practice_prices_are_whole_rupees():
+    pricing = fit_to_task(load_card("supplier_1"), 80_00, 50, 7).pricing
+    assert pricing.opening % 100 == pricing.floor % 100 == 0

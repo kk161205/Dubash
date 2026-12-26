@@ -195,6 +195,7 @@ button.brand {
   padding-bottom: 0;
 }
 .home .voice {
+  align-self: start;
   grid-area: 1 / 2 / 3 / 3;
 }
 .work {

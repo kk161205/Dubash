@@ -403,3 +403,21 @@ def test_only_spoken_rivals_count_as_told():
     said = ["I actually have another offer for 700 rupees.", "650 थोड़ा ज़्यादा है।"]
     assert rivals_told([70000, 65000], said) == [70000]
     assert rivals_told([65000], ["मेरे पास 650 रुपये का एक और ऑफ़र है।"]) == [65000]
+
+
+def test_a_price_alone_is_not_an_offer_of_one_piece(db, new_talk, say_offer):
+    """From a live run: the agent sent quantity 1, and a good offer was refused."""
+    talk = new_talk("Supplier 1")
+    words = "Hmm, 650 is a bit tough, but I need the work. I'll do it at ₹680."
+    say_offer(talk, 680, quantity=1, original_words=words)
+    assert db.execute("SELECT quantity FROM offers WHERE valid = 1").fetchone()[0] != 1
+
+
+def test_the_paise_are_not_dropped(db, new_talk, say_offer):
+    talk = new_talk("Supplier 1")
+    say_offer(talk, 84.5, final=True, original_words="It is ₹84.50 per piece, my final price.")
+    say_offer(talk, 84, confirmed=True, original_words="Yes, that's right.")
+    kept = "SELECT price_paise FROM offers WHERE valid = 1"
+    assert db.execute(kept).fetchone()[0] == 8450
+    say_offer(talk, 84, original_words="OK, I will do it for 84 rupees.")
+    assert db.execute(kept).fetchone()[0] == 8400

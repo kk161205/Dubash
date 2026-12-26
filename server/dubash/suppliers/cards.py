@@ -121,7 +121,8 @@ def fit_to_task(card: RoleCard, limit_paise: int, quantity: int, days_left: int)
     """
     if card.pricing is None or card.delivery is None:
         return card
-    unit = max(10, 5 * 10 ** (len(str(limit_paise)) - 3))
+    # People say whole rupees, except for very cheap things.
+    unit = max(100 if limit_paise >= 2000 else 10, 5 * 10 ** (len(str(limit_paise)) - 3))
 
     def scale(paise: int | None) -> int | None:
         return paise and max(unit, round(paise * limit_paise / CARD_LIMIT / unit) * unit)

@@ -57,9 +57,9 @@ SHALL_I = re.compile(
     r"|चलेगा",
     re.IGNORECASE,
 )
-SENTENCES = re.compile(r"[^.।!?\n]+[.।!?\n]?")
-# A comma inside 1,200 does not end a clause.
-CLAUSES = re.compile(r"(?:[^.।!?\n,]|(?<=\d),(?=\d))+[.।!?\n,]?")
+# A point inside 84.50 does not end a sentence, and a comma inside 1,200 no clause.
+SENTENCES = re.compile(r"(?:[^.।!?\n]|(?<=\d)\.(?=\d))+[.।!?\n]?")
+CLAUSES = re.compile(r"(?:[^.।!?\n,]|(?<=\d)[.,](?=\d))+[.।!?\n,]?")
 SAID_FINAL = re.compile(
     r"\b(?:final|last|lowest|best|less|lower|aakhri|akhri)\b"
     r"|\bfixed (?:price|rate)|\b(?:price|rate) is fixed\b"
@@ -224,13 +224,8 @@ def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offe
         return replace(heard, confirmed=False, final=False)
     words = with_digits(words.replace("’", "'"))
     said, refused = _amounts(words)
-    if (
-        heard.quantity == 1 < limits.quantity
-        and said
-        and FOR_ONE.search(words)
-        and not ONLY_ONE.search(words)
-    ):
-        # The agent took the "one" in "720 for one" as the number of pieces.
+    if heard.quantity == 1 < limits.quantity and said and not ONLY_ONE.search(words):
+        # The agent took "720 for one", or a price alone, as an offer of one piece.
         heard = replace(heard, quantity=None)
     price, day = heard.price_paise, heard.delivery_date
     if (
@@ -291,6 +286,16 @@ def _save(
             quantity=heard.quantity or previous["quantity"],
             delivery_date=heard.delivery_date or known,
         )
+    if (
+        previous
+        and heard.price_paise is not None
+        and previous["price_paise"] is not None
+        and heard.price_paise != previous["price_paise"]
+        and heard.price_paise == previous["price_paise"] // 100 * 100
+        and not SAID_PRICE.search(with_digits(original_words or ""))
+    ):
+        # The agent dropped the paise of 84.50. The supplier has named no new price.
+        heard = replace(heard, price_paise=previous["price_paise"])
     delivery = heard.delivery_date.isoformat() if heard.delivery_date else None
     terms = (heard.price_paise, heard.quantity, delivery)
     if previous and terms == tuple(

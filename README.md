@@ -49,11 +49,11 @@ The supplier search itself uses [Tavily](https://tavily.com), because Sarvam has
 
 ## How it works
 
-1. You approve a plan before Dubash talks to anyone.
+1. You say what you need. Dubash asks back once if something important is missing, such as your highest price. Then it works alone.
 2. Dubash holds each conversation through Sarvam Voice Agents. It sends every price it hears to the **offer desk**.
 3. The offer desk is ordinary code, not AI. It checks the price against your limit and tells Dubash what to do next: ask again, mention a real rival offer, hold the offer or decline.
 4. Dubash never learns your limit, so it cannot reveal it.
-5. You approve one exact offer. If any term changes while confirming, Dubash comes back to you.
+5. Dubash tells you the best offer, and you say yes or no to that exact offer. If any term changes while confirming, Dubash comes back to you.
 
 | Folder | What is in it |
 | --- | --- |

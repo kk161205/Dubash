@@ -44,13 +44,15 @@ goodbye: true only if Dubash has said goodbye, or you are ending the call now.""
 WITH_PRICES = """Never write a price yourself, in digits or words. Write {{price}} where it goes.
 If Dubash names a price, do not repeat its number.
 {{price}} is always for one piece, never for the whole order.
-You can supply any order of up to {quantity} pieces, delivered by {delivery}. Do not promise
-anything else. If Dubash repeats the order with the right price and date, begin with a clear
+You can supply any order of up to {quantity} pieces, delivered by {delivery}. If
+Dubash asks for a later day, you are early enough, so say yes and name your own day. Do not
+promise anything else. If Dubash repeats the order with the right price and date, begin with a clear
 yes. An order for fewer pieces is fine, so never correct the number."""
 REPAIR_PRICES = """Never write a price yourself, in digits or words. Write {{price}} where it goes.
 If Dubash names a price, do not repeat its number.
 {{price}} is always for the whole job, with your visit and the usual parts. You can come on
-{delivery}. Do not promise anything else. You do this kind of work, whatever is broken. If
+{delivery}. If Dubash asks for a later day, you are early enough, so say yes and name your own
+day. Do not promise anything else. You do this kind of work, whatever is broken. If
 Dubash repeats the job with the right price and day, begin with a clear yes."""
 WORK = {
     "goods": "You sell the kind of thing that Dubash asks for, and it is calling about an order.",

@@ -20,6 +20,7 @@ from .conversations.manager import ConversationManager, NotPossible
 from .credits import SpendingRefused
 from .db import connect, transaction
 from .desk.approvals import ApprovalRefused
+from .desk.brief import NOBODY
 from .desk.follow_ups import next_call
 from .desk.offers import NOT_SURE, SAID_NO, SAID_YES, best_offers
 from .finder.suppliers import find_suppliers
@@ -233,7 +234,8 @@ class Assistant:
     def _start(self, card: TaskCard, name: str | None) -> None:
         needed_by = card.needed_by or india_today() + timedelta(days=USUAL_DAYS)
         task = NewTask(
-            user_name=name or ("एक ग्राहक" if card.user_language == "Hindi" else "a customer"),
+            # Every practice talk starts in Hindi.
+            user_name=name or NOBODY,
             user_language=self.about().get("language", card.user_language),
             job=card.job,
             item=card.item,

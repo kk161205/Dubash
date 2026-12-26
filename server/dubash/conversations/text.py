@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from ..api.tools import run_tool
 from ..config import PROGRAM, Settings
 from ..db import connect
-from ..desk.brief import AgentBrief, ConfirmBrief, build_brief, build_confirm_brief
+from ..desk.brief import NOBODY, AgentBrief, ConfirmBrief, build_brief, build_confirm_brief
 from ..numbers import with_digits
 from ..suppliers.brain import SupplierBrain
 from .store import Turn, language_of, outcome_of, save_conversation
@@ -49,7 +49,8 @@ def agent_prompt(brief: AgentBrief | ConfirmBrief) -> str:
 def agent_greeting(brief: AgentBrief | ConfirmBrief) -> str:
     """The first words are fixed, so Dubash always says that it is an AI and records."""
     greetings = json.loads((AGENT / "greeting.json").read_text(encoding="utf-8"))
-    return _fill(greetings[brief.start_language], brief)
+    # "जी" goes with a name.
+    return _fill(greetings[brief.start_language], brief).replace(f"{NOBODY} जी", NOBODY)
 
 
 def _fill(text: str, brief: AgentBrief | ConfirmBrief) -> str:
