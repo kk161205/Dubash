@@ -53,17 +53,15 @@ jobs:
           Start-Sleep 5
           Save-Screen "shortcut"
           Stop-Process -Name Dubash -Force
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pictures
-          path: dist/*.png
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Dubash-Windows
-          path: dist/Dubash.exe
-      - name: Offer it for download
-        if: startsWith(github.ref, 'refs/tags/app-')
+      - name: Keep it as a hidden draft, or offer it for download if this is a tag
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/Dubash.exe --title "Dubash for Windows" --notes "Download Dubash.exe and open it. Press Ctrl+Alt+D anywhere to speak a chore."
+          NOTES: Download Dubash.exe and open it. Press Ctrl+Alt+D anywhere to speak a chore.
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/app-* ]]; then
+            gh release create "$GITHUB_REF_NAME" dist/Dubash.exe --title "Dubash for Windows" --notes "$NOTES"
+          else
+            gh release delete app-draft --yes || true
+            gh release create app-draft dist/Dubash.exe dist/*.png --draft --title "Dubash draft" --notes "$NOTES"
+          fi

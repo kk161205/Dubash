@@ -92,6 +92,12 @@ The `Dockerfile` builds a public demo: anyone can try Dubash with AI suppliers i
 
 On [Render](https://render.com), choose **New > Blueprint** and this repository. `render.yaml` holds the settings, and Render asks for your `SARVAM_API_KEY`. The free plan forgets everything when it restarts, including what was spent, so keep the limits low.
 
+## Windows app
+
+The app is one file, `Dubash.exe`. Press **Ctrl+Alt+D** anywhere in Windows to bring it up and start speaking a chore. When the offers are in, its window comes back on its own.
+
+Without a key it uses the public website. To run everything on your own computer, put a file named `.env` with your `SARVAM_API_KEY` in `%APPDATA%\Dubash`. The GitHub job "Windows app" builds it and starts it once before it is offered for download.
+
 ## Live conversation
 
 Create the agent as described in [agent/README.md](agent/README.md) and a key under Voice Agents > Settings > API Key (it is separate from the model key). Fill in the Sarvam values in `.env`, and set `LIVE_VOICE_ENABLED=true`. Then run `python -m dubash.talk` in `server/`. This uses Sarvam credits.
