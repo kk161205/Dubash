@@ -475,3 +475,15 @@ def test_a_supplier_who_was_called_again_can_be_confirmed(web, db, monkeypatch):
     web.manager.wait(task)
     assert loaded == [("supplier_4", True)]
     assert web.get(f"/api/tasks/{task}").json()["state"] == "Agreed"
+
+
+def test_the_pages_answer_this_computer_only(settings, tmp_path, monkeypatch):
+    """While a voice conversation runs, its tools address is public. The pages are not."""
+    (tmp_path / "pages").mkdir()
+    (tmp_path / "pages" / "index.html").write_text("Dubash")
+    monkeypatch.setattr("dubash.main.WEB", tmp_path / "pages")
+    app = create_app(settings)
+    assert TestClient(app, "http://localhost").get("/").text == "Dubash"
+    assert TestClient(app, "https://public.example").get("/").status_code == 404
+    settings.public_demo = True
+    assert TestClient(create_app(settings), "https://public.example").get("/").text == "Dubash"

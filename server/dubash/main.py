@@ -4,10 +4,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.requests import HTTPConnection
+from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from sarvamai import SarvamAI
 
 from .api import status, tasks, tools
+from .api.deps import LOCAL_NAMES
 from .config import PROGRAM, Settings, get_settings
 from .conversations.manager import ConversationManager
 from .credits import CreditGuard
@@ -21,6 +24,16 @@ from .visitors import Visitors
 
 # What `npm run build` makes. With it, the server alone is the whole app.
 WEB = PROGRAM / "web" / "dist"
+
+
+class LocalPages(StaticFiles):
+    """The pages, for this computer only. The tools address of a voice conversation is public."""
+
+    async def __call__(self, scope, receive, send) -> None:
+        if HTTPConnection(scope).url.hostname in LOCAL_NAMES:
+            await super().__call__(scope, receive, send)
+        else:
+            await PlainTextResponse("Not found", 404)(scope, receive, send)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -66,5 +79,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if not settings.public_demo:
         app.include_router(tools.router)
     if WEB.is_dir():
-        app.mount("/", StaticFiles(directory=WEB, html=True))
+        pages = StaticFiles if settings.public_demo else LocalPages
+        app.mount("/", pages(directory=WEB, html=True))
     return app
