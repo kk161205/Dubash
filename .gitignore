@@ -27,3 +27,6 @@ web/dist/
 
 # Local
 .DS_Store
+
+# The built Windows app
+/Dubash.exe
