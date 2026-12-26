@@ -35,9 +35,14 @@ def no_network(monkeypatch):
         return real_connect(self, address)
 
     monkeypatch.setattr(socket.socket, "connect", local_only)
-    monkeypatch.setattr(
-        socket, "getaddrinfo", lambda *a, **k: pytest.fail(f"A free test looked up {a[0]}")
-    )
+    real_lookup = socket.getaddrinfo
+
+    def look_up(host, *args, **options):
+        if host != "127.0.0.1":
+            pytest.fail(f"A free test looked up {host}")
+        return real_lookup(host, *args, **options)
+
+    monkeypatch.setattr(socket, "getaddrinfo", look_up)
 
 
 @pytest.fixture(autouse=True)

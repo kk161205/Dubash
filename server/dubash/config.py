@@ -1,12 +1,19 @@
 """Settings, read from the environment or from `.env` in the project root."""
 
+import os
+import sys
 from functools import lru_cache
 from pathlib import Path
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-ROOT = Path(__file__).resolve().parents[2]
+if getattr(sys, "frozen", False):
+    # The Windows app: its own files are unpacked in one place, and yours stay in another.
+    PROGRAM = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    ROOT = Path(os.environ.get("APPDATA") or Path.home()) / "Dubash"
+else:
+    PROGRAM = ROOT = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
@@ -26,6 +33,8 @@ class Settings(BaseSettings):
 
     # The website that anyone may use. Never set this on your own computer.
     public_demo: bool = False
+    # Render sets this to the website's own address.
+    render_external_url: str | None = None
 
     live_voice_enabled: bool = False
     max_conversation_seconds: int = 115

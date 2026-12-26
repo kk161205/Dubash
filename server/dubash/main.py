@@ -8,18 +8,19 @@ from fastapi.staticfiles import StaticFiles
 from sarvamai import SarvamAI
 
 from .api import status, tasks, tools
-from .config import ROOT, Settings, get_settings
+from .config import PROGRAM, Settings, get_settings
 from .conversations.manager import ConversationManager
 from .credits import CreditGuard
 from .db import create_tables
 from .documents import SarvamDocuments
+from .keep_awake import KeepAwake
 from .llm import SarvamLLM
 from .speech import SarvamSpeech
 from .translate import SarvamTranslate
 from .visitors import Visitors
 
 # What `npm run build` makes. With it, the server alone is the whole app.
-WEB = ROOT / "web" / "dist"
+WEB = PROGRAM / "web" / "dist"
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -30,7 +31,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.manager.recover()
         app.state.manager.watch()
+        stay_awake = KeepAwake(settings.render_external_url) if settings.public_demo else None
         yield
+        if stay_awake:
+            stay_awake.close()
         app.state.manager.close()
         if app.state.visitors:
             app.state.visitors.close()

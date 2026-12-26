@@ -256,7 +256,7 @@ function Microphone({
       Stop and use this
     </button>
   ) : (
-    <button disabled={busy} onClick={begin}>
+    <button id="speak" disabled={busy} onClick={begin}>
       Speak instead
     </button>
   );

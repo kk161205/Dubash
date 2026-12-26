@@ -18,6 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["httpx==0.29.0", "pytest==9.2.0", "ruff==0.17.8"]
+desktop = ["pywebview==6.2.1", "pyinstaller==6.22.3"]
 
 [build-system]
 requires = ["setuptools>=77"]

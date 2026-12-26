@@ -4,6 +4,7 @@ It checks manners, bargaining and safety. It does not prove that the voice versi
 """
 
 import json
+import re
 import threading
 from typing import Any, Protocol
 
@@ -11,18 +12,29 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from ..api.tools import run_tool
-from ..config import ROOT, Settings
+from ..config import PROGRAM, Settings
 from ..db import connect
 from ..desk.brief import AgentBrief, ConfirmBrief, build_brief, build_confirm_brief
+from ..numbers import with_digits
 from ..suppliers.brain import SupplierBrain
 from .store import Turn, language_of, outcome_of, save_conversation
 
-AGENT = ROOT / "agent"
+AGENT = PROGRAM / "agent"
 # How much of the greeting a supplier hears when it cuts in at once.
 OPENING_WORDS = 3
 MAX_TOOL_ROUNDS = 5
 # Average speaking speed, used to give the turns believable times.
 MS_PER_CHARACTER = 70
+WRONG_NUMBER = (
+    "(Nobody heard that. Nobody has said {numbers}. Say it again in the same language, with the"
+    " right number.)"
+)
+
+
+def big_numbers(text: str) -> set[str]:
+    """Numbers of 100 or more, without commas. Prices are among them."""
+    plain = re.sub(r"(?<=\d),(?=\d)", "", with_digits(text))
+    return {number for number in re.findall(r"\d+", plain) if int(number) >= 100}
 
 
 class Talker(Protocol):
@@ -119,6 +131,7 @@ class TextSession:
     def _dubash(self) -> str:
         """Let Dubash use tools until it has something to say."""
         spoken: list[str] = []
+        corrected, wrong_at = False, 0
         for _ in range(MAX_TOOL_ROUNDS):
             message = self._llm.chat(
                 self._messages,
@@ -128,11 +141,27 @@ class TextSession:
                 tools=self._tools,
                 conversation_id=self._id,
             )
+            if message.content and not message.tool_calls and not corrected:
+                known = big_numbers(" ".join(str(one.get("content")) for one in self._messages))
+                if wrong := big_numbers(message.content) - known:
+                    # The model misheard a price, such as 270 for 260. It must not be said.
+                    corrected, wrong_at = True, len(self._messages)
+                    self._messages.append({"role": "assistant", "content": message.content})
+                    self._messages.append(
+                        {
+                            "role": "user",
+                            "content": WRONG_NUMBER.format(numbers=", ".join(sorted(wrong))),
+                        }
+                    )
+                    continue
             # Voice Agents drops a draft when a tool is called, except for the goodbye.
             ending = any(c.function.name == "finish_conversation" for c in message.tool_calls or ())
             if message.content and not message.tool_calls:
                 spoken.append(message.content.strip())
             if not message.tool_calls:
+                if corrected:
+                    # Forget the wrong number, or it would look like one that was said.
+                    del self._messages[wrong_at : wrong_at + 2]
                 self._messages.append({"role": "assistant", "content": message.content or ""})
                 break
             self._messages.append(

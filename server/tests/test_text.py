@@ -222,3 +222,16 @@ def test_calling_a_price_fine_is_an_agreement():
 def test_a_cut_off_greeting_needs_the_notice_again():
     assert not gives_notice(["नमस्ते जी, मैं...", "50 कुर्सियाँ चाहिए।"])
     assert gives_notice(["नमस्ते जी, मैं...", "मैं AI असिस्टेंट हूँ, और यह कॉल रिकॉर्ड हो रही है।"])
+
+
+def test_a_price_that_nobody_said_is_corrected_before_it_is_heard(talk):
+    session, _ = talk(
+        "supplier_1",
+        [thought("दो मिनट हैं"), thought("ठीक है", goodbye=True)],
+        says("जी, 270 रुपये ज़्यादा है।"),
+        says("जी, 50 कुर्सियों का क्या भाव है?"),
+        says("नमस्ते"),
+    )
+    assert "270" not in " ".join(turn.text for turn in session.turns)
+    assert "270" not in str(session._messages)
+    assert session.turns[2].text == "जी, 50 कुर्सियों का क्या भाव है?"

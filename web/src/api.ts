@@ -87,6 +87,12 @@ export type Credits = {
   total_budget_paise: number;
 };
 
+declare global {
+  interface Window {
+    pywebview?: { api: { come_back: () => Promise<void> } };
+  }
+}
+
 export async function call(path: string, body?: unknown): Promise<Response> {
   const form = body instanceof FormData;
   const reply = await fetch(`/api${path}`, {
