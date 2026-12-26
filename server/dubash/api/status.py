@@ -1,15 +1,19 @@
 """Health and spending."""
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
-from .deps import Config, Guard, local_only
+from .deps import Guard, local_only
 
 router = APIRouter(prefix="/api", dependencies=[Depends(local_only)])
 
 
 @router.get("/health")
-def health(config: Config) -> dict[str, bool]:
-    """Says which settings are present, never their values."""
+def health(request: Request) -> dict[str, bool]:
+    """Says which settings are present, never their values.
+
+    The host asks every few seconds without a cookie, so this must not make a visitor.
+    """
+    config = request.app.state.settings
     return {
         "ok": True,
         "sarvam_key_set": config.sarvam_api_key is not None,

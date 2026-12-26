@@ -5,7 +5,13 @@ from fastapi.testclient import TestClient
 from test_tasks import CARD, Scripted
 
 from dubash.main import create_app
-from dubash.visitors import A_DAY, FORGET_AFTER_SECONDS, SAME_ADDRESS
+from dubash.visitors import (
+    A_DAY,
+    FORGET_AFTER_SECONDS,
+    MAKE_ROOM_AFTER_SECONDS,
+    MAX_VISITORS,
+    SAME_ADDRESS,
+)
 
 
 @pytest.fixture
@@ -105,6 +111,24 @@ def test_old_visitors_are_forgotten(site, monkeypatch):
     site.state.visitors._clock = lambda: later
     visit(site).post("/api/tasks", json=CARD)
     assert not old.settings.data_path.exists()
+
+
+def test_the_hosts_health_checks_are_not_visitors(site):
+    for _ in range(MAX_VISITORS + 5):
+        reply = visit(site).get("/api/health")
+        assert reply.status_code == 200 and "set-cookie" not in reply.headers
+    assert start(visit(site))[1].status_code == 200
+
+
+def test_a_full_website_makes_room_for_new_people(site):
+    first = visit(site)
+    first.post("/api/tasks", json=CARD)
+    for _ in range(MAX_VISITORS - 1):
+        visit(site).post("/api/tasks", json=CARD)
+    assert visit(site).post("/api/tasks", json=CARD).status_code == 503
+    later = visitor_of(site, first).seen + MAKE_ROOM_AFTER_SECONDS + 1
+    site.state.visitors._clock = lambda: later
+    assert visit(site).post("/api/tasks", json=CARD).status_code == 200
 
 
 def test_your_own_computer_has_no_visitors(api):

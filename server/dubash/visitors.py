@@ -32,6 +32,8 @@ SAME_ADDRESS = 4
 MAX_VISITORS = 30
 MAX_TASKS_AT_ONCE = 3
 FORGET_AFTER_SECONDS = 2 * 60 * 60
+# When every place is taken, somebody who left a while ago makes room.
+MAKE_ROOM_AFTER_SECONDS = 15 * 60
 
 
 @dataclass
@@ -65,7 +67,9 @@ class Visitors:
         with self._lock:
             visitor = self._visitors.get(name)
             if visitor is None:
-                self._forget_old()
+                self._forget(FORGET_AFTER_SECONDS)
+                if len(self._visitors) >= MAX_VISITORS:
+                    self._forget(MAKE_ROOM_AFTER_SECONDS)
                 if len(self._visitors) >= MAX_VISITORS:
                     raise HTTPException(503, "Many people are trying Dubash. Come back soon.")
                 settings = self._settings.model_copy(
@@ -80,9 +84,9 @@ class Visitors:
             visitor.seen = self._clock()
             return visitor
 
-    def _forget_old(self) -> None:
+    def _forget(self, quiet_seconds: float) -> None:
         for name, visitor in list(self._visitors.items()):
-            if self._clock() - visitor.seen > FORGET_AFTER_SECONDS and not visitor.manager.busy:
+            if self._clock() - visitor.seen > quiet_seconds and not visitor.manager.busy:
                 visitor.manager.close()
                 shutil.rmtree(visitor.settings.data_path, ignore_errors=True)
                 del self._visitors[name]
