@@ -366,3 +366,21 @@ def test_every_move_for_a_repair_fits_a_repair(db, task, new_talk, say_offer):
 def test_a_price_for_one_is_not_a_quantity_of_one(db, new_talk, say_offer, words, quantity):
     say_offer(new_talk("Supplier 1"), 720, quantity=1, delivery_date="", original_words=words)
     assert db.execute("SELECT quantity FROM offers").fetchone()[0] == quantity
+
+
+@pytest.mark.parametrize(
+    ("words", "final"),
+    [
+        ("आखिरी भाव ₹760 है।", 1),
+        ("₹760 ही आखिरी कीमत है।", 1),
+        ("₹760 is my last price.", 1),
+        ("₹760 is not my last price.", 0),
+        ("Is ₹760 the last price?", 0),
+        ("₹760. The last customer paid that too.", 0),
+        ("₹760 है।", 0),
+    ],
+)
+def test_a_last_price_counts_although_the_agent_forgot_it(db, new_talk, say_offer, words, final):
+    """From a voice talk: Dubash asked for the last price again after hearing it."""
+    say_offer(new_talk("Shop"), 760, original_words=words)
+    assert db.execute("SELECT final FROM offers WHERE valid = 1").fetchone()[0] == final

@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Stall } from "./Stall";
-import { read, USER_LANGUAGES, type Job, type Language, type Plan, type Supplier } from "./api";
+import {
+  read,
+  USER_LANGUAGES,
+  type Found,
+  type Job,
+  type Language,
+  type Plan,
+  type Supplier,
+} from "./api";
 
 const MAX_SECONDS = 29;
 const MAX_SUPPLIERS = 4;
@@ -57,12 +65,14 @@ const HOW = [
 
 type Props = {
   publicDemo: boolean;
+  canSearch: boolean;
+  canSpeak: boolean;
   busy: boolean;
   run: (work: () => Promise<void>) => void;
   open: (id: string) => void;
 };
 
-export function Request({ publicDemo, busy, run, open }: Props) {
+export function Request({ publicDemo, canSearch, canSpeak, busy, run, open }: Props) {
   const [words, setWords] = useState("");
   const [plan, setPlan] = useState<Plan>();
   const [suppliers, setSuppliers] = useState<Supplier[]>(PRACTICE.buy);
@@ -201,12 +211,15 @@ export function Request({ publicDemo, busy, run, open }: Props) {
           setSuppliers={setSuppliers}
           note={note}
           paper={paper}
+          run={run}
           useFile={useFile}
           busy={busy}
-          start={(card) =>
+          canSearch={canSearch}
+          canSpeak={canSpeak}
+          start={(card, how) =>
             run(async () => {
               const { id } = await read<{ id: string }>("/tasks", card);
-              await read(`/tasks/${id}/approve-plan`, { session_type: "text" });
+              await read(`/tasks/${id}/approve-plan`, { session_type: how });
               open(id);
             })
           }
@@ -272,8 +285,11 @@ function PlanForm({
   setSuppliers,
   note,
   paper,
+  run,
   useFile,
   busy,
+  canSearch,
+  canSpeak,
   start,
 }: {
   plan: Plan;
@@ -281,9 +297,12 @@ function PlanForm({
   setSuppliers: (suppliers: Supplier[]) => void;
   note: string;
   paper: string;
+  run: Props["run"];
   useFile: (file: File) => void;
   busy: boolean;
-  start: (card: object) => void;
+  canSearch: boolean;
+  canSpeak: boolean;
+  start: (card: object, how: "text" | "voice") => void;
 }) {
   const [card, setCard] = useState({
     job: plan.job,
@@ -316,7 +335,8 @@ function PlanForm({
         event.preventDefault();
         localStorage.setItem("name", card.user_name);
         const { facts, ...rest } = card;
-        start({
+        const pressed = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+        const talk = {
           ...rest,
           quantity: repair ? 1 : Number(card.quantity),
           shareable_facts: facts
@@ -324,7 +344,8 @@ function PlanForm({
             .map((fact) => fact.trim())
             .filter(Boolean),
           suppliers,
-        });
+        };
+        start(talk, pressed?.value === "voice" ? "voice" : "text");
       }}
     >
       <h2>Check the plan</h2>
@@ -379,7 +400,11 @@ function PlanForm({
         </label>
       </div>
 
-      <h3>{repair ? "Who to ask" : "Suppliers"}</h3>
+      {canSearch && (
+        <RealSuppliers job={card.job} item={card.item} said={plan.place} busy={busy} run={run} />
+      )}
+
+      <h3>{repair ? "Who to talk to in this practice" : "Suppliers for this practice"}</h3>
       <p className="quiet">
         These are for practice. Each name is played by an AI with prices near yours, and nobody is
         phoned.
@@ -445,11 +470,87 @@ function PlanForm({
         <button className="main" disabled={busy}>
           Approve and start talking
         </button>
+        {canSpeak && (
+          <button value="voice" disabled={busy}>
+            Approve and talk aloud (paid)
+          </button>
+        )}
         <span className="quiet">
           Dubash only asks for prices now.{" "}
           {repair ? "Nothing is booked until you say yes." : "You decide on the deal later."}
         </span>
       </div>
     </form>
+  );
+}
+
+/** Real businesses from the web. Dubash shows them, and does not phone them yet. */
+function RealSuppliers({
+  job,
+  item,
+  said,
+  busy,
+  run,
+}: {
+  job: Plan["job"];
+  item: string;
+  said: string | null;
+  busy: boolean;
+  run: Props["run"];
+}) {
+  const [place, setPlace] = useState(said ?? "");
+  const [found, setFound] = useState<Found[]>();
+  const find = () =>
+    run(async () => setFound(await read<Found[]>("/suppliers", { job, item, place })));
+
+  return (
+    <section className="real">
+      <h3>Real {job === "repair" ? "people for this" : "suppliers"} near you</h3>
+      <div className="row">
+        <label>
+          Area and town
+          <input
+            maxLength={80}
+            placeholder="Malviya Nagar, Jaipur"
+            value={place}
+            onChange={(event) => setPlace(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              if (!busy && item.trim().length > 1 && place.trim().length > 1) find();
+            }}
+          />
+        </label>
+        <button
+          type="button"
+          disabled={busy || item.trim().length < 2 || place.trim().length < 2}
+          onClick={find}
+        >
+          Search the web
+        </button>
+      </div>
+      {found?.length === 0 && (
+        <p role="status">No supplier with a clear phone number was found. Try a bigger area.</p>
+      )}
+      {!!found?.length && (
+        <>
+          <ul className="found">
+            {found.map((one) => (
+              <li key={one.phone}>
+                <strong>{one.name}</strong>
+                <span>{[one.area, one.known_for].filter(Boolean).join(" · ")}</span>
+                <a href={`tel:${one.phone}`}>{one.phone}</a>
+                <a href={one.source} target="_blank" rel="noreferrer noopener">
+                  Seen on {one.site}
+                </a>
+              </li>
+            ))}
+          </ul>
+          <p className="quiet">
+            Check a number on its page before you rely on it. Dubash does not phone real shops yet.
+          </p>
+        </>
+      )}
+    </section>
   );
 }

@@ -65,6 +65,10 @@ SAID_FINAL = re.compile(
     r"|आख़िरी|आखिरी|आख़री|अंतिम|फ़ाइनल|फाइनल|लास्ट|कम नहीं|कम नही",
     re.IGNORECASE,
 )
+# Said together with a price, these leave no doubt. "Best" and "less" can mean other things.
+CLEARLY_FINAL = re.compile(
+    r"\b(?:final|last|aakhri|akhri)\b|आख़िरी|आखिरी|आख़री|अंतिम|फ़ाइनल|फाइनल|लास्ट", re.IGNORECASE
+)
 FOR_ALL = re.compile(r"\b(?:total|altogether|in all|kul)\b|कुल|टोटल", re.IGNORECASE)
 FOR_ONE = re.compile(
     r"\b(?:each|per|apiece|one|ek)\b|प्रति|(?:एक|हर) (?:का|के|की|पीस|कुर्सी|piece)", re.IGNORECASE
@@ -164,6 +168,17 @@ def prices_given(words: str) -> set[int | None]:
     return _amounts(with_digits(words.replace("’", "'")))[0]
 
 
+def _named_last_price(words: str, price: int | None) -> bool:
+    """ "आखिरी भाव ₹760 है" is final, even if the agent forgets to say so."""
+    return any(
+        CLEARLY_FINAL.search(clause)
+        and not clause.endswith("?")
+        and not SAID_NO.search(clause)
+        and price in {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(clause)}
+        for clause in CLAUSES.findall(words)
+    )
+
+
 def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offer:
     """Check the agent's claims against the supplier's own words."""
     if words is None:
@@ -206,7 +221,8 @@ def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offe
         price_paise=price,
         delivery_date=day,
         confirmed=heard.confirmed and _said_yes(words),
-        final=heard.final and bool(SAID_FINAL.search(words)),
+        final=(heard.final and bool(SAID_FINAL.search(words)))
+        or (price is not None and _named_last_price(words, price)),
     )
 
 

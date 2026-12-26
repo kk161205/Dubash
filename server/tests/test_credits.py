@@ -166,6 +166,7 @@ def test_status_pages_never_show_keys(settings, api):
         "sarvam_key_set": False,
         "voice_agent_set": False,
         "live_voice_enabled": False,
+        "can_search": False,
         "public_demo": False,
     }
     assert api.get("/api/credits").json() == {

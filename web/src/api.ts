@@ -22,9 +22,19 @@ export type Plan = {
   quantity: number | null;
   needed_by: string | null;
   max_price_rupees: string | null;
+  place: string | null;
   user_language: UserLanguage;
   shareable_facts: string[];
   missing: string[];
+};
+/** A real business from the web. */
+export type Found = {
+  name: string;
+  phone: string;
+  area: string | null;
+  known_for: string | null;
+  source: string;
+  site: string;
 };
 export type Turn = {
   speaker: "dubash" | "supplier";
@@ -78,6 +88,7 @@ export type Status = {
   sarvam_key_set: boolean;
   voice_agent_set: boolean;
   live_voice_enabled: boolean;
+  can_search: boolean;
   public_demo: boolean;
 };
 export type Credits = {
@@ -113,7 +124,7 @@ export async function call(path: string, body?: unknown): Promise<Response> {
   );
 }
 
-export const read = async <T,>(path: string, body?: unknown): Promise<T> =>
+export const read = async <T>(path: string, body?: unknown): Promise<T> =>
   (await call(path, body)).json();
 
 export const rupees = (paise: number) =>

@@ -54,7 +54,14 @@ export function App() {
       {task ? (
         <TaskView key={task} id={task} busy={busy} run={run} leave={() => open("")} />
       ) : (
-        <Request publicDemo={!!status?.public_demo} busy={busy} run={run} open={open} />
+        <Request
+          publicDemo={!!status?.public_demo}
+          canSearch={!!status?.can_search}
+          canSpeak={!!status?.live_voice_enabled}
+          busy={busy}
+          run={run}
+          open={open}
+        />
       )}
       <footer>
         <span>Dubash is an AI. It agrees to nothing until you say yes.</span>

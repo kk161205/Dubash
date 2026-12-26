@@ -19,6 +19,7 @@ def health(request: Request) -> dict[str, bool]:
         "sarvam_key_set": config.sarvam_api_key is not None,
         "voice_agent_set": None
         not in (config.sarvam_org_id, config.sarvam_workspace_id, config.sarvam_app_id),
+        "can_search": config.tavily_api_key is not None,
         "public_demo": config.public_demo,
         "live_voice_enabled": config.live_voice_enabled,
     }
