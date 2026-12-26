@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     public_base_url: str | None = None
     tool_shared_secret: SecretStr | None = None
 
-    # Optional. Without it the web search still works, with a lower limit.
+    # Optional. Without it the app hides the supplier search.
     tavily_api_key: SecretStr | None = None
 
     data_dir: Path = Path("data")
