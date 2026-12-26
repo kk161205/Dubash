@@ -24,6 +24,7 @@ class Job:
     second_reason: str
     asks_in_hindi: tuple[str, str]
     last_price_in_hindi: str
+    rival_in_hindi: str
 
     def need(self, quantity: int, item: str) -> str:
         return f"{quantity} {item}" if self is BUY else item
@@ -43,6 +44,7 @@ BUY = Job(
         "समझता हूँ जी, पर पूरा ऑर्डर एक साथ है। क्या {price} रुपये तक आ सकते हैं?",
     ),
     last_price_in_hindi="अच्छा, तो इस ऑर्डर के लिए आपका आख़िरी भाव क्या होगा?",
+    rival_in_hindi="जी, मेरे पास {price} रुपये का एक और ऑफ़र है। क्या आप इससे बेहतर कर पाएँगे?",
 )
 REPAIR = Job(
     price_name="the price for the whole job, with the visit and parts",
@@ -58,6 +60,7 @@ REPAIR = Job(
         "समझता हूँ जी। आने का और सामान का सब मिलाकर {price} रुपये में कर पाएँगे?",
     ),
     last_price_in_hindi="अच्छा, तो इस काम के लिए आपका आख़िरी भाव क्या होगा?",
+    rival_in_hindi="जी, मेरे पास {price} रुपये का एक और ऑफ़र है। क्या आप इससे बेहतर कर पाएँगे?",
 )
 JOBS: dict[str, Job] = {"buy": BUY, "repair": REPAIR}
 

@@ -8,7 +8,7 @@ import sqlite3
 import unicodedata
 from datetime import date, datetime, time, timedelta
 
-from ..clock import INDIA, now, to_text
+from ..clock import INDIA, now, spoken_time, to_text
 from ..db import new_id
 from ..planner.days import COUNT, COUNTS, WEEKDAYS
 
@@ -35,6 +35,13 @@ PARTS = (
 TODAY = re.compile(r"\b(?:today|aaj|tonight)\b|आज", re.IGNORECASE)
 TOMORROW = re.compile(r"\b(?:tomorrow|kal)\b|कल", re.IGNORECASE)
 AFTER_TOMORROW = re.compile(r"\bday after tomorrow\b|\bparson\b|परसों", re.IGNORECASE)
+
+ABOUT_CALLING = re.compile(r"\b(?:call|phone|ring|later|after)\b|कॉल|फ़ोन|फोन|बाद", re.IGNORECASE)
+PROMISES_CALL = re.compile(
+    r"(?:\bwill\b|\bI'll\b|\bshall\b)[^.?!]*\b(?:call|phone|ring|contact)\b"
+    r"|(?:\bcall\b|\bphone\b|कॉल|फ़ोन|फोन|बात|संपर्क) (?:कर(?:ता|ती|ते|ूँगा|ूंगा|ूँगी|ूंगी|ेंगे)|लगा)",
+    re.IGNORECASE,
+)
 
 
 def _day(words: str, today: date) -> date | None:
@@ -115,6 +122,43 @@ def plan_follow_up(db: sqlite3.Connection, conversation: sqlite3.Row, words: str
             conversation["session_type"],
             to_text(due),
         ),
+    )
+    return True
+
+
+def keep_promise(db: sqlite3.Connection, conversation_id: str) -> bool:
+    """Dubash can say "I will call in five minutes" and forget its tool. Then code plans the call.
+
+    Call inside a transaction, after the conversation was saved.
+    """
+    conversation = db.execute(
+        "SELECT * FROM conversations WHERE id = ?", (conversation_id,)
+    ).fetchone()
+    if conversation["kind"] != "quote" or conversation["outcome"] == "recording_refused":
+        return False
+    if db.execute(
+        "SELECT 1 FROM offers WHERE conversation_id = ? AND valid = 1 AND confirmed = 1",
+        (conversation_id,),
+    ).fetchone() or next_call(db, conversation["task_id"], conversation["contact_id"]):
+        return False
+    asked = ""
+    promised = None
+    for turn in db.execute(
+        "SELECT speaker, heard_text FROM turns WHERE conversation_id = ? ORDER BY start_ms, rowid",
+        (conversation_id,),
+    ):
+        for sentence in re.split(r"(?<=[.।!?])", turn["heard_text"] or ""):
+            if turn["speaker"] == "supplier":
+                if ABOUT_CALLING.search(sentence) and read_time(sentence, now()):
+                    asked = sentence
+            elif PROMISES_CALL.search(sentence) and "?" not in sentence:
+                promised = sentence if read_time(sentence, now()) else asked
+    if not promised or not plan_follow_up(db, conversation, promised):
+        return False
+    due = next_call(db, conversation["task_id"], conversation["contact_id"])
+    db.execute(
+        "UPDATE contacts SET best_time = ? WHERE id = ?",
+        (spoken_time(due), conversation["contact_id"]),
     )
     return True
 

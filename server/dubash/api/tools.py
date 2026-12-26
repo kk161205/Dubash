@@ -279,6 +279,8 @@ def record(body: RecordOffer, db: Database) -> Reply:
                 line = job.last_price_in_hindi
             if reply["move"] == Move.ASK_LOWER and (price := NEXT_PRICE.search(reply["say"])):
                 line = job.asks_in_hindi["Keep" in reply["say"]].format(price=price[1])
+            if reply["move"] == Move.MENTION_RIVAL:
+                line = job.rival_in_hindi.format(price=reply["rival_price_rupees"])
             if language_of(words) == "Hindi" and line:
                 reply["say"] += f" Say it like this: {line}"
             reply["say"] = notice_first(db, conversation, reply["say"], words)

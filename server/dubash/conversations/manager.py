@@ -14,7 +14,7 @@ from ..config import Settings
 from ..credits import CreditGuard, SpendingRefused
 from ..db import connect, new_id, transaction
 from ..desk.approvals import approve_offer, cancel_approvals, start_confirming
-from ..desk.follow_ups import due_follow_ups
+from ..desk.follow_ups import due_follow_ups, keep_promise
 from ..desk.offers import best_offers
 from ..llm import SarvamLLM
 from ..memory import remember
@@ -431,6 +431,8 @@ class ConversationManager:
             db = connect(self._settings.database_path)
             try:
                 remember(db, conversation)
+                with transaction(db):
+                    keep_promise(db, conversation)
             finally:
                 db.close()
         except (SpendingRefused, PersonLeft) as refused:

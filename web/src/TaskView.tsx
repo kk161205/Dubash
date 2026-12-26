@@ -243,7 +243,7 @@ function Talk({ talk, limit }: { talk: Conversation; limit: number }) {
           ? "Above your limit"
           : ENDINGS[talk.outcome]
         : "Ended early";
-  const rivals = [...new Set(talk.moves.flatMap((move) => move.rival_price_paise ?? []))];
+  const rivals = talk.rivals_told;
 
   return (
     <article className={`talk ${talk.state}`}>

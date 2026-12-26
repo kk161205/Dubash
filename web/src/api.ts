@@ -65,6 +65,8 @@ export type Conversation = {
   turns: Turn[];
   offer: Offer | null;
   moves: { move: string; rival_price_paise: number | null }[];
+  // Real offers from others that Dubash really spoke about.
+  rivals_told: number[];
 };
 export type Task = {
   id: string;

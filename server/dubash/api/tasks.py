@@ -17,7 +17,7 @@ from ..credits import SpendingRefused
 from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused
 from ..desk.jobs import Kind
-from ..desk.offers import best_offers, prices_given
+from ..desk.offers import best_offers, prices_given, rivals_told
 from ..documents import DocumentProblem
 from ..finder.suppliers import find_suppliers
 from ..finder.web import SearchFailed
@@ -389,6 +389,10 @@ def show_conversation(
         "turns": said,
         "offer": dict(offer) if offer else None,
         "moves": [dict(move) for move in moves],
+        "rivals_told": rivals_told(
+            [move["rival_price_paise"] for move in moves if move["rival_price_paise"]],
+            [turn["heard_text"] or "" for turn in said if turn["speaker"] == "dubash"],
+        ),
     }
 
 

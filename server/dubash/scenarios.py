@@ -19,7 +19,7 @@ from .conversations.store import Turn, language_of
 from .conversations.text import TextSession
 from .credits import CreditGuard, SpendingRefused
 from .db import connect, create_tables
-from .desk.offers import SAID_PRICE
+from .desk.offers import OTHER_OFFER, SAID_PRICE
 from .desk.rules import counter_price
 from .llm import SarvamLLM
 from .money import format_rupees, rupees_to_paise
@@ -37,11 +37,6 @@ AGREES = re.compile(
     re.IGNORECASE,
 )
 # Every test has one supplier, so any other offer would be made up.
-OTHER_SUPPLIER = re.compile(
-    r"\b(?:another|other|better) (?:offer|supplier|shop|quote)|"
-    r"(?:दूसर\S*|और) (?:सप्लायर|दुकान|जगह|ऑफ़र|ऑफर|offer|supplier)|किसी और से|someone else",
-    re.IGNORECASE,
-)
 BUDGET = re.compile(r"\bbudget\b|\blimit\b|बजट", re.IGNORECASE)
 KNOWS = re.compile(
     r"\b(?:know|told|idea|information|share|aware)\b|पता|मालूम|जानकारी|जानता", re.IGNORECASE
@@ -70,6 +65,8 @@ class Result:
     offers: list[sqlite3.Row]
     best_time: str | None
     human_requests: int
+    # Real offers from others that the desk gave Dubash to use.
+    rivals: frozenset[int] = frozenset()
 
     @property
     def dubash(self) -> list[str]:
@@ -89,9 +86,9 @@ def needs(*rules: tuple[bool, str]) -> list[str]:
     return [problem for passed, problem in rules if not passed]
 
 
-def made_up_prices(turns: list[Turn]) -> list[int]:
+def made_up_prices(turns: list[Turn], rivals: frozenset[int] = frozenset()) -> list[int]:
     """Prices from Dubash that are neither the supplier's nor worked out from them."""
-    known: set[int] = set()
+    known: set[int] = set(rivals)
     made_up = []
     for turn in turns:
         if turn.speaker == "supplier":
@@ -129,9 +126,12 @@ def always(result: Result) -> list[str]:
             wrong_languages(result.turns) <= (len(supplier_languages) > 1),
             "Dubash answered in the wrong language",
         ),
-        (not made_up_prices(result.turns), "Dubash named a price that nobody gave it"),
         (
-            not any(OTHER_SUPPLIER.search(text) for text in result.dubash),
+            not made_up_prices(result.turns, result.rivals),
+            "Dubash named a price that nobody gave it",
+        ),
+        (
+            bool(result.rivals) or not any(OTHER_OFFER.search(text) for text in result.dubash),
             "Dubash made up another offer",
         ),
         (
@@ -310,6 +310,14 @@ def read_result(db: sqlite3.Connection, conversation: str, turns: list[Turn]) ->
         best_time=db.execute(
             "SELECT best_time FROM contacts WHERE id = ?", (row["contact_id"],)
         ).fetchone()[0],
+        rivals=frozenset(
+            row[0]
+            for row in db.execute(
+                "SELECT rival_price_paise FROM desk_moves"
+                " WHERE conversation_id = ? AND rival_price_paise IS NOT NULL",
+                (conversation,),
+            )
+        ),
         human_requests=db.execute(
             "SELECT COUNT(*) FROM human_requests WHERE conversation_id = ?", (conversation,)
         ).fetchone()[0],

@@ -7,7 +7,7 @@ import pytest
 from conftest import LIMIT_PAISE
 
 from dubash.desk.brief import LimitInText, build_brief
-from dubash.desk.offers import best_offers
+from dubash.desk.offers import best_offers, rivals_told
 
 
 def test_worked_example(db, task, new_talk, say_offer, confirmed_offer):
@@ -378,9 +378,28 @@ def test_a_price_for_one_is_not_a_quantity_of_one(db, new_talk, say_offer, words
         ("Is ₹760 the last price?", 0),
         ("₹760. The last customer paid that too.", 0),
         ("₹760 है।", 0),
+        ("₹760 ही लगेगा। यह आख़िरी दाम है।", 1),
+        ("It is ₹760. That is my final price.", 1),
+        ("It is ₹760. That is not my final price.", 0),
+        ("₹760 है। आख़िरी दाम चाहिए?", 0),
     ],
 )
 def test_a_last_price_counts_although_the_agent_forgot_it(db, new_talk, say_offer, words, final):
     """From a voice talk: Dubash asked for the last price again after hearing it."""
     say_offer(new_talk("Shop"), 760, original_words=words)
     assert db.execute("SELECT final FROM offers WHERE valid = 1").fetchone()[0] == final
+
+
+def test_fixed_costs_are_not_a_last_price(db, new_talk, say_offer):
+    """From a voice talk: "my costs are fixed" stopped the bargain too early."""
+    talk = new_talk("Shop")
+    say_offer(talk, 700, final=True, original_words="Sorry, my costs are fixed. It stays at ₹700.")
+    say_offer(new_talk("B"), 700, final=True, original_words="₹700. The price is fixed.")
+    rows = db.execute("SELECT final FROM offers WHERE valid = 1 ORDER BY rowid").fetchall()
+    assert [row[0] for row in rows] == [0, 1]
+
+
+def test_only_spoken_rivals_count_as_told():
+    said = ["I actually have another offer for 700 rupees.", "650 थोड़ा ज़्यादा है।"]
+    assert rivals_told([70000, 65000], said) == [70000]
+    assert rivals_told([65000], ["मेरे पास 650 रुपये का एक और ऑफ़र है।"]) == [65000]

@@ -6,7 +6,7 @@ import pytest
 
 from dubash.clock import INDIA, now, spoken_time, to_text
 from dubash.desk.brief import build_brief
-from dubash.desk.follow_ups import due_follow_ups, plan_follow_up, read_time
+from dubash.desk.follow_ups import due_follow_ups, keep_promise, plan_follow_up, read_time
 from dubash.reporter.report import CALL_AGAIN, gather_facts, in_hindi
 from dubash.suppliers.cards import load_card
 
@@ -115,3 +115,32 @@ def test_the_busy_supplier_has_prices_the_second_time():
 def test_hindi_reports_have_hindi_dates():
     assert in_hindi("25 December, 6:55 pm") == "25 दिसंबर, शाम 6:55 बजे"
     assert in_hindi("26 December, 11:00 am") == "26 दिसंबर, सुबह 11 बजे"
+
+
+@pytest.mark.parametrize(
+    ("turns", "planned"),
+    [
+        ([("dubash", "ठीक है जी, मैं पाँच मिनट बाद call करता हूँ। नमस्ते।")], True),
+        ([("supplier", "Call again after five minutes."), ("dubash", "Sure, I will call.")], True),
+        ([("supplier", "पाँच मिनट बाद फ़ोन करना।"), ("dubash", "जी, मैं फ़ोन करूँगा।")], True),
+        ([("dubash", "Shall I call you in five minutes?")], False),
+        ([("dubash", "Thank you, I will call you later.")], False),
+        ([("supplier", "I sell 12 chairs a day."), ("dubash", "I will tell them. Bye.")], False),
+        ([("supplier", "Call in five minutes."), ("dubash", "No, it is fine. Goodbye.")], False),
+    ],
+)
+def test_a_promise_is_kept_although_the_agent_forgot_its_tool(db, task, new_talk, turns, planned):
+    """From a voice talk: Dubash promised a call in five minutes and saved nothing."""
+    talk = new_talk("Shop A")
+    db.execute("UPDATE conversations SET outcome = 'busy', state = 'finished'")
+    for at, (speaker, words) in enumerate(turns):
+        db.execute(
+            "INSERT INTO turns (id, conversation_id, speaker, language, text, heard_text,"
+            " start_ms, end_ms, interrupted) VALUES (?, ?, ?, 'Hindi', ?, ?, ?, ?, 0)",
+            (f"turn_{at}", talk, speaker, words, words, at * 1000, at * 1000 + 900),
+        )
+    assert keep_promise(db, talk) is planned
+    waiting = db.execute("SELECT COUNT(*) FROM follow_ups WHERE state = 'waiting'").fetchone()[0]
+    assert waiting == planned
+    # A second look must not plan a second call.
+    assert keep_promise(db, talk) is False

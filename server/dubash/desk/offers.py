@@ -61,13 +61,26 @@ SENTENCES = re.compile(r"[^.।!?\n]+[.।!?\n]?")
 # A comma inside 1,200 does not end a clause.
 CLAUSES = re.compile(r"(?:[^.।!?\n,]|(?<=\d),(?=\d))+[.।!?\n,]?")
 SAID_FINAL = re.compile(
-    r"\b(?:final|last|lowest|best|fixed|less|lower|aakhri|akhri)\b"
+    r"\b(?:final|last|lowest|best|less|lower|aakhri|akhri)\b"
+    r"|\bfixed (?:price|rate)|\b(?:price|rate) is fixed\b"
     r"|आख़िरी|आखिरी|आख़री|अंतिम|फ़ाइनल|फाइनल|लास्ट|कम नहीं|कम नही",
     re.IGNORECASE,
 )
 # Said together with a price, these leave no doubt. "Best" and "less" can mean other things.
 CLEARLY_FINAL = re.compile(
     r"\b(?:final|last|aakhri|akhri)\b|आख़िरी|आखिरी|आख़री|अंतिम|फ़ाइनल|फाइनल|लास्ट", re.IGNORECASE
+)
+# "₹760 ही लगेगा। यह आख़िरी दाम है।" says it in the next sentence.
+LAST_PRICE = re.compile(
+    r"\b(?:final|last|aakhri|akhri) (?:price|rate|offer|daam|dam|bhav|bhaav)\b"
+    r"|(?:आख़िरी|आखिरी|आख़री|अंतिम|फ़ाइनल|फाइनल|लास्ट) (?:दाम|भाव|क़ीमत|कीमत|रेट|प्राइस|price|rate)",
+    re.IGNORECASE,
+)
+# Dubash speaks about an offer from someone else.
+OTHER_OFFER = re.compile(
+    r"\b(?:another|other|better) (?:offer|supplier|shop|quote)|"
+    r"(?:दूसर\S*|और) (?:सप्लायर|दुकान|जगह|ऑफ़र|ऑफर|offer|supplier)|किसी और से|someone else",
+    re.IGNORECASE,
 )
 FOR_ALL = re.compile(r"\b(?:total|altogether|in all|kul)\b|कुल|टोटल", re.IGNORECASE)
 FOR_ONE = re.compile(
@@ -170,6 +183,11 @@ def prices_given(words: str) -> set[int | None]:
 
 def _named_last_price(words: str, price: int | None) -> bool:
     """ "आखिरी भाव ₹760 है" is final, even if the agent forgets to say so."""
+    sentences = SENTENCES.findall(words)
+    for before, after in zip(sentences, sentences[1:], strict=False):
+        if "?" not in before + after and _amounts(before)[0] == {price}:
+            if LAST_PRICE.search(after) and not (SAID_NO.search(after) or SAID_PRICE.search(after)):
+                return True
     return any(
         CLEARLY_FINAL.search(clause)
         and not clause.endswith("?")
@@ -177,6 +195,16 @@ def _named_last_price(words: str, price: int | None) -> bool:
         and price in {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(clause)}
         for clause in CLAUSES.findall(words)
     )
+
+
+def rivals_told(offered: list[int], dubash: list[str]) -> list[int]:
+    """The real offers that Dubash really spoke about. The desk can only ask it to."""
+    spoken: set[int | None] = set()
+    for text in dubash:
+        if OTHER_OFFER.search(text):
+            found = SAID_PRICE.findall(with_digits(text))
+            spoken |= {rupees_to_paise(one or two) for one, two in found}
+    return [price for price in dict.fromkeys(offered) if price in spoken]
 
 
 def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offer:
