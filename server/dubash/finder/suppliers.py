@@ -22,7 +22,7 @@ MOST_SITES = 24
 SITES_AT_ONCE = 8
 MOST_NUMBERS_OF_ONE = 4
 MOST_ADDRESSES_OF_ONE = 3
-MOST_SUPPLIERS = 8
+MOST_SUPPLIERS = 12
 # Home pages that are read when a site showed no address or number yet. Five cost one credit.
 MOST_HOME_PAGES = 10
 OPENING = 300
@@ -53,7 +53,7 @@ The buyer wants: {what}.
 The place: {place}.
 
 Return one entry for every site in the list, also for those that do not fit:
-site: the number of the site.
+site: the name of the site, copied exactly, such as example.in.
 own_site: true only if this is the website of one single business. False for a directory, a blog,
 a news page or a list of several businesses.
 name: the name of the business, exactly as it is written. Not a product and not a page heading.
@@ -81,7 +81,7 @@ def _maybe(kind: str) -> dict[str, list[str]]:
 
 
 FIELDS: dict[str, Any] = {
-    "site": {"type": "integer"},
+    "site": {"type": "string"},
     "own_site": {"type": "boolean"},
     "name": _maybe("string"),
     "offers": {"type": "boolean"},
@@ -138,8 +138,8 @@ class Site:
     # Each phone number with the text around it, and the page that shows it.
     numbers: dict[str, tuple[str, str]] = field(default_factory=dict)
 
-    def as_text(self, number: int) -> str:
-        lines = [f"Site {number}: {self.host}", f"Title: {self.title}", f"Opening: {self.opening}"]
+    def as_text(self) -> str:
+        lines = [f"Site: {self.host}", f"Title: {self.title}", f"Opening: {self.opening}"]
         lines += [f"Address part: {address}" for address in self.addresses]
         lines += [
             f"Number {letter}: {around}"
@@ -237,8 +237,8 @@ def is_address(address: str, text: str) -> bool:
     return bool(wanted) and len(shown) >= len(wanted) * (0.6 if pins else 0.8)
 
 
-def shows_trade(proof: str, what: str, site: Site) -> bool:
-    """Whether the site's own words name the thing itself, such as a fan and not only an AC."""
+def words_shown(proof: str, what: str, site: Site) -> float:
+    """How much of "plastic chairs" the site's own words name, from 0 to 1."""
     things = [
         re.sub(r"(?<=[xhs])es$|s$", "", word)
         for word in _words(what)
@@ -246,10 +246,17 @@ def shows_trade(proof: str, what: str, site: Site) -> bool:
     ]
     # A site in English cannot be compared with a wish in another script.
     things = [thing for thing in things if thing.isascii()]
+    if not things:
+        return 1
     shown = f"{site.title} {site.opening}"
     if is_written(proof, site.text):
         shown += f" {proof}"
-    return not things or any(thing in shown.lower() for thing in things)
+    return sum(thing in shown.lower() for thing in things) / len(things)
+
+
+def shows_trade(proof: str, what: str, site: Site) -> bool:
+    """Whether the site names the thing itself, such as a fan and not only an AC."""
+    return words_shown(proof, what, site) > 0
 
 
 def town_of(place: str) -> set[str]:
@@ -274,11 +281,22 @@ def _chosen(number: str | None, site: Site) -> str | None:
 
 
 def _read(llm: Thinker, prompt: str, sites: list[Site]) -> list[tuple[Site, dict[str, Any]]] | None:
-    """What the model says about each site, or None if it gave no clear answer twice."""
-    listed = "\n\n".join(site.as_text(at) for at, site in enumerate(sites, 1))
+    """What the model says about each site, or None if it gave no clear answer.
+
+    It sometimes skips a site, so those are asked about once more.
+    """
+    waiting = {site.host: site for site in sites}
+    read: list[tuple[Site, dict[str, Any]]] = []
+    clear = False
     for _ in range(2):
         answer = llm.answer(
-            [{"role": "system", "content": prompt}, {"role": "user", "content": listed}],
+            [
+                {"role": "system", "content": prompt},
+                {
+                    "role": "user",
+                    "content": "\n\n".join(site.as_text() for site in waiting.values()),
+                },
+            ],
             model="sarvam-105b",
             max_tokens=3000,
             reasoning_effort="low",
@@ -286,11 +304,18 @@ def _read(llm: Thinker, prompt: str, sites: list[Site]) -> list[tuple[Site, dict
             response_format=SCHEMA,
         )
         try:
-            read = json.loads(answer)["sites"]
-            return [(sites[one["site"] - 1], one) for one in read if 1 <= one["site"] <= len(sites)]
+            for one in json.loads(answer)["sites"]:
+                host = str(one["site"]).strip().lower().removeprefix("www.")
+                if host in waiting:
+                    read.append((waiting.pop(host), one))
+            clear = True
         except (json.JSONDecodeError, KeyError, TypeError):
-            logger.warning("The model gave no clear answer about %s sites", len(sites))
-    return None
+            logger.warning("The model gave no clear answer about %s sites", len(waiting))
+        if not waiting:
+            break
+    for host in waiting:
+        logger.info("Left out %s: the model said nothing about it", host)
+    return read if clear else None
 
 
 def find_suppliers(
@@ -328,7 +353,14 @@ def find_suppliers(
         raise SearchFailed("The web pages could not be read. Try again.")
     read = [found for answer in answers for found in answer or []]
     suppliers: dict[str, Found] = {}
-    for site, one in sorted(read, key=lambda found: not found[1]["in_area"]):
+    # The best matches come first: "plastic chairs" before "hospital chairs", then the area.
+    read.sort(
+        key=lambda found: (
+            -words_shown(found[1]["proof"] or "", what, found[0]),
+            not found[1]["in_area"],
+        )
+    )
+    for site, one in read:
         name, address = ((one[key] or "").strip() for key in ("name", "address"))
         phone = _chosen(one["number"], site)
         checks = {

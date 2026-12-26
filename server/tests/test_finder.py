@@ -44,7 +44,7 @@ class Reads:
         return json.dumps({"sites": self.suppliers})
 
 
-def said(site=1, name="Sharma Furniture", **more):
+def said(site="sharmafurniture.in", name="Sharma Furniture", **more):
     return {
         "site": site,
         "own_site": True,
@@ -98,8 +98,7 @@ def test_each_supplier_has_a_number_that_was_printed_and_its_source():
     [
         {"name": "Invented Chairs"},
         {"name": None},
-        {"site": 9},
-        {"site": 0},
+        {"site": "other.in"},
         {"own_site": False},
         {"offers": False},
         {"number": "D"},
@@ -164,9 +163,15 @@ def test_both_names_of_a_town_count_and_the_named_area_comes_first():
     )
     llm = Reads(
         said(
-            1, "Far Chairs", address="Hebbal, Bangalore 560024", in_area=False, proof="Far Chairs"
+            "far.in",
+            "Far Chairs",
+            address="Hebbal, Bangalore 560024",
+            in_area=False,
+            proof="Far Chairs",
         ),
-        said(2, "Near Chairs", address="Indiranagar, Bengaluru 560038", proof="Near Chairs"),
+        said(
+            "near.in", "Near Chairs", address="Indiranagar, Bengaluru 560038", proof="Near Chairs"
+        ),
     )
     search = Pages(far, near)
     found = find_suppliers(search, llm, "chairs", "Indiranagar, Bengaluru")
@@ -221,7 +226,8 @@ def test_many_sites_are_read_in_small_groups():
             return super().answer(messages)
 
     find_suppliers(Pages(*pages), Counts(), "chairs", "Jaipur")
-    assert sorted(asked) == [6, 7, 7]
+    # The model said nothing about any of them, so each group is asked once more.
+    assert sorted(asked) == [6, 6, 7, 7, 7, 7]
 
 
 def test_a_changed_word_in_the_address_is_forgiven():
@@ -236,7 +242,7 @@ def test_a_changed_word_in_the_address_is_forgiven():
 def test_the_site_itself_must_name_the_thing(proof, found):
     text = f"AC repair in Jaipur. {'We come fast. ' * 40} Also ceiling fan repair. " + PAGE.text
     page = Page("https://a.in", "Sharma Furniture AC repair", text)
-    llm = Reads(said(proof=proof))
+    llm = Reads(said("a.in", proof=proof))
     assert len(find_suppliers(Pages(page), llm, "ceiling fan", "Jaipur", repair=True)) == found
 
 
@@ -245,7 +251,7 @@ def test_a_missing_address_is_looked_up_on_the_home_page():
         Page("https://www.a.in/chairs", "Sharma Furniture plastic chairs", "Call 9829012345"), PAGE
     )
     search.homes = [Page("https://a.in/", "", f"Sharma Furniture, {ADDRESS}")]
-    found = find_suppliers(search, Reads(said()), "plastic chairs", "Jaipur")
+    found = find_suppliers(search, Reads(said("a.in")), "plastic chairs", "Jaipur")
     # The other site showed its address already, so it is not read again.
     assert search.read_too == ["https://a.in/"]
     assert [one.site for one in found] == ["a.in"]
@@ -257,3 +263,24 @@ def test_a_page_that_cannot_be_read_is_no_problem():
 
     assert WebSearch(ask=broken).read(["https://a.in/"]) == []
     assert WebSearch(ask=broken).read([]) == []
+
+
+def test_a_skipped_site_is_asked_about_again_and_the_best_match_comes_first():
+    text = "Sharma Furniture. {} 12 MI Road, Jaipur 302001. Call 98290123{}"
+    pages = [
+        Page("https://one.in", "Hospital chairs", text.format("Beds.", 11)),
+        Page("https://two.in", "Plastic chairs", text.format("Moulded.", 22)),
+    ]
+
+    class Skips(Reads):
+        asked = 0
+
+        def answer(self, messages, **options):
+            self.asked += 1
+            self.suppliers = [said("one.in" if self.asked == 1 else "two.in", proof=None)]
+            return super().answer(messages)
+
+    llm = Skips()
+    found = find_suppliers(Pages(*pages), llm, "plastic chairs", "Jaipur")
+    assert [one.site for one in found] == ["two.in", "one.in"]
+    assert "two.in" in llm.messages[1]["content"] and "one.in" not in llm.messages[1]["content"]
