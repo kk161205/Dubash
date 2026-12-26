@@ -239,7 +239,8 @@ class ConversationManager:
         english = write_report(facts, "English")
         if self._translator:
             try:
-                return language, self._translator.from_english(english, language)
+                names = [supplier["name"] for supplier in facts["suppliers"]]
+                return language, self._translator.from_english(english, language, names)
             except Exception as problem:
                 # Anything that goes wrong here must not cost the user the report itself.
                 logger.warning("The report stays in English: %s", type(problem).__name__)

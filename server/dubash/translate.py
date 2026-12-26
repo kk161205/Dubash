@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from collections.abc import Iterable
 
 from sarvamai import SarvamAI
 
@@ -12,8 +13,12 @@ TRANSLATE_MODEL = "sarvam-translate:v1"
 MAX_CHARACTERS = 2000
 
 
+# Stands for a supplier's name, which Sarvam Translate once turned into another name.
+MARK = re.compile(r"@(\d+)")
+
+
 class NumbersChanged(Exception):
-    """A price or a day was lost or changed, so the translation must not be shown."""
+    """A price, a day or a name was lost or changed, so the translation must not be shown."""
 
 
 def numbers_in(text: str) -> list[str]:
@@ -29,8 +34,15 @@ class SarvamTranslate:
         self._client = client
         self._guard = guard
 
-    def from_english(self, text: str, language: str) -> str:
-        """The same text in another language. Refused if any number is not the same."""
+    def from_english(self, text: str, language: str, names: Iterable[str] = ()) -> str:
+        """The same text in another language. Refused if any number is not the same.
+
+        `names` are left exactly as they are.
+        """
+        kept = sorted(set(names), key=len, reverse=True)
+        if kept:
+            whole = "|".join(rf"(?<!\w){re.escape(name)}(?!\w)" for name in kept)
+            text = re.sub(whole, lambda found: f"@{kept.index(found[0]) + 1}", text)
         if not text.strip() or len(text) > MAX_CHARACTERS:
             raise ValueError(f"Text must have 1 to {MAX_CHARACTERS} characters.")
         with self._guard.paid_request(
@@ -43,6 +55,9 @@ class SarvamTranslate:
                 model=TRANSLATE_MODEL,
                 numerals_format="international",
             )
-        if numbers_in(reply.translated_text) != numbers_in(text):
-            raise NumbersChanged("The translation changed a number.")
-        return reply.translated_text
+        translated = reply.translated_text
+        if numbers_in(translated) != numbers_in(text) or (
+            sorted(MARK.findall(translated)) != sorted(MARK.findall(text))
+        ):
+            raise NumbersChanged("The translation changed a number or a name.")
+        return MARK.sub(lambda found: kept[int(found[1]) - 1], translated) if kept else translated

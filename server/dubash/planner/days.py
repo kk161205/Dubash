@@ -88,3 +88,49 @@ def day_within(words: str, today: date) -> date | None:
         if pattern.search(words):
             return today + timedelta(days=(weekday - today.weekday() - 1) % 7 + 1)
     return None
+
+
+# In Hindi, Marathi, Bengali, Gujarati, Kannada, Malayalam, Odia, Punjabi, Tamil and Telugu.
+MONTHS = [
+    "jan(?:uary)?|जनवरी|जानेवारी|জানুয়ারি|জানুয়ারী|જાન્યુઆરી|ಜನವರಿ|ജനുവരി|ଜାନୁଆରୀ|ଜାନୁଆରି|ਜਨਵਰੀ|ஜனவரி|జనవరి",
+    "feb(?:ruary)?|फ़रवरी|फरवरी|फेब्रुवारी|ফেব্রুয়ারি|ফেব্রুয়ারী|ફેબ્રુઆરી|ಫೆಬ್ರವರಿ|ഫെബ്രുവരി|ଫେବୃଆରୀ|ଫେବ୍ରୁଆରୀ"
+    "|ਫ਼ਰਵਰੀ|ਫਰਵਰੀ|பிப்ரவரி|ఫిబ్రవరి",
+    "mar(?:ch)?|मार्च|মার্চ|માર્ચ|ಮಾರ್ಚ್|മാർച്ച്|ମାର୍ଚ୍ଚ|ਮਾਰਚ|மார்ச்|మార్చి",
+    "apr(?:il)?|अप्रैल|एप्रिल|এপ্রিল|એપ્રિલ|ಏಪ್ರಿಲ್|ഏപ്രിൽ|ଏପ୍ରିଲ|ਅਪ੍ਰੈਲ|ஏப்ரல்|ఏప్రిల్",
+    "may|मई|मे|মে|મે|ಮೇ|മേയ്|മെയ്|ମଇ|ମେ|ਮਈ|மே|మే",
+    "june?|जून|জুন|જૂન|ಜೂನ್|ജൂൺ|ଜୁନ|ਜੂਨ|ஜூன்|జూన్",
+    "july?|जुलाई|जुलै|জুলাই|જુલાઈ|ಜುಲೈ|ജൂലൈ|ଜୁଲାଇ|ਜੁਲਾਈ|ஜூலை|జూలై|జులై",
+    "aug(?:ust)?|अगस्त|ऑगस्ट|আগস্ট|ઑગસ્ટ|ઓગસ્ટ|ಆಗಸ್ಟ್|ഓഗസ്റ്റ്|ആഗസ്റ്റ്|ଅଗଷ୍ଟ|ਅਗਸਤ|ஆகஸ்ட்|ఆగస్ట్|ఆగస్టు",
+    "sept?(?:ember)?|सितंबर|सितम्बर|सप्टेंबर|সেপ্টেম্বর|સપ્ટેમ્બર|ಸೆಪ್ಟೆಂಬರ್|സെപ്റ്റംബർ|ସେପ୍ଟେମ୍ବର|ਸਤੰਬਰ"
+    "|செப்டம்பர்|సెప్టెంబర్",
+    "oct(?:ober)?|अक्टूबर|अक्तूबर|ऑक्टोबर|অক্টোবর|ઑક્ટોબર|ઓક્ટોબર|ಅಕ್ಟೋಬರ್|ഒക്ടോബർ|ଅକ୍ଟୋବର|ਅਕਤੂਬਰ|அக்டோபர்|అక్టోబర్",
+    "nov(?:ember)?|नवंबर|नवम्बर|नोव्हेंबर|নভেম্বর|નવેમ્બર|ನವೆಂಬರ್|നവംബർ|ନଭେମ୍ବର|ਨਵੰਬਰ|நவம்பர்|నవంబర్",
+    "dec(?:ember)?|दिसंबर|दिसम्बर|डिसेंबर|ডিসেম্বর|ડિસેમ્બર|ಡಿಸೆಂಬರ್|ഡിസംബർ|ଡିସେମ୍ବର|ਦਸੰਬਰ|டிசம்பர்|డిసెంబర్",
+]
+# "5 January", "5th January", "January 5" and "5 জানুয়ারির". A short name such as "may" or
+# "मे" must end there, so that "5 में" is not a date in May.
+DATES = [
+    re.compile(
+        rf"(?<!\d)(\d{{1,2}})(?:st|nd|rd|th|শে|ই|লা|রা|ঠা)?[\s-]+(?:{names})(?!{ending})"
+        rf"|(?<![a-z])(?:{names})\s*(\d{{1,2}})(?!\d)",
+        re.I,
+    )
+    for names, ending in (
+        (unicodedata.normalize("NFC", names), "[a-z]" if at != 4 else r"[a-z\u0900-\u0d7f]")
+        for at, names in enumerate(MONTHS)
+    )
+]
+
+
+def day_named(words: str, today: date) -> date | None:
+    """The date in "by 5 January", if the request names one date and no other."""
+    words = unicodedata.normalize("NFC", words)
+    days = set()
+    for month, pattern in enumerate(DATES, 1):
+        for before, after in pattern.findall(words):
+            try:
+                day = date(today.year, month, int(before or after))
+                days.add(day if day >= today else day.replace(year=today.year + 1))
+            except ValueError:
+                pass
+    return days.pop() if len(days) == 1 else None

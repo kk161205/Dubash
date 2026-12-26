@@ -2,6 +2,7 @@
 
 import io
 import json
+from datetime import date
 from types import SimpleNamespace
 
 import httpx
@@ -15,6 +16,7 @@ from dubash.credits import BudgetReached, CreditGuard
 from dubash.documents import DocumentProblem, SarvamDocuments
 from dubash.language_check import REQUESTS, wrong_in
 from dubash.languages import LANGUAGES, language_of_request
+from dubash.planner.days import day_named
 from dubash.planner.plan import make_plan
 from dubash.translate import NumbersChanged, SarvamTranslate, numbers_in
 
@@ -71,9 +73,29 @@ def test_a_translation_may_never_change_a_number(guard):
     assert numbers_in("௬௮௦ और ६८०") == ["680", "680"]
 
 
+def test_a_translation_may_never_change_a_name(guard):
+    sent = []
+
+    def handle(request):
+        sent.append(json.loads(request.content)["input"])
+        return httpx.Response(200, json={"request_id": "r", **answer, "source_language_code": "x"})
+
+    translate = SarvamTranslate(client_that(handle), guard)
+    names = ["Sharma", "Sharma Store 24", "City"]
+    english = "Best: Sharma Store 24, ₹680. Sharma was busy."
+    answer = {"translated_text": "@1 இலிருந்து ₹680. @2 பிஸி."}
+    shown = translate.from_english(english, "Tamil", names)
+    assert sent == ["Best: @1, ₹680. @2 was busy."]
+    assert shown == "Sharma Store 24 இலிருந்து ₹680. Sharma பிஸி."
+    for wrong in ("@1 ₹680. @1 பிஸி.", "@1 ₹680. 2 பிஸி.", "₹680."):
+        answer = {"translated_text": wrong}
+        with pytest.raises(NumbersChanged):
+            translate.from_english(english, "Tamil", names)
+
+
 @pytest.mark.parametrize("works", [True, False])
 def test_the_report_is_translated_or_stays_in_english(web, works):  # noqa: F811
-    def from_english(text, language):
+    def from_english(text, language, names):
         if not works:
             raise NumbersChanged
         return f"{language}: {text}"
@@ -93,7 +115,7 @@ def test_the_report_is_translated_or_stays_in_english(web, works):  # noqa: F811
 
 
 def test_a_cancelled_task_stays_cancelled_while_its_report_is_translated(web, db):  # noqa: F811
-    def from_english(text, language):
+    def from_english(text, language, names):
         db.execute("UPDATE tasks SET state = 'Cancelled'")
         return text
 
@@ -219,3 +241,34 @@ def test_the_limit_of_a_repair_is_found_even_if_the_model_misses_it(words, limit
     model = SimpleNamespace(answer=lambda *a, **k: json.dumps(read))
     found = make_plan(model, words, TODAY).max_price_rupees
     assert (found or "").replace(",", "") == (limit or "").replace(",", "")
+
+
+def test_a_date_is_found_in_every_language():
+    today = date(2026, 12, 26)
+    for language, words in REQUESTS.items():
+        assert day_named(words, today) == date(2027, 1, 5), language
+
+
+@pytest.mark.parametrize(
+    ("words", "day"),
+    [
+        ("আমার 30শে ডিসেম্বর এর মধ্যে 50টা চেয়ার দরকার", date(2026, 12, 30)),
+        ("आमच्याकडे 30 डिसेंबरपर्यंत पोहोचवा", date(2026, 12, 30)),
+        ("ಡಿಸೆಂಬರ್ 30ರ ಒಳಗೆ 50 ಕುರ್ಚಿಗಳು", date(2026, 12, 30)),
+        ("I may need 50 chairs", None),
+        ("मुझे 5 में से 3 चाहिए", None),
+        ("between 3 January and 5 January", None),
+        ("by January 50 chairs", None),
+        ("by 31 February", None),
+    ],
+)
+def test_only_one_clear_date_counts(words, day):
+    assert day_named(words, date(2026, 12, 26)) == day
+
+
+def test_the_plan_keeps_a_day_that_the_model_missed():
+    card = {"job": "buy", "item": "plastic chairs", "quantity": 50, "needed_by": None}
+    card |= {"max_price_rupees": 700, "user_language": "Bengali", "shareable_facts": []}
+    llm = SimpleNamespace(answer=lambda *_, **__: json.dumps(card))
+    plan = make_plan(llm, REQUESTS["Bengali"], date(2026, 12, 26))
+    assert plan.needed_by == date(2027, 1, 5) and not plan.missing

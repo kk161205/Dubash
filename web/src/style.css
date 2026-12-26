@@ -235,8 +235,8 @@ button:disabled {
 }
 .how {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1.5rem clamp(1.5rem, 4vw, 4rem);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1.5rem clamp(1.25rem, 3vw, 2.5rem);
   padding-block: clamp(2rem, 4vw, 3.5rem);
 }
 .how h3 {

@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, ValidationError
 from ..desk.jobs import Kind
 from ..languages import LANGUAGES, UserLanguage, language_of_request
 from ..money import format_rupees, rupees_to_paise
-from .days import day_within
+from .days import day_named, day_within
 
 PROMPT = """Read a request for a chore and return its details as JSON.
 Today is {today}. The request may be in any Indian language, in English, or mixed.
@@ -152,7 +152,7 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         # The model sometimes misses it. A repair has one price, so one amount is the limit.
         amounts = {rupees_to_paise(one or two) for one, two in RUPEES.findall(words)}
         paise = amounts.pop() if len(amounts) == 1 else None
-    needed_by = day_within(words, today) or read.needed_by
+    needed_by = day_within(words, today) or read.needed_by or day_named(words, today)
     if paper:
         needed_by = None
         if not mentions_price(words, paise):

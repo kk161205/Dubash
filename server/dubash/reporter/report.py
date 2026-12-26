@@ -216,7 +216,7 @@ def _first_and_last(facts: dict[str, Any], language: str) -> tuple[str, str]:
         )
     return (
         f"The best offer is from {best['name']}: {best['price']} each, {best['total']} in all,"
-        f" by {best['delivery']}.",
+        f" with delivery by {best['delivery']}.",
         "Nothing is agreed yet. Shall I go ahead?",
     )
 

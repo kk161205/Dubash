@@ -37,9 +37,10 @@ REQUESTS = {
     "Telugu": "నాకు జనవరి 5 లోపు 50 ప్లాస్టిక్ కుర్చీలు కావాలి. ఒక్కదానికి 700 రూపాయల కంటే ఎక్కువ వద్దు.",
 }
 REPORT = (
-    "The best offer is from Sharma Store: ₹680 each, ₹34,000 in all, by 30 December."
+    "The best offer is from Sharma Store: ₹680 each, ₹34,000 in all, with delivery by 30 December."
     " City Traders was busy. Nothing is agreed yet. Shall I go ahead?"
 )
+SUPPLIERS = ("Sharma Store", "City Traders")
 
 
 def wrong_in(card: TaskCard, language: str) -> list[str]:
@@ -65,7 +66,7 @@ def check(
     print(f"  heard ({heard.language_code}): {heard.text}")
     wrong = wrong_in(make_plan(llm, heard.text, india_today()), language)
     if language not in ("Hindi", "English"):
-        print(f"  report: {translate.from_english(REPORT, language)}")
+        print(f"  report: {translate.from_english(REPORT, language, SUPPLIERS)}")
     return wrong
 
 

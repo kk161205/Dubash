@@ -38,6 +38,10 @@ const EXAMPLES = [
 
 const HOW = [
   [
+    "It talks while you wait",
+    "Dubash opens a separate conversation with each supplier, all at once. You can read every one as it happens.",
+  ],
+  [
     "Your limit stays secret",
     "Dubash's voice never learns the most you will pay, so nobody can talk it out of it.",
   ],
@@ -105,7 +109,7 @@ export function Request({ publicDemo, busy, run, open }: Props) {
             It talks to four suppliers at the same time, bargains in Hindi and English, and brings
             the offers back to you.
             {publicDemo &&
-              " Free to try, without signing in. The suppliers here are AI, and nobody is phoned."}
+              " Free to try, without signing in. On this website an AI plays each supplier, with its own prices, and nobody is phoned."}
           </p>
           <div className="ask">
             <label htmlFor="words">What should Dubash do for you?</label>
