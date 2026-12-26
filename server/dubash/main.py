@@ -9,8 +9,10 @@ from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from sarvamai import SarvamAI
 
+from .api import assistant as assistant_api
 from .api import calls, status, tasks, tools
 from .api.deps import LOCAL_NAMES
+from .assistant import make_assistant
 from .config import PROGRAM, Settings, get_settings
 from .conversations.manager import ConversationManager
 from .credits import CreditGuard
@@ -69,15 +71,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.manager = ConversationManager(
         settings, guard, app.state.llm, app.state.speech, translator=app.state.translator
     )
+    search = app.state.search if settings.tavily_api_key else None
+    app.state.assistant = make_assistant(
+        settings, app.state.manager, app.state.llm, search, app.state.speech, app.state.translator
+    )
     app.state.visitors = None
     if settings.public_demo:
         # Strangers use this server, so it never holds paid voice conversations.
         settings.live_voice_enabled = False
         app.state.visitors = Visitors(
-            settings, guard, app.state.llm, app.state.speech, app.state.translator
+            settings,
+            guard,
+            app.state.llm,
+            app.state.speech,
+            app.state.translator,
+            search=search,
         )
     app.include_router(status.router)
     app.include_router(tasks.router)
+    app.include_router(assistant_api.router)
     if not settings.public_demo:
         app.include_router(tools.router)
         app.include_router(calls.router)

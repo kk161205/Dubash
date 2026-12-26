@@ -113,7 +113,14 @@ export type Credits = {
 
 declare global {
   interface Window {
-    pywebview?: { api: { come_back: () => Promise<void> } };
+    pywebview?: {
+      api: {
+        come_back: () => Promise<void>;
+        rest: () => Promise<void>;
+        details: (task: string) => Promise<void>;
+      };
+    };
+    dubashListen?: () => void;
   }
 }
 

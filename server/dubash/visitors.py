@@ -11,9 +11,11 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from fastapi import HTTPException
 
+from .assistant import Assistant, make_assistant
 from .clock import india_today
 from .config import Settings
 from .conversations.manager import ConversationManager
@@ -35,6 +37,7 @@ A_DAY = {
     "game": 5,
     "document": 3,
     "find": 5,
+    "voice": 20,
 }
 # What all visitors together may do in a day. The free search has a monthly limit.
 FOR_ALL = {"find": 30}
@@ -52,6 +55,7 @@ MAKE_ROOM_AFTER_SECONDS = 15 * 60
 class Visitor:
     settings: Settings
     manager: ConversationManager
+    assistant: Assistant
     seen: float = field(default_factory=time.monotonic)
 
 
@@ -64,6 +68,7 @@ class Visitors:
         speech: SarvamSpeech | None,
         translator: SarvamTranslate | None = None,
         clock: Callable[[], float] = time.monotonic,
+        search: Any = None,
     ) -> None:
         self._settings = settings
         self._guard = guard
@@ -71,6 +76,7 @@ class Visitors:
         self._speech = speech
         self._translator = translator
         self._clock = clock
+        self._search = search
         self._lock = threading.Lock()
         self._visitors: dict[str, Visitor] = {}
         self._used: Counter[tuple[str, str, str]] = Counter()
@@ -92,7 +98,13 @@ class Visitors:
                     settings, self._guard, self._llm, self._speech, translator=self._translator
                 )
                 manager.watch()
-                visitor = self._visitors[name] = Visitor(settings, manager)
+                visitor = self._visitors[name] = Visitor(
+                    settings,
+                    manager,
+                    make_assistant(
+                        settings, manager, self._llm, self._search, self._speech, self._translator
+                    ),
+                )
             visitor.seen = self._clock()
             return visitor
 

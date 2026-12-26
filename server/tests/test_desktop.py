@@ -20,14 +20,21 @@ def test_the_app_runs_its_own_server_on_this_computer_only(monkeypatch, settings
         assert json.load(reply)["public_demo"] is False
 
 
-def test_the_page_can_only_bring_the_window_back():
+def test_the_page_can_only_show_hide_and_open_a_request():
     bridge = desktop.Bridge()
     bridge.come_back()
     done = []
-    bridge._window = SimpleNamespace(restore=lambda: done.append("restore"), on_top=False)
+    bridge._window = SimpleNamespace(
+        show=lambda: done.append("show"), hide=lambda: done.append("hide")
+    )
+    bridge._open = done.append
     bridge.come_back()
-    assert done == ["restore"] and bridge._window.on_top is False
-    assert [name for name in dir(bridge) if not name.startswith("_")] == ["come_back"]
+    bridge.rest()
+    bridge.details("task_a1-b2")
+    bridge.details("https://elsewhere.example")
+    assert done == ["show", "hide", "task_a1-b2"]
+    public = [name for name in dir(bridge) if not name.startswith("_")]
+    assert public == ["come_back", "details", "rest"]
 
 
 def test_the_website_visits_itself_even_after_a_failure():

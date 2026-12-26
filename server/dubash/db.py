@@ -36,6 +36,11 @@ CREATE TABLE IF NOT EXISTS task_contacts (
     card_id TEXT NOT NULL,
     PRIMARY KEY (task_id, contact_id)
 );
+-- What Dubash remembers about its user: name, place and language.
+CREATE TABLE IF NOT EXISTS profile (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 -- Real businesses that were found on the web. Practice conversations never use them.
 CREATE TABLE IF NOT EXISTS shops (
     id TEXT PRIMARY KEY,

@@ -28,6 +28,7 @@ jobs:
           pyinstaller desktop/dubash_app.py --name Dubash --onefile --windowed --noconfirm
           --icon desktop/dubash.ico --collect-submodules uvicorn --collect-data dubash
           --add-data "web/dist;web/dist" --add-data "agent;agent"
+          --add-data "desktop/dubash.ico;desktop"
       - name: Start it once
         shell: pwsh
         run: |
@@ -47,8 +48,6 @@ jobs:
           Start-Process dist/Dubash.exe
           Start-Sleep 45
           Save-Screen "window"
-          (New-Object -ComObject Shell.Application).MinimizeAll()
-          Start-Sleep 2
           [System.Windows.Forms.SendKeys]::SendWait("^%d")
           Start-Sleep 5
           Save-Screen "shortcut"

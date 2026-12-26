@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { EXAMPLES } from "./examples";
 import { Stall } from "./Stall";
 import {
   read,
@@ -18,50 +19,6 @@ const PRACTICE: Record<Job, Supplier[]> = {
   buy: people("Sharma Store", "City Traders", "Gupta Traders", "Verma Stores"),
   repair: people("Raju Repairs", "HomeFix", "Khan Services", "Verma Works"),
 };
-
-const EXAMPLES = [
-  {
-    name: "50 कुर्सियाँ",
-    words: "मुझे एक हफ़्ते में 50 प्लास्टिक की कुर्सियाँ चाहिए, एक के 700 रुपये से ज़्यादा नहीं।",
-  },
-  {
-    name: "Fan repair",
-    words:
-      "My ceiling fan makes a loud noise and turns slowly. Find someone to repair it within 3 days, for at most 700 rupees.",
-  },
-  {
-    name: "नल की मरम्मत",
-    words: "रसोई का नल टपक रहा है। दो दिन में कोई ठीक कर दे, 500 रुपये से ज़्यादा नहीं।",
-  },
-  {
-    name: "50 நாற்காலிகள்",
-    words:
-      "எனக்கு ஒரு வாரத்திற்குள் 50 பிளாஸ்டிக் நாற்காலிகள் வேண்டும். ஒன்றுக்கு 700 ரூபாய்க்கு மேல் வேண்டாம்.",
-  },
-  {
-    name: "Office chairs",
-    words: "I need 12 office chairs within a week, at most 3500 rupees for each one.",
-  },
-];
-
-const HOW = [
-  [
-    "It talks while you wait",
-    "Dubash opens a separate conversation with each supplier, all at once. You can read every one as it happens.",
-  ],
-  [
-    "Your limit stays secret",
-    "Dubash's voice never learns the most you will pay, so nobody can talk it out of it.",
-  ],
-  [
-    "Real offers do the pushing",
-    "When one supplier gives a good price, Dubash tells the others about it and asks for better.",
-  ],
-  [
-    "You make the deal",
-    "You see every word that was said. Nothing is bought or booked until you approve one exact offer.",
-  ],
-];
 
 /** "real" only makes the list of shops. Each call is approved later, by itself. */
 type How = "text" | "voice" | "real";
@@ -112,18 +69,16 @@ export function Request({ publicDemo, canSearch, canSpeak, canCall, busy, run, o
       );
     });
 
-  const play = () => run(async () => open((await read<{ id: string }>("/game", {})).id));
-
   return (
     <>
       <section className="hero">
-        <h1>Say it once. Dubash gets you the better price.</h1>
+        <h1>Check each step yourself.</h1>
         <div>
           <p>
-            It finds suppliers, bargains with four at the same time in Hindi and English, and brings
-            the offers back to you.
+            Start from words, a bill or a list of suppliers. You see the plan and can change it
+            before anyone is called.
             {publicDemo &&
-              " Free to try, without signing in. On this website an AI plays each supplier, with its own prices, and nobody is phoned."}
+              " On this website an AI plays each supplier, with its own prices, and nobody is phoned."}
           </p>
           <div className="ask">
             <label htmlFor="words">What should Dubash do for you?</label>
@@ -180,32 +135,6 @@ export function Request({ publicDemo, canSearch, canSpeak, canCall, busy, run, o
         </div>
         <Stall />
       </section>
-
-      {!plan && (
-        <section className="how">
-          {HOW.map(([title, words]) => (
-            <div key={title}>
-              <h3>{title}</h3>
-              <p>{words}</p>
-            </div>
-          ))}
-        </section>
-      )}
-
-      {!plan && (
-        <section className="play">
-          <div>
-            <h2>Think you can out-bargain Dubash?</h2>
-            <p>
-              Be the shopkeeper. Dubash calls your shop to buy for someone else. Get the highest
-              price you can, in Hindi or English, then see what the buyer would have paid.
-            </p>
-          </div>
-          <button disabled={busy} onClick={play}>
-            Answer the call
-          </button>
-        </section>
-      )}
 
       {plan && (
         <PlanForm
@@ -278,7 +207,7 @@ function Microphone({
       Stop and use this
     </button>
   ) : (
-    <button id="speak" disabled={busy} onClick={begin}>
+    <button disabled={busy} onClick={begin}>
       Speak instead
     </button>
   );

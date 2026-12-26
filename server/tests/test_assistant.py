@@ -1,0 +1,219 @@
+"""The app's voice: one request, no steps to approve, and one decision at the end."""
+
+# ruff: noqa: F401, F811 (`web` is a fixture)
+
+import json
+import time
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+from test_tasks import READ, TODAY, web
+
+from dubash.assistant import Assistant, says_yes
+from dubash.clock import now, to_text
+from dubash.finder.suppliers import Found
+
+WHOLE = {**READ, "place": "Jaipur", "user_language": "English"}
+
+
+@pytest.fixture
+def dubash(web, settings, monkeypatch):
+    """Dubash with a scripted model. `plans` holds what it reads from each request."""
+    monkeypatch.setattr("dubash.assistant.india_today", lambda: TODAY)
+    monkeypatch.setattr("dubash.assistant.find_suppliers", lambda *asked, **more: [])
+    one = Assistant(web.manager, settings.database_path, web.llm, search=object())
+    one.plans, one.read = [WHOLE], []
+    usual = web.llm.answer
+
+    def answer(messages, **options):
+        if messages[0]["content"].startswith("Read a request"):
+            one.read.append(messages[1]["content"])
+            return json.dumps(one.plans.pop(0) if len(one.plans) > 1 else one.plans[0])
+        return usual(messages, **options)
+
+    web.llm.answer = answer
+    return one
+
+
+def wait(dubash, web):
+    web.manager.wait(dubash.task)
+    if dubash._searching:
+        dubash._searching.join(5)
+    dubash.look()
+
+
+def test_one_sentence_leads_to_one_question(dubash, web, db):
+    dubash.hear("50 plastic chairs in Jaipur within a week, at most 700 rupees each.")
+    assert dubash.state == "working" and "on it" in dubash.line.text
+    wait(dubash, web)
+    assert dubash.state == "deciding" and "₹680" in dubash.line.text
+    assert dubash.line.text.startswith("I spoke to four AI suppliers.")
+    # Nothing is approved until the user says yes to what was spoken.
+    assert db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0
+    offer = dubash._offer
+    dubash.hear("Yes, go ahead.")
+    web.manager.wait(dubash.task)
+    dubash.look()
+    assert dubash.state == "done" and "practice with AI suppliers" in dubash.line.text
+    assert [row[0] for row in db.execute("SELECT offer_id FROM approvals")] == [offer]
+
+
+def test_it_asks_once_for_everything_that_is_missing(dubash, web):
+    lacking = {**WHOLE, "max_price_rupees": None, "quantity": None, "place": None}
+    dubash.plans = [lacking, WHOLE]
+    dubash.hear("I need plastic chairs.")
+    assert dubash.state == "asking" and dubash.task is None
+    for part in ("how many", "the most you will pay", "area and town"):
+        assert part in dubash.line.text
+    dubash.hear("50, up to 700, in Jaipur")
+    assert dubash.state == "working"
+    # The model reads the first words too, and what was asked.
+    assert "I need plastic chairs." in dubash.read[1] and "50, up to 700" in dubash.read[1]
+    wait(dubash, web)
+
+
+def test_a_missing_day_means_within_a_week(dubash, web, db):
+    dubash.plans = [{**WHOLE, "needed_by": None}]
+    dubash.hear("chairs")
+    wait(dubash, web)
+    assert db.execute("SELECT needed_by FROM tasks").fetchone()[0] == "2027-01-01"
+
+
+@pytest.mark.parametrize("words", ["No, leave it.", "नहीं, रहने दो", "வேண்டாம்"])
+def test_a_no_orders_nothing(dubash, web, db, words):
+    dubash.hear("chairs")
+    task = dubash.task
+    wait(dubash, web)
+    dubash.hear(words)
+    assert dubash.state == "idle" and "Nothing was ordered" in dubash.line.text
+    assert db.execute("SELECT state FROM tasks WHERE id = ?", (task,)).fetchone()[0] == "Cancelled"
+    assert db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("words", "answer"),
+    [
+        ("Yes.", True),
+        ("हाँ, कर दो", True),
+        ("Go ahead", True),
+        ("ஆம்", True),
+        ("হ্যাঁ", True),
+        ("ਹਾਂ ਜੀ", True),
+        ("અવશ્ય, હા", True),
+        ("होय", True),
+        ("No", False),
+        ("Yes, no wait", False),
+        ("Don't do it", False),
+        ("మాకు వద్దు", False),
+        ("नको", False),
+        ("Yes, but ask for less", None),
+        ("OK, let me think", None),
+        ("Is that okay?", None),
+        ("What about Sharma Store", None),
+        ("", None),
+    ],
+)
+def test_only_a_plain_yes_is_a_yes(words, answer):
+    assert says_yes(words) is answer
+
+
+def test_an_unclear_answer_is_asked_again(dubash, web, db):
+    dubash.hear("chairs")
+    wait(dubash, web)
+    dubash.hear("Hmm, the weather is nice")
+    assert dubash.state == "deciding" and "clear yes or no" in dubash.line.text
+    assert db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0
+
+
+def test_changed_terms_ask_again_with_the_new_price(dubash, web, db):
+    web.llm.confirm_price = 690
+    dubash.hear("chairs")
+    wait(dubash, web)
+    first = dubash._offer
+    dubash.hear("yes")
+    web.manager.wait(dubash.task)
+    dubash.look()
+    assert dubash.state == "deciding" and "nothing is ordered" in dubash.line.text
+    assert dubash._offer != first
+
+
+def test_a_higher_limit_continues_the_same_request(dubash, web, db):
+    web.llm.price = 720
+    dubash.plans = [WHOLE, {**WHOLE, "max_price_rupees": 750}]
+    dubash.hear("chairs, 700 at most")
+    wait(dubash, web)
+    assert dubash.state == "asking" and "No offer was within your limit" in dubash.line.text
+    dubash.hear("Then up to 750")
+    assert dubash.state == "working" and "chairs, 700 at most" in dubash.read[1]
+    wait(dubash, web)
+    assert dubash.state == "deciding" and "₹720" in dubash.line.text
+
+
+def test_it_waits_for_a_call_back_that_comes_soon(dubash, web, db):
+    dubash.hear("chairs")
+    task = dubash.task
+    web.manager.wait(task)
+    contact = db.execute("SELECT contact_id FROM task_contacts").fetchone()[0]
+    db.execute(
+        "INSERT INTO follow_ups (id, task_id, contact_id, session_type, due_at)"
+        " VALUES ('f', ?, ?, 'text', ?)",
+        (task, contact, to_text(now() + timedelta(minutes=5))),
+    )
+    dubash._searching.join(5)
+    dubash.look()
+    assert dubash.state == "working"
+    # Asked about it, Dubash tells what it has.
+    dubash.hear("What do you have so far?")
+    assert dubash.state == "deciding" and "₹680" in dubash.line.text
+
+
+def test_stop_stops_everything(dubash, web, db):
+    dubash.hear("chairs")
+    dubash.hear("रुको, रद्द करो")
+    assert dubash.state == "idle" and dubash.task is None
+    assert db.execute("SELECT state FROM tasks").fetchone()[0] == "Cancelled"
+
+
+def test_it_remembers_name_town_and_language(dubash, web, db):
+    dubash.hear("My name is Sana. I need 50 chairs in Jaipur, at most 700.")
+    wait(dubash, web)
+    assert dubash.about() == {"name": "Sana", "place": "Jaipur", "language": "English"}
+    assert db.execute("SELECT user_name FROM tasks").fetchone()[0] == "Sana"
+    dubash.hear("no")
+    dubash.plans = [{**WHOLE, "place": None}]
+    dubash.hear("50 more chairs, 700")
+    assert dubash.state == "working"
+    wait(dubash, web)
+
+
+def test_real_shops_are_found_meanwhile_and_never_mixed_in(dubash, web, db, monkeypatch):
+    shop = Found("Wani", "+919829012345", "Jaipur", None, "https://a.in", "a.in")
+    monkeypatch.setattr("dubash.assistant.find_suppliers", lambda *asked, **more: [shop])
+    dubash.hear("chairs")
+    wait(dubash, web)
+    assert db.execute("SELECT name FROM shops").fetchone()[0] == "Wani"
+    assert dubash.as_json()["steps"][0] == {"who": "shops", "state": "1", "price_paise": None}
+    talked = [row[0] for row in db.execute("SELECT name FROM contacts")]
+    assert "Wani" not in talked and "Wani" not in dubash.line.text
+
+
+def test_the_window_talks_to_it(web):
+    sounds = SimpleNamespace(
+        listen=lambda *asked: SimpleNamespace(text="hello", language_code="en-IN"),
+        speak=lambda text, **how: b"RIFF",
+    )
+    web.app.state.speech = web.app.state.assistant.speech = sounds
+    web.app.state.assistant.llm = SimpleNamespace(
+        answer=lambda *asked, **more: json.dumps({**WHOLE, "item": None})
+    )
+    web.app.state.assistant.manager = web.manager
+    heard = web.post(
+        "/api/assistant/hear", files={"audio": ("a.webm", b"x")}, data={"seconds": "2"}
+    ).json()
+    assert heard["heard"] == "hello" and heard["state"] == "asking"
+    number = heard["say"]["number"]
+    assert web.get(f"/api/assistant/voice/{number}").content == b"RIFF"
+    assert web.get(f"/api/assistant/voice/{number - 1}").status_code == 404
+    kept = web.post("/api/assistant/about", json={"name": "Sana", "place": "Pune"}).json()
+    assert kept["name"] == "Sana" and web.get("/api/assistant").json()["about"] == kept

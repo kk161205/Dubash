@@ -1,0 +1,229 @@
+/* The small window of the Windows app */
+.voice {
+  --level: 0;
+  height: 100vh;
+  min-height: 0;
+  background: linear-gradient(#ffd45c, var(--sun) 45%, #ffb01a);
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+  overflow: hidden;
+}
+.voice.in-page {
+  height: 37rem;
+  background: #fff;
+  border-radius: 1.5rem;
+  margin-bottom: clamp(1.5rem, 3.5vw, 3rem);
+}
+.voice > * {
+  padding-inline: 1.1rem;
+}
+.voice header {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding-block: 0.6rem 0;
+  cursor: grab;
+}
+.voice header .brand {
+  margin-inline-end: auto;
+  font-size: 1.35rem;
+}
+.voice header button {
+  background: none;
+  border: 0;
+  padding: 0.35rem 0.55rem;
+  font-size: 0.95rem;
+}
+.voice header button:hover {
+  background: #ffffff80;
+}
+.orb {
+  position: relative;
+  width: 9.5rem;
+  height: 9.5rem;
+  margin: 0.9rem auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 50%;
+}
+.voice[data-steps="true"] .orb {
+  width: 6.5rem;
+  height: 6.5rem;
+  margin-block: 0.5rem;
+}
+.orb i {
+  position: absolute;
+  inset: 0;
+  border-radius: 47% 53% 56% 44% / 52% 45% 55% 48%;
+  animation: turn 14s linear infinite;
+  transition: scale 90ms linear;
+}
+.orb i:nth-child(1) {
+  background: #ffffffa6;
+  scale: calc(0.96 + var(--level) * 0.5);
+}
+.orb i:nth-child(2) {
+  background: var(--pink);
+  scale: calc(0.8 + var(--level) * 0.3);
+  animation-duration: 9s;
+  animation-direction: reverse;
+}
+.orb i:nth-child(3) {
+  background: var(--ink);
+  scale: calc(0.52 + var(--level) * 0.16);
+  animation-duration: 6s;
+}
+.voice[data-look="working"] .orb i,
+.voice[data-look="thinking"] .orb i {
+  animation-duration: 2.6s;
+}
+.voice[data-look="speaking"] .orb i:nth-child(2) {
+  animation:
+    turn 5s linear infinite reverse,
+    speak 0.62s ease-in-out infinite alternate;
+}
+.voice .line {
+  text-align: center;
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: 0.4rem;
+}
+.voice .line p {
+  font-size: 1.3rem;
+  line-height: 1.4;
+  font-weight: 700;
+  text-wrap: pretty;
+}
+.voice .line p.long {
+  font-size: 1.08rem;
+}
+.voice .line .heard {
+  font-size: 0.95rem;
+  font-weight: 400;
+}
+.voice .line [role="alert"] {
+  font-size: 1rem;
+  background: #fff;
+  border-radius: 0.7rem;
+  padding: 0.5rem 0.8rem;
+}
+.steps {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  display: grid;
+  gap: 0.25rem;
+}
+.steps li {
+  background: #ffffffd9;
+  border-radius: 0.7rem;
+  padding: 0.12rem 0.75rem;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.steps li[data-state="live"] {
+  background: #fff;
+  box-shadow: inset 0.3rem 0 0 var(--pink);
+}
+.steps small {
+  font-size: 0.9rem;
+  color: var(--quiet);
+}
+.in-page .orb i:nth-child(1) {
+  background: var(--sun);
+}
+.in-page .steps li,
+.in-page .steps li[data-state="live"],
+.in-page header button:hover {
+  background: var(--pale);
+}
+.voice .examples {
+  justify-content: center;
+}
+.voice > form:not(.about) {
+  display: flex;
+  gap: 0.5rem;
+  padding-block: 0.75rem 0.9rem;
+}
+.voice form input {
+  flex: 1;
+  width: 100%;
+}
+.voice .about {
+  grid-row: 2 / -1;
+  display: grid;
+  align-content: start;
+  gap: 0.9rem;
+  padding-block: 1rem;
+}
+@keyframes turn {
+  to {
+    rotate: 1turn;
+  }
+}
+@keyframes speak {
+  to {
+    scale: 0.96;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .orb i {
+    animation: none !important;
+  }
+}
+
+/* Around it on the website */
+button.brand {
+  background: none;
+  border: 0;
+  padding: 0;
+  min-height: 0;
+}
+.home {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+}
+.home {
+  grid-template-rows: auto 1fr;
+}
+.home h1 {
+  grid-column: 1;
+}
+.home > div {
+  align-self: end;
+  padding-bottom: 0;
+}
+.home .voice {
+  grid-area: 1 / 2 / 3 / 3;
+}
+.work {
+  padding-inline: 0 !important;
+}
+.work > * {
+  padding-inline: var(--edge);
+}
+.lives {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 2rem clamp(2rem, 5vw, 5rem);
+  padding-block: 0 clamp(2rem, 4vw, 3.5rem);
+}
+.lives div {
+  display: grid;
+  gap: 0.7rem;
+  align-content: start;
+  justify-items: start;
+}
+@media (max-width: 56rem) {
+  .home,
+  .lives {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .home .voice {
+    grid-area: auto;
+  }
+  .home .stall {
+    display: none;
+  }
+}

@@ -69,6 +69,18 @@ def manager(request: Request, guest: Guest) -> "ConversationManager":
     return guest.manager if guest else request.app.state.manager
 
 
+def assistant(request: Request, name: Annotated[str, Depends(visitor_name)], guest: Guest) -> Any:
+    """One for this computer, and on the website one for each visitor."""
+    state = request.app.state
+    if state.llm is None or state.speech is None:
+        raise HTTPException(409, "Set SARVAM_API_KEY in .env, then restart the server.")
+    if not guest:
+        return state.assistant
+    address = request.client.host if request.client else ""
+    guest.assistant.count = lambda what: state.visitors.count(what, name, address)
+    return guest.assistant
+
+
 def share_of(what: str) -> Any:
     """Count this step towards the visitor's daily share, if there are visitors."""
 

@@ -105,7 +105,9 @@ On [Render](https://render.com), choose **New > Blueprint** and this repository.
 
 ## Windows app
 
-The app is one file, `Dubash.exe`. Press **Ctrl+Alt+D** anywhere in Windows to bring it up and start speaking a chore. When the offers are in, its window comes back on its own.
+Dubash works as a website and as an app. The website is for trying it without an install. The app lives in your computer.
+
+The app is one file, `Dubash.exe`. It waits beside the clock. Press **Ctrl+Alt+D** in any program and say what you need. A small window listens, goes away while Dubash works, and comes back when it needs your yes or no. "See the work" opens the shops it found and every conversation.
 
 Without a key it uses the public website. To run everything on your own computer, put a file named `.env` with your `SARVAM_API_KEY` in `%APPDATA%\Dubash`. The GitHub job "Windows app" builds it and starts it once before it is offered for download.
 

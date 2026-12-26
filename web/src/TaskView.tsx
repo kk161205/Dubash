@@ -36,16 +36,12 @@ export function TaskView({ id, busy, run, leave, canCall }: Props) {
   useEffect(() => {
     let timer = 0;
     let stopped = false;
-    let was = "";
     const look = async () => {
       try {
         const next = await read<Task>(`/tasks/${id}`);
         if (stopped) return;
         setTask(next);
         setLost("");
-        // In the Windows app, the window comes back when Dubash needs the user.
-        if (was === "Talking" && next.state !== was) window.pywebview?.api.come_back();
-        was = next.state;
         // The report is written just after the talks end.
         const waiting =
           !next.report && ["AwaitingDealApproval", "NoGoodOffer"].includes(next.state);

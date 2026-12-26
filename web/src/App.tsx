@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { read, rupees, type Credits, type Status } from "./api";
+import { Home } from "./Home";
 import { Request } from "./Request";
 import { TaskView } from "./TaskView";
 
@@ -17,6 +18,7 @@ export function App() {
       .catch((error: Error) => setProblem(error.message))
       .finally(() => setBusy(false));
   }, []);
+  /** A request, "plan" for the page with every step, or nothing for the first page. */
   const open = (id: string) => {
     history.replaceState(null, "", id ? `#${id}` : location.pathname);
     setProblem("");
@@ -33,10 +35,19 @@ export function App() {
       .catch((error: Error) => setProblem(error.message));
   }, [busy, task]);
 
+  // In the Windows app the small window is the first page, so this one shows the steps.
+  const first = window.pywebview ? "plan" : "";
+
   return (
     <main>
       <header className="top">
-        <strong className="brand">Dubash</strong>
+        {task ? (
+          <button className="brand" onClick={() => open(first)}>
+            Dubash
+          </button>
+        ) : (
+          <strong className="brand">Dubash</strong>
+        )}
         <span lang="hi">दो भाषा</span>
       </header>
       {problem && (
@@ -51,14 +62,22 @@ export function App() {
             : "Set SARVAM_API_KEY in .env, then restart the server."}
         </p>
       )}
-      {task ? (
+      {!task ? (
+        <Home
+          publicDemo={!!status?.public_demo}
+          canCall={!!status?.can_call}
+          busy={busy}
+          run={run}
+          open={open}
+        />
+      ) : task !== "plan" ? (
         <TaskView
           canCall={!!status?.can_call}
           key={task}
           id={task}
           busy={busy}
           run={run}
-          leave={() => open("")}
+          leave={() => open(first)}
         />
       ) : (
         <Request

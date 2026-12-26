@@ -1,9 +1,8 @@
 """Endpoints for the web app."""
 
-import json
 import secrets
 import sqlite3
-from datetime import date, timedelta
+from datetime import timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
@@ -19,14 +18,14 @@ from ..desk.approvals import ApprovalRefused
 from ..desk.jobs import Kind
 from ..desk.offers import best_offers, is_real, prices_given, rivals_told
 from ..documents import DocumentProblem
-from ..finder.suppliers import MOST_SUPPLIERS, find_suppliers
+from ..finder.suppliers import find_suppliers
 from ..finder.web import SearchFailed
-from ..languages import LANGUAGES, UserLanguage
+from ..languages import LANGUAGES
 from ..memory import find_or_add
-from ..money import rupees_to_paise
 from ..planner.files import MAX_BYTES, FileProblem, read_suppliers
-from ..planner.plan import PlanFailed, TaskCard, make_plan, mentions_price
+from ..planner.plan import PlanFailed, TaskCard, make_plan
 from ..reporter.report import closest_offer
+from ..requests import NewTask, TaskRefused, add_task
 from ..speech import MAX_LISTEN_SECONDS
 from ..suppliers.person import PERSON, ROUNDS, Round
 from .deps import Config, Database, local_only, manager, share_of
@@ -35,8 +34,6 @@ router = APIRouter(prefix="/api", dependencies=[Depends(local_only)])
 
 # A little sound before and after the words, so that they do not start or end sharply.
 PROOF_MARGIN_MS = 300
-# Who plays the people that Dubash talks to.
-CARDS: dict[str, str] = {"buy": "supplier", "repair": "repair"}
 MAX_AUDIO_BYTES = 5 * 1024 * 1024
 
 
@@ -55,32 +52,6 @@ Sarvam = Annotated[Any, Depends(sarvam)]
 
 class Words(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
-
-
-class Supplier(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
-    language: Literal["Hindi", "English"] | None = None
-
-
-class Shop(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
-    phone: str = Field(pattern=r"^\+91[1-9]\d{9}$")
-    area: str | None = Field(default=None, max_length=120)
-    source: str = Field(pattern=r"^https?://", max_length=2000)
-
-
-class NewTask(BaseModel):
-    user_name: str = Field(min_length=1, max_length=80)
-    user_language: UserLanguage
-    job: Kind = "buy"
-    item: str = Field(min_length=1, max_length=100)
-    quantity: int = Field(gt=0, le=1_000_000)
-    needed_by: date
-    max_price_rupees: str
-    shareable_facts: list[Annotated[str, Field(max_length=200)]] = Field(default=[], max_length=10)
-    # Played by an AI. Without them, the task is only for real shops.
-    suppliers: list[Supplier] = Field(default=[], max_length=MAX_AT_ONCE)
-    shops: list[Shop] = Field(default=[], max_length=MOST_SUPPLIERS)
 
 
 class Start(BaseModel):
@@ -168,51 +139,10 @@ def read_document(state: Sarvam, file: Annotated[UploadFile, File()]) -> TaskCar
 
 @router.post("/tasks")
 def create_task(task: NewTask, db: Database) -> dict[str, str]:
-    if not (task.suppliers or task.shops):
-        raise HTTPException(422, "Add at least one supplier.")
-    limit = rupees_to_paise(task.max_price_rupees)
-    if limit is None:
-        raise HTTPException(422, "The highest price is not a clear amount.")
-    shared = [task.item, task.user_name, *task.shareable_facts]
-    shared += [supplier.name for supplier in (*task.suppliers, *task.shops)]
-    if any(mentions_price(text, limit) for text in shared):
-        raise HTTPException(422, "Suppliers would hear your highest price. Remove it.")
-    names = {supplier.name.strip().lower() for supplier in task.suppliers}
-    if len(names) != len(task.suppliers) or "" in names:
-        raise HTTPException(422, "Each supplier needs a different name.")
-    task_id = new_id("task")
-    with transaction(db):
-        db.execute(
-            "INSERT INTO tasks (id, state, user_name, user_language, item, quantity, needed_by,"
-            " max_price_paise, shareable_facts, created_at, job)"
-            " VALUES (?, 'AwaitingPlanApproval', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                task_id,
-                task.user_name,
-                task.user_language,
-                task.item,
-                1 if task.job == "repair" else task.quantity,
-                task.needed_by.isoformat(),
-                limit,
-                json.dumps(task.shareable_facts),
-                to_text(now()),
-                task.job,
-            ),
-        )
-        for position, supplier in enumerate(task.suppliers, start=1):
-            contact = find_or_add(db, supplier.name.strip(), supplier.language)
-            db.execute(
-                "INSERT INTO task_contacts VALUES (?, ?, ?, ?)",
-                (task_id, contact, position, f"{CARDS[task.job]}_{position}"),
-            )
-        db.executemany(
-            "INSERT INTO shops VALUES (?, ?, ?, ?, ?, ?, ?)",
-            [
-                (new_id("shop"), task_id, position, one.name, one.phone, one.area, one.source)
-                for position, one in enumerate(task.shops, start=1)
-            ],
-        )
-    return {"id": task_id}
+    try:
+        return {"id": add_task(db, task)}
+    except TaskRefused as refused:
+        raise HTTPException(422, str(refused)) from None
 
 
 class CallShop(BaseModel):

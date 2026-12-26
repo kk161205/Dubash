@@ -161,9 +161,20 @@ def _others(facts: dict[str, Any], language: str) -> str:
     best = facts["best offer"]
     by, until = ("for a visit on", "को आकर") if facts.get("job") == "repair" else ("by", "तक")
     lines = []
+    priced = sum("price" in fact for fact in facts["suppliers"])
+    # A list of prices is tiring to hear, and the screen shows them all.
+    together = bool(best) and priced > 2
+    if together:
+        lines.append(
+            f"बाकी {priced - 1} दाम इससे बेहतर नहीं हैं।"
+            if language == "Hindi"
+            else f"The other {priced - 1} offers are not better."
+        )
     for fact in facts["suppliers"]:
         name, price, time = fact["name"], fact.get("price"), fact.get(CALL_AGAIN)
         if best and name == best["name"]:
+            continue
+        if price and together:
             continue
         price = price and price.split()[0]
         above = fact["result"] == ABOVE_LIMIT
