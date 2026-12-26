@@ -94,6 +94,7 @@ export function Voice({ inPage, work, seeWork }: Props) {
   const orb = useRef<HTMLButtonElement>(null);
   const player = useRef<HTMLAudioElement>(null);
   const hearing = useRef<AbortController>(undefined);
+  const noMicrophone = useRef(false);
   const said = useRef<number>(undefined);
   const moodNow = useRef<Mood>("quiet");
   const feel = useCallback((next: Mood) => {
@@ -135,7 +136,12 @@ export function Voice({ inPage, work, seeWork }: Props) {
         control.signal,
       );
     } catch {
-      setProblem("Dubash cannot use the microphone. Allow it in Windows, or type below.");
+      noMicrophone.current = true;
+      setProblem(
+        inPage
+          ? "The microphone is blocked here. Type below, or allow it in your browser."
+          : "Dubash cannot use the microphone. Allow it in Windows, or type below.",
+      );
     }
     if (!spoken) {
       feel("quiet");
@@ -145,7 +151,7 @@ export function Voice({ inPage, work, seeWork }: Props) {
     form.append("audio", spoken.sound, "words.webm");
     form.append("seconds", spoken.seconds.toFixed(1));
     await send(() => read("/assistant/hear", form));
-  }, [feel, send]);
+  }, [feel, send, inPage]);
 
   // The shortcut key in Windows calls this.
   useEffect(() => {
@@ -200,7 +206,8 @@ export function Voice({ inPage, work, seeWork }: Props) {
         if (moodNow.current !== "speaking") return;
         feel("quiet");
         // Only if it was heard to the end. A tap on the orb cuts it off and listens by itself.
-        if (asks && audio.ended) start();
+        // Without a microphone, the person answers on the screen.
+        if (asks && audio.ended && !noMicrophone.current) start();
       } catch {
         // The words are on the screen, so the person can still read and answer.
         if (moodNow.current === "speaking") feel("quiet");
@@ -215,6 +222,13 @@ export function Voice({ inPage, work, seeWork }: Props) {
     const timer = window.setTimeout(() => window.pywebview?.api.rest(), REST_AFTER_MS);
     return () => window.clearTimeout(timer);
   }, [resting, now?.state, now?.say.number]);
+
+  const answer = (text: string) => {
+    hearing.current?.abort();
+    player.current?.pause();
+    setHeard(text);
+    send(() => read("/assistant/say", { text }));
+  };
 
   const busy = now?.state === "working" || now?.state === "confirming";
   const look = mood === "quiet" && busy ? "working" : mood;
@@ -302,15 +316,21 @@ export function Voice({ inPage, work, seeWork }: Props) {
               ))}
             </div>
           )}
+          {now?.state === "deciding" && look !== "thinking" && (
+            <div className="answers">
+              <button className="main" onClick={() => answer("Yes")}>
+                Yes, go ahead
+              </button>
+              <button onClick={() => answer("No")}>No</button>
+            </div>
+          )}
           <form
             onSubmit={(event) => {
               event.preventDefault();
               const text = typed.trim();
               if (!text) return;
-              player.current?.pause();
               setTyped("");
-              setHeard(text);
-              send(() => read("/assistant/say", { text }));
+              answer(text);
             }}
           >
             <input
