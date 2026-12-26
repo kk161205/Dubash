@@ -26,7 +26,16 @@ from .translate import SarvamTranslate
 logger = logging.getLogger(__name__)
 
 # What one visitor may do in a day.
-A_DAY = {"plan": 10, "speech": 10, "talk": 3, "deal": 6, "report": 6, "game": 5, "document": 3}
+A_DAY = {
+    "plan": 10,
+    "speech": 10,
+    "talk": 3,
+    "deal": 6,
+    "report": 6,
+    "game": 5,
+    "document": 3,
+    "find": 5,
+}
 # People who share an internet connection count together, but get more room.
 SAME_ADDRESS = 4
 MAX_VISITORS = 30

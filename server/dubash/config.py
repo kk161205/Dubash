@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     public_base_url: str | None = None
     tool_shared_secret: SecretStr | None = None
 
+    # Optional. Without it the web search still works, with a lower limit.
+    tavily_api_key: SecretStr | None = None
+
     data_dir: Path = Path("data")
 
     # The website that anyone may use. Never set this on your own computer.

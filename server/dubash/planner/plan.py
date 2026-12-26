@@ -25,9 +25,10 @@ needed_by: the last acceptable day for the delivery or the visit, as YYYY-MM-DD,
 "5 ਜਨਵਰੀ ਤੱਕ" and "ജനുവരി 5നകം" both mean by 5 January.
 max_price_rupees: the most the user will pay for ONE piece, or null. If the user gave only
 a total for several pieces, use null. For "repair", the most for the whole job.
+place: the area and town where it is needed, in English, such as "Malviya Nagar, Jaipur", or null.
 user_language: the main language of the request.
-shareable_facts: other useful facts for a supplier, in English, such as where to deliver, or
-what is wrong with the thing to repair.
+shareable_facts: other useful facts for a supplier, in English, such as the quality or brand
+wanted, where to deliver, or what is wrong with the thing to repair.
 Leave out who it is for. Never put a budget, a price or a limit here.
 
 Use null for anything that is not said. Never guess.
@@ -46,6 +47,7 @@ SCHEMA = {
                 "quantity": {"type": ["integer", "null"]},
                 "needed_by": {"type": ["string", "null"]},
                 "max_price_rupees": {"type": ["number", "null"]},
+                "place": {"type": ["string", "null"]},
                 "user_language": {"type": "string", "enum": list(LANGUAGES)},
                 "shareable_facts": {"type": "array", "items": {"type": "string"}},
             },
@@ -55,6 +57,7 @@ SCHEMA = {
                 "quantity",
                 "needed_by",
                 "max_price_rupees",
+                "place",
                 "user_language",
                 "shareable_facts",
             ],
@@ -74,6 +77,7 @@ class Read(BaseModel):
     quantity: int | None = None
     needed_by: date | None = None
     max_price_rupees: float | None = None
+    place: str | None = None
     user_language: UserLanguage = "Hindi"
     shareable_facts: list[str] = Field(default=[], max_length=10)
 
@@ -84,6 +88,7 @@ class TaskCard(BaseModel):
     quantity: int | None
     needed_by: date | None
     max_price_rupees: str | None
+    place: str | None
     user_language: UserLanguage
     shareable_facts: list[str]
     missing: list[str]
@@ -105,6 +110,7 @@ quantity: how many pieces of that thing, or null. For "repair", always 1.
 needed_by: null.
 max_price_rupees: the price of ONE piece of that thing as printed, or null. For "repair", the
 total for the whole job as printed.
+place: null.
 user_language: the main language of the paper.
 shareable_facts: at most 3 facts about the thing itself, in English, such as its size, colour
 or brand. No price, name, address, phone number, tax number or bill number.
@@ -173,6 +179,8 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
     return TaskCard(
         job=read.job,
         **values,
+        # Without it Dubash cannot look for suppliers, but the user may know some already.
+        place=None if paper else (read.place or "").strip()[:80] or None,
         # The words themselves show the language better than the model does.
         user_language=language_of_request(words, read.user_language),
         shareable_facts=[

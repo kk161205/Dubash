@@ -19,6 +19,8 @@ from ..desk.approvals import ApprovalRefused
 from ..desk.jobs import Kind
 from ..desk.offers import best_offers, prices_given
 from ..documents import DocumentProblem
+from ..finder.suppliers import find_suppliers
+from ..finder.web import SearchFailed
 from ..languages import LANGUAGES, UserLanguage
 from ..memory import find_or_add
 from ..money import rupees_to_paise
@@ -118,6 +120,26 @@ def plan(words: Words, state: Sarvam) -> TaskCard:
         raise HTTPException(402, str(refused)) from None
     except PlanFailed as failed:
         raise HTTPException(422, str(failed)) from None
+
+
+class Wanted(BaseModel):
+    job: Kind = "buy"
+    item: str = Field(min_length=2, max_length=100)
+    place: str = Field(min_length=2, max_length=80)
+
+
+@router.post("/suppliers", dependencies=[share_of("find")])
+def find(wanted: Wanted, state: Sarvam) -> list[dict[str, str | None]]:
+    """Real suppliers from the web, each with the page where its number is printed."""
+    try:
+        found = find_suppliers(
+            state.search, state.llm, wanted.item, wanted.place, repair=wanted.job == "repair"
+        )
+    except SpendingRefused as refused:
+        raise HTTPException(402, str(refused)) from None
+    except SearchFailed as failed:
+        raise HTTPException(502, str(failed)) from None
+    return [one.as_json() for one in found]
 
 
 @router.post("/document", dependencies=[share_of("document")])
