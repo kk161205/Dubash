@@ -12,7 +12,31 @@ from pydantic import SecretStr
 
 ADDRESS = "https://api.tavily.com/search"
 WAIT_SECONDS = 25
-MOST_PAGES = 10
+MOST_PAGES = 20
+# Their pages mix many businesses, hide the real numbers or show private people's numbers.
+NOT_FROM = [
+    "aajjo.com",
+    "asklaila.com",
+    "dial4trade.com",
+    "exportersindia.com",
+    "facebook.com",
+    "indiamart.com",
+    "instagram.com",
+    "justdial.com",
+    "linkedin.com",
+    "mouthshut.com",
+    "olx.in",
+    "pinterest.com",
+    "quikr.com",
+    "quora.com",
+    "reddit.com",
+    "sulekha.com",
+    "tradeindia.com",
+    "wikipedia.org",
+    "x.com",
+    "yellowpages.in",
+    "youtube.com",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +81,7 @@ class WebSearch:
             "max_results": MOST_PAGES,
             "include_raw_content": "text",
             "country": "india",
+            "exclude_domains": NOT_FROM,
         }
         try:
             found = self._ask(body, self._key)["results"]

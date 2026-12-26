@@ -9,15 +9,16 @@ import pytest
 from pydantic import SecretStr
 from test_tasks import web
 
-from dubash.finder.suppliers import find_suppliers, pieces_of
+from dubash.finder.suppliers import find_suppliers, numbers_in
 from dubash.finder.web import Page, SearchFailed, WebSearch
 
 PAGE = Page(
-    "https://www.example.in/jaipur/chairs",
-    "Plastic chair dealers in Jaipur",
-    "Sharma Furniture, MI Road, Jaipur. Rated 4.4. Call 98290-12345. "
-    "Gupta Traders, Pune, 0141 2345678. Order 1234567890, 01/01/2026, GST 08ABCDE1234F1Z5.",
+    "https://www.sharmafurniture.in/contact",
+    "Sharma Furniture, plastic chairs in Jaipur",
+    "Sharma Furniture. Rated 4.4. 12 MI Road, Jaipur 302001. Call 98290-12345. "
+    "We deliver to Pune. Website by Web Makers, 98111 22334. GST 08ABCDE1234F1Z5.",
 )
+ADDRESS = "12 MI Road, Jaipur 302001"
 
 
 class Pages:
@@ -35,16 +36,18 @@ class Reads:
 
     def answer(self, messages, **options):
         self.messages = messages
-        return json.dumps({"suppliers": self.suppliers})
+        return json.dumps({"sites": self.suppliers})
 
 
-def said(piece, name, **more):
+def said(site=1, name="Sharma Furniture", **more):
     return {
-        "piece": piece,
+        "site": site,
+        "own_site": True,
         "name": name,
-        "area": None,
-        "fits": True,
-        "near": True,
+        "offers": True,
+        "address": ADDRESS,
+        "number": "A",
+        "in_area": True,
         "known_for": None,
         **more,
     }
@@ -66,32 +69,42 @@ def said(piece, name, **more):
     ],
 )
 def test_only_phone_numbers_are_taken(text, phones):
-    assert [piece.phone for piece in pieces_of([Page("https://a.in", "", text)])] == phones
+    assert list(numbers_in(text)) == phones
 
 
 def test_each_supplier_has_a_number_that_was_printed_and_its_source():
-    llm = Reads(said(1, "Sharma Furniture", area="MI Road", known_for="Rated 4.4"))
+    llm = Reads(said(known_for="Rated 4.4"))
     search = Pages(PAGE)
     (found,) = find_suppliers(search, llm, "plastic chairs", "Jaipur")
     assert found.as_json() == {
         "name": "Sharma Furniture",
         "phone": "+919829012345",
-        "area": "MI Road",
+        "area": ADDRESS,
         "known_for": "Rated 4.4",
-        "source": "https://www.example.in/jaipur/chairs",
-        "site": "example.in",
+        "source": "https://www.sharmafurniture.in/contact",
+        "site": "sharmafurniture.in",
     }
     assert "Jaipur" in search.asked[0] and ">>>98290-12345<<<" in llm.messages[1]["content"]
 
 
-def test_what_the_model_makes_up_is_left_out():
-    llm = Reads(
-        said(1, "Invented Chairs"),
-        said(9, "Sharma Furniture"),
-        said(2, "Gupta Traders", near=False),
-        said(1, "Sharma Furniture", fits=False),
-    )
-    assert find_suppliers(Pages(PAGE), llm, "plastic chairs", "Jaipur") == []
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"name": "Invented Chairs"},
+        {"name": None},
+        {"site": 9},
+        {"site": 0},
+        {"own_site": False},
+        {"offers": False},
+        {"number": "D"},
+        {"number": None},
+        {"address": None},
+        {"address": "5 Station Road, Jaipur 302006"},
+        {"address": "We deliver to Pune"},
+    ],
+)
+def test_what_is_wrong_or_made_up_is_left_out(wrong):
+    assert find_suppliers(Pages(PAGE), Reads(said(**wrong)), "plastic chairs", "Jaipur") == []
 
 
 def test_no_numbers_means_no_model_and_no_cost():
@@ -119,7 +132,7 @@ def test_the_search_sends_no_account_and_explains_its_limit():
 
 def test_the_website_finds_suppliers(web):
     web.app.state.search = Pages(PAGE)
-    web.app.state.llm = Reads(said(1, "Sharma Furniture"))
+    web.app.state.llm = Reads(said())
     wanted = {"item": "plastic chairs", "place": "Jaipur"}
     assert web.post("/api/suppliers", json=wanted).json()[0]["phone"] == "+919829012345"
 
@@ -132,16 +145,27 @@ def test_the_website_finds_suppliers(web):
     assert reply.status_code == 502 and "did not work" in reply.json()["detail"]
 
 
-def test_a_directory_is_not_a_supplier():
-    page = Page("https://www.dial4trade.com/x", "Dial4Trade", "Dial4Trade. Call 98290-12345.")
-    llm = Reads(said(1, "Dial4Trade"))
-    assert find_suppliers(Pages(page), llm, "plastic chairs", "Jaipur") == []
+def test_directories_are_never_read():
+    page = Page("https://dir.indiamart.com/x", "Chairs", "Sharma Furniture. 98290-12345. Jaipur")
+    assert find_suppliers(Pages(page), None, "plastic chairs", "Jaipur") == []
 
 
-def test_the_whole_town_is_searched_when_an_area_has_few():
-    llm = Reads(said(1, "Sharma Furniture"))
-    search = Pages(PAGE)
-    found = find_suppliers(search, llm, "plastic chairs", "Malviya Nagar, Jaipur")
-    assert [one.name for one in found] == ["Sharma Furniture"]
-    assert "Malviya Nagar" in search.asked[0] and "Malviya Nagar" not in search.asked[-1]
-    assert "Jaipur" in search.asked[-1]
+def test_both_names_of_a_town_count_and_the_named_area_comes_first():
+    far = Page("https://far.in", "Far Chairs", "Far Chairs, Hebbal, Bangalore 560024. 9829012345")
+    near = Page(
+        "https://near.in", "Near Chairs", "Near Chairs, Indiranagar, Bengaluru 560038. 9829054321"
+    )
+    llm = Reads(
+        said(1, "Far Chairs", address="Hebbal, Bangalore 560024", in_area=False),
+        said(2, "Near Chairs", address="Indiranagar, Bengaluru 560038"),
+    )
+    search = Pages(far, near)
+    found = find_suppliers(search, llm, "chairs", "Indiranagar, Bengaluru")
+    assert [one.name for one in found] == ["Near Chairs", "Far Chairs"]
+    assert "Indiranagar" in search.asked[0] and "Indiranagar" not in search.asked[1]
+
+
+def test_a_maker_is_not_a_repairer():
+    llm = Reads(said())
+    find_suppliers(Pages(PAGE), llm, "ceiling fan", "Jaipur", repair=True)
+    assert "only makes or sells" in llm.messages[0]["content"]

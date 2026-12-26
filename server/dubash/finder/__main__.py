@@ -4,6 +4,7 @@ It costs a few paise for Sarvam 105B. Add `--repair` for a repair or another ser
 """
 
 import argparse
+import logging
 import sys
 
 from sarvamai import SarvamAI
@@ -23,6 +24,8 @@ def main() -> int:
     parser.add_argument("--repair", action="store_true")
     asked = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
+    logging.basicConfig(format="%(message)s")
+    logging.getLogger("dubash.finder").setLevel(logging.INFO)
     settings = get_settings()
     if not settings.sarvam_api_key:
         print("Set SARVAM_API_KEY in .env first.")
