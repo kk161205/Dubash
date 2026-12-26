@@ -56,6 +56,8 @@ own_site: true only if this is the website of one single business. False for a d
 a news page or a list of several businesses.
 name: the name of the business, exactly as it is written. Not a product and not a page heading.
 offers: true only if {offers}
+proof: at most 12 words, copied exactly from the site, that name what it sells or repairs and fit
+the buyer. Null if there are none.
 address: the address of its shop or office that is nearest to the place, copied exactly as it is
 written, with the town. Null if no address is written. A town where it only delivers is no address.
 number: the letter (A, B, C or D) in front of its best number for a
@@ -81,6 +83,7 @@ FIELDS: dict[str, Any] = {
     "own_site": {"type": "boolean"},
     "name": _maybe("string"),
     "offers": {"type": "boolean"},
+    "proof": _maybe("string"),
     "address": _maybe("string"),
     "number": {"type": ["string", "null"], "enum": ["A", "B", "C", "D", None]},
     "in_area": {"type": "boolean"},
@@ -208,6 +211,30 @@ def is_written(words: str, text: str) -> bool:
     return bool(wanted) and set(wanted) <= set(_words(text))
 
 
+def is_address(address: str, text: str) -> bool:
+    """Whether the site shows this address. The model may change a word, but not the PIN code."""
+    wanted = {word for word in _words(address) if len(word) > 2}
+    shown = wanted & set(_words(text))
+    pins = {re.sub(r"\D", "", pin) for pin in PIN_CODE.findall(address)}
+    if not pins <= {re.sub(r"\D", "", pin) for pin in PIN_CODE.findall(text)}:
+        return False
+    return bool(wanted) and len(shown) >= len(wanted) * (0.6 if pins else 0.8)
+
+
+def shows_trade(proof: str, what: str, text: str) -> bool:
+    """Whether the site's own words name the thing itself, such as a fan and not only an AC."""
+    if not is_written(proof, text):
+        return False
+    things = [
+        re.sub(r"(?<=[xhs])es$|s$", "", word)
+        for word in _words(what)
+        if len(word) > 2 and word not in ("repair", "service", "and", "for", "the", "with")
+    ]
+    # A site in English cannot be compared with a wish in another script.
+    things = [thing for thing in things if thing.isascii()]
+    return not things or any(thing in proof.lower() for thing in things)
+
+
 def town_of(place: str) -> set[str]:
     """The names of the town in "Malviya Nagar, Jaipur", in lower case."""
     town = " ".join(_words(place.rpartition(",")[2] or place))
@@ -275,7 +302,9 @@ def find_suppliers(
     if not sites:
         return []
     prompt = PROMPT.format(what=what, place=place, offers=REPAIRS if repair else SELLS)
-    groups = [sites[at : at + SITES_AT_ONCE] for at in range(0, len(sites), SITES_AT_ONCE)]
+    # Dealt out like cards, so that no group has a single site.
+    count = -(-len(sites) // SITES_AT_ONCE)
+    groups = [sites[at::count] for at in range(count)]
     with ThreadPoolExecutor(len(groups)) as pool:
         answers = list(pool.map(lambda group: _read(llm, prompt, group), groups))
     if all(answer is None for answer in answers):
@@ -288,9 +317,10 @@ def find_suppliers(
         checks = {
             "not a single business": one["own_site"],
             "does not offer this": one["offers"],
+            "its words do not show this": shows_trade(one["proof"] or "", what, site.text),
             "no clear number": phone is not None,
             "name not on the site": is_written(name, site.text),
-            "address not on the site": is_written(address, site.text),
+            "address not on the site": is_address(address, site.text),
             "another town": not address or in_town(address, place),
         }
         problems = [problem for problem, right in checks.items() if not right]

@@ -45,6 +45,7 @@ def said(site=1, name="Sharma Furniture", **more):
         "own_site": True,
         "name": name,
         "offers": True,
+        "proof": "plastic chairs",
         "address": ADDRESS,
         "number": "A",
         "in_area": True,
@@ -96,11 +97,15 @@ def test_each_supplier_has_a_number_that_was_printed_and_its_source():
         {"site": 0},
         {"own_site": False},
         {"offers": False},
+        {"proof": None},
+        {"proof": "Website by Web Makers"},
+        {"proof": "cheap plastic chairs"},
         {"number": "D"},
         {"number": None},
         {"address": None},
         {"address": "5 Station Road, Jaipur 302006"},
         {"address": "We deliver to Pune"},
+        {"address": "12 MI Road, Jaipur 302009"},
     ],
 )
 def test_what_is_wrong_or_made_up_is_left_out(wrong):
@@ -151,13 +156,15 @@ def test_directories_are_never_read():
 
 
 def test_both_names_of_a_town_count_and_the_named_area_comes_first():
-    far = Page("https://far.in", "Far Chairs", "Far Chairs, Hebbal, Bangalore 560024. 9829012345")
+    far = Page("https://far.in", "Far Chairs", "Far chairs, Hebbal, Bangalore 560024. 9829012345")
     near = Page(
         "https://near.in", "Near Chairs", "Near Chairs, Indiranagar, Bengaluru 560038. 9829054321"
     )
     llm = Reads(
-        said(1, "Far Chairs", address="Hebbal, Bangalore 560024", in_area=False),
-        said(2, "Near Chairs", address="Indiranagar, Bengaluru 560038"),
+        said(
+            1, "Far Chairs", address="Hebbal, Bangalore 560024", in_area=False, proof="Far Chairs"
+        ),
+        said(2, "Near Chairs", address="Indiranagar, Bengaluru 560038", proof="Near Chairs"),
     )
     search = Pages(far, near)
     found = find_suppliers(search, llm, "chairs", "Indiranagar, Bengaluru")
@@ -167,7 +174,7 @@ def test_both_names_of_a_town_count_and_the_named_area_comes_first():
 
 def test_a_maker_is_not_a_repairer():
     llm = Reads(said())
-    find_suppliers(Pages(PAGE), llm, "ceiling fan", "Jaipur", repair=True)
+    assert not find_suppliers(Pages(PAGE), llm, "ceiling fan", "Jaipur", repair=True)
     assert "only makes or sells" in llm.messages[0]["content"]
 
 
@@ -212,4 +219,9 @@ def test_many_sites_are_read_in_small_groups():
             return super().answer(messages)
 
     find_suppliers(Pages(*pages), Counts(), "chairs", "Jaipur")
-    assert sorted(asked) == [4, 8, 8]
+    assert sorted(asked) == [6, 7, 7]
+
+
+def test_a_changed_word_in_the_address_is_forgiven():
+    llm = Reads(said(address="Shop 12, MI Road, Jaipur 302001"))
+    assert len(find_suppliers(Pages(PAGE), llm, "plastic chairs", "Jaipur")) == 1
