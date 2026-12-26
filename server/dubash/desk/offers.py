@@ -5,10 +5,11 @@ import sqlite3
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
-from ..clock import now, spoken_date, to_text
+from ..clock import india_today, now, spoken_date, to_text
 from ..db import new_id
 from ..money import format_rupees, rupees_to_paise
 from ..numbers import with_digits
+from ..planner.days import day_said
 from .jobs import BUY, Job, job_of
 from .rules import (
     MAX_REPEATS,
@@ -78,6 +79,9 @@ ABOUT_A_DAY = re.compile(
     r"|तक|डिलीवर|डिलिवर|पहुँच|पहुंच|भेज|दिन|हफ|कल|परसों|आज|आऊँ|आऊं|आएँ|आएं|आ जा",
     re.IGNORECASE,
 )
+
+# "We are closed on Sunday" names a day that is not the offer.
+CLOSED = re.compile(r"\b(?:closed|holiday|busy|off|band|chhutti)\b|बंद|छुट्टी|व्यस्त", re.IGNORECASE)
 
 STAY_OPEN = " Do not call the price, the quantity or the date fine, and accept nothing."
 
@@ -183,6 +187,9 @@ def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offe
     ):
         # The agent filled in the date that the user needs. The supplier has not said one.
         day = None
+    elif day and not (SAID_NO.search(words) or CLOSED.search(words) or "?" in words):
+        # "I can come on Sunday" is Sunday, even if the agent sent the last day that suits the user.
+        day = day_said(words, india_today(), day)
     if price is not None and price * limits.quantity in said:
         # "36,000 for all of them" was divided correctly by the agent.
         pass

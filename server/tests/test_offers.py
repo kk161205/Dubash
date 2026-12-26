@@ -48,7 +48,6 @@ def test_agent_cannot_skip_repeating_back(new_talk, say_offer):
         "नहीं, ये सही नहीं है",
         "Not right",
         "ठीक है, सोचकर बताता हूँ।",
-        "Yes, but by 2 January.",
         "Is that right?",
         "Nahi ji, do sau piece hain. Haan, yeh sahi hai.",
         None,
@@ -316,6 +315,26 @@ def test_a_corrected_price_replaces_the_agreed_one(db, new_talk, say_offer):
 )
 def test_the_users_date_is_not_saved_as_the_suppliers(db, new_talk, say_offer, words, saved):
     say_offer(new_talk("Shop"), 690, original_words=words)
+    assert db.execute("SELECT delivery_date FROM offers").fetchone()[0] == saved
+
+
+@pytest.mark.parametrize(
+    ("words", "saved"),
+    [
+        ("₹650 for the whole job. I can come on Sunday.", "2026-12-27"),
+        ("₹650 पूरे काम का, रविवार को आ जाऊँगा।", "2026-12-27"),
+        ("₹650, by 28 December.", "2026-12-28"),
+        ("Yes, but by 2 January.", "2027-01-02"),
+        # 1 January is a Friday, so the agent was right.
+        ("₹650, I will come on Friday.", "2027-01-01"),
+        ("₹650. We are closed on Sunday, I will come after that.", "2027-01-01"),
+        ("₹650. I can't come on Sunday, but the 1st is fine.", "2027-01-01"),
+        ("₹650, Sunday or Monday, whichever day you like.", "2027-01-01"),
+    ],
+)
+def test_the_day_that_the_supplier_named_counts(db, new_talk, say_offer, words, saved):
+    """From the website: the supplier said Sunday, and Dubash repeated the user's last day."""
+    say_offer(new_talk("Shop"), 650, original_words=words)
     assert db.execute("SELECT delivery_date FROM offers").fetchone()[0] == saved
 
 

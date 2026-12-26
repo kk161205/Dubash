@@ -48,7 +48,7 @@ def no_network(monkeypatch):
 @pytest.fixture(autouse=True)
 def fixed_day(monkeypatch):
     """The dates in these tests must not go out of date."""
-    for module in ("api.tools", "api.tasks", "desk.brief"):
+    for module in ("api.tools", "api.tasks", "desk.brief", "desk.offers"):
         monkeypatch.setattr(f"dubash.{module}.india_today", lambda: TODAY)
 
 

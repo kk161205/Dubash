@@ -134,3 +134,17 @@ def day_named(words: str, today: date) -> date | None:
             except ValueError:
                 pass
     return days.pop() if len(days) == 1 else None
+
+
+def day_said(words: str, today: date, guess: date) -> date:
+    """The one date or weekday that somebody named, or `guess` if that fits the words too."""
+    named = day_named(words, today)
+    if named:
+        return named
+    words = unicodedata.normalize("NFC", words)
+    weekdays = {at for at, names in enumerate(WEEKDAYS) if re.search(names, words, re.I)}
+    if len(weekdays) != 1 or guess.weekday() in weekdays:
+        return guess
+    if re.search(rf"(?<!\d){guess.day}(?!\d)", words):
+        return guess
+    return today + timedelta(days=(weekdays.pop() - today.weekday() - 1) % 7 + 1)
