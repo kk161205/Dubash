@@ -107,6 +107,7 @@ def test_each_supplier_has_a_number_that_was_printed_and_its_source():
         {"address": "5 Station Road, Jaipur 302006"},
         {"address": "We deliver to Pune"},
         {"address": "12 MI Road, Jaipur 302009"},
+        {"address": "14 MI Road, Jaipur 302001"},
     ],
 )
 def test_what_is_wrong_or_made_up_is_left_out(wrong):

@@ -228,13 +228,13 @@ def is_written(words: str, text: str) -> bool:
 
 
 def is_address(address: str, text: str) -> bool:
-    """Whether the site shows this address. The model may change a word, but not the PIN code."""
+    """Whether the site shows this address. The model may change a word, but no number."""
+    # "Gali No. 1" instead of "Gali No. 3" leads to the wrong door.
+    if not set(re.findall(r"\d+", address)) <= set(re.findall(r"\d+", text)):
+        return False
     wanted = {word for word in _words(address) if len(word) > 2}
     shown = wanted & set(_words(text))
-    pins = {re.sub(r"\D", "", pin) for pin in PIN_CODE.findall(address)}
-    if not pins <= {re.sub(r"\D", "", pin) for pin in PIN_CODE.findall(text)}:
-        return False
-    return bool(wanted) and len(shown) >= len(wanted) * (0.6 if pins else 0.8)
+    return bool(wanted) and len(shown) >= len(wanted) * (0.6 if PIN_CODE.search(address) else 0.8)
 
 
 def words_shown(proof: str, what: str, site: Site) -> float:
@@ -331,6 +331,7 @@ def find_suppliers(
             f"{what} {who} in {place} contact us phone address",
             f"{what} {who} in {town} contact us phone address",
             f"{what} {'service at home' if repair else 'wholesaler supplier'} {town} call mobile",
+            *([f"electrician or technician for {what} repair {town} contact"] if repair else []),
         )
     ):
         try:
