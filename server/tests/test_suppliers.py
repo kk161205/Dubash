@@ -312,3 +312,12 @@ def test_a_repairer_talks_about_a_job_not_pieces():
 def test_practice_prices_are_whole_rupees():
     pricing = fit_to_task(load_card("supplier_1"), 80_00, 50, 7).pricing
     assert pricing.opening % 100 == pricing.floor % 100 == 0
+
+
+def test_a_supplier_stands_by_the_day_it_agreed_to():
+    """From a live run: it agreed to 2 January, then said 1 January, and the deal fell through."""
+    llm = FakeLLM(thought("हाँ, सही है।"))
+    talk = SupplierBrain(load_card("supplier_1"), llm, date(2026, 12, 25))
+    talk.already_offered(65000, date(2027, 1, 2))
+    talk.reply_to("क्या यह सब सही है?")
+    assert "2 January" in llm.prompts[0][0]["content"]

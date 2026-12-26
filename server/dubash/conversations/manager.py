@@ -368,7 +368,8 @@ class ConversationManager:
         try:
             with transaction(db):
                 row = db.execute(
-                    "SELECT conversations.task_id, offers.price_paise, task_contacts.card_id"
+                    "SELECT conversations.task_id, offers.price_paise, offers.delivery_date,"
+                    " task_contacts.card_id"
                     ", EXISTS (SELECT 1 FROM conversations AS before"
                     " WHERE before.task_id = conversations.task_id AND before.kind = 'quote'"
                     " AND before.contact_id = conversations.contact_id"
@@ -397,7 +398,7 @@ class ConversationManager:
                     row["card_id"],
                     "text",
                     stop,
-                    row["price_paise"],
+                    (row["price_paise"], date.fromisoformat(row["delivery_date"])),
                     again=bool(row["called_before"]),
                 )
             finally:
@@ -457,7 +458,7 @@ class ConversationManager:
         card_id: str,
         session_type: str,
         stop: threading.Event,
-        confirm_paise: int | None = None,
+        agreed: tuple[int, date] | None = None,
         again: bool = False,
     ) -> None:
         try:
@@ -467,8 +468,8 @@ class ConversationManager:
             else:
                 card = self._fitted(load_card(card_id, again), conversation)
                 brain = SupplierBrain(card, self._llm, self._today(), conversation)
-            if confirm_paise is not None:
-                brain.already_offered(confirm_paise)
+            if agreed:
+                brain.already_offered(*agreed)
             if session_type == "voice":
                 voice = VoiceSession(
                     self._settings,
@@ -487,7 +488,7 @@ class ConversationManager:
                     self._llm,
                     brain,
                     conversation,
-                    confirming=confirm_paise is not None,
+                    confirming=agreed is not None,
                     stop=stop,
                 )
                 self._sessions[conversation] = text

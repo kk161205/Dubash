@@ -14,7 +14,7 @@ from ..conversations.store import language_of
 from ..desk.offers import CLAUSES, SAID_NO
 from ..money import format_rupees
 from ..numbers import with_digits
-from .cards import PriceBook, RoleCard
+from .cards import Delivery, PriceBook, RoleCard
 
 logger = logging.getLogger(__name__)
 
@@ -221,23 +221,24 @@ class SupplierBrain:
         self._numbers = WITHOUT_PRICES
         self._fallback = NO_PRICE
         if card.delivery:
-            day = card.delivery.date_from(today)
-            self._numbers = (REPAIR_PRICES if card.work == "repair" else WITH_PRICES).format(
-                quantity=card.delivery.quantity_available,
-                delivery=f"{day:%A} {day.day} {day:%B}",
-            )
-            self._fallback = {
-                language: line.format(
-                    quantity=card.delivery.quantity_available, day=f"{day.day} {day:%B}"
-                )
-                for language, line in FALLBACK[card.work].items()
-            }
+            self._promise(card.delivery, card.delivery.date_from(today))
 
-    def already_offered(self, paise: int) -> None:
-        """For a confirming conversation: the supplier stands by its earlier price."""
+    def _promise(self, delivery: Delivery, day: date) -> None:
+        self._numbers = (REPAIR_PRICES if self.card.work == "repair" else WITH_PRICES).format(
+            quantity=delivery.quantity_available, delivery=f"{day:%A} {day.day} {day:%B}"
+        )
+        self._fallback = {
+            language: line.format(quantity=delivery.quantity_available, day=f"{day.day} {day:%B}")
+            for language, line in FALLBACK[self.card.work].items()
+        }
+
+    def already_offered(self, paise: int, day: date) -> None:
+        """For a confirming conversation: the supplier stands by its earlier price and day."""
         if self.prices:
             self.prices.stand_by(paise)
             self._agreed_before = True
+        if self.card.delivery:
+            self._promise(self.card.delivery, day)
 
     def language_now(self) -> str:
         start = self.card.languages.start
