@@ -8,6 +8,7 @@ number and an address in the right town are really written there.
 import json
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol
 from urllib.parse import urlsplit
@@ -17,10 +18,14 @@ from .web import NOT_FROM, Page, SearchFailed
 logger = logging.getLogger(__name__)
 
 MOST_SITES = 24
+# With more, the model gets lazy or its answer breaks off.
+SITES_AT_ONCE = 8
 MOST_NUMBERS_OF_ONE = 4
 MOST_ADDRESSES_OF_ONE = 3
 MOST_SUPPLIERS = 8
 OPENING = 300
+# "Top 7 dealers" lists other businesses, even on a business's own blog.
+A_LIST = re.compile(r"\b(?:top|best)\s+\d+\b|\b\d+\s+(?:best|top)\b", re.IGNORECASE)
 
 # With or without +91 or 0, and with spaces or dashes anywhere, as people write numbers.
 NUMBER = re.compile(r"(?<![\d.,/=_-])(\+?91[\s-]*|0)?((?:\d[\s-]?){9}\d)(?![\d/_=]|[.,]\d)")
@@ -53,8 +58,8 @@ name: the name of the business, exactly as it is written. Not a product and not 
 offers: true only if {offers}
 address: the address of its shop or office that is nearest to the place, copied exactly as it is
 written, with the town. Null if no address is written. A town where it only delivers is no address.
-number: the letter of its best number for a buyer to phone. Never a fax or a number of someone
-else, such as a web designer. Null if none.
+number: the letter (A, B, C or D) in front of its best number for a
+buyer to phone. Never a fax or a number of someone else, such as a web designer. Null if none.
 in_area: true only if the address is in the very area that the buyer named.
 known_for: at most 8 words from the text about its quality, such as a rating, a brand or years in
 business, or null.
@@ -77,7 +82,7 @@ FIELDS: dict[str, Any] = {
     "name": _maybe("string"),
     "offers": {"type": "boolean"},
     "address": _maybe("string"),
-    "number": _maybe("string"),
+    "number": {"type": ["string", "null"], "enum": ["A", "B", "C", "D", None]},
     "in_area": {"type": "boolean"},
     "known_for": _maybe("string"),
 }
@@ -179,6 +184,8 @@ def sites_of(pages: list[Page]) -> list[Site]:
         host = (urlsplit(page.address).hostname or "").removeprefix("www.")
         if any(host == name or host.endswith(f".{name}") for name in NOT_FROM):
             continue
+        if A_LIST.search(page.title):
+            continue
         text = re.sub(r"\s+", " ", page.text).strip()
         site = sites.setdefault(host, Site(host, page.title[:120], text[:OPENING]))
         site.text += f" {page.title} {text}"
@@ -212,6 +219,36 @@ def in_town(address: str, place: str) -> bool:
     return any(f" {town} " in written for town in town_of(place))
 
 
+def _chosen(number: str | None, site: Site) -> str | None:
+    """The model names a letter, or sometimes the number itself. It must be one of the site's."""
+    said = (number or "").strip()
+    digits = re.sub(r"\D", "", said)[-10:]
+    if len(digits) == 10:
+        return next((phone for phone in site.numbers if phone.endswith(digits)), None)
+    at = "ABCD".find(said.upper()) if len(said) == 1 else -1
+    return list(site.numbers)[at] if 0 <= at < len(site.numbers) else None
+
+
+def _read(llm: Thinker, prompt: str, sites: list[Site]) -> list[tuple[Site, dict[str, Any]]] | None:
+    """What the model says about each site, or None if it gave no clear answer twice."""
+    listed = "\n\n".join(site.as_text(at) for at, site in enumerate(sites, 1))
+    for _ in range(2):
+        answer = llm.answer(
+            [{"role": "system", "content": prompt}, {"role": "user", "content": listed}],
+            model="sarvam-105b",
+            max_tokens=3000,
+            reasoning_effort="low",
+            temperature=0,
+            response_format=SCHEMA,
+        )
+        try:
+            read = json.loads(answer)["sites"]
+            return [(sites[one["site"] - 1], one) for one in read if 1 <= one["site"] <= len(sites)]
+        except (json.JSONDecodeError, KeyError, TypeError):
+            logger.warning("The model gave no clear answer about %s sites", len(sites))
+    return None
+
+
 def find_suppliers(
     search: Search, llm: Thinker, what: str, place: str, *, repair: bool = False
 ) -> list[Found]:
@@ -237,49 +274,30 @@ def find_suppliers(
     sites = sites_of(list(pages.values()))
     if not sites:
         return []
-    answer = llm.answer(
-        [
-            {
-                "role": "system",
-                "content": PROMPT.format(
-                    what=what, place=place, offers=REPAIRS if repair else SELLS
-                ),
-            },
-            {
-                "role": "user",
-                "content": "\n\n".join(site.as_text(at) for at, site in enumerate(sites, 1)),
-            },
-        ],
-        model="sarvam-105b",
-        max_tokens=8000,
-        reasoning_effort="low",
-        temperature=0,
-        response_format=SCHEMA,
-    )
-    try:
-        read = json.loads(answer)["sites"]
-    except (json.JSONDecodeError, KeyError, TypeError):
-        raise SearchFailed("The web pages could not be read. Try again.") from None
+    prompt = PROMPT.format(what=what, place=place, offers=REPAIRS if repair else SELLS)
+    groups = [sites[at : at + SITES_AT_ONCE] for at in range(0, len(sites), SITES_AT_ONCE)]
+    with ThreadPoolExecutor(len(groups)) as pool:
+        answers = list(pool.map(lambda group: _read(llm, prompt, group), groups))
+    if all(answer is None for answer in answers):
+        raise SearchFailed("The web pages could not be read. Try again.")
+    read = [found for answer in answers for found in answer or []]
     suppliers: dict[str, Found] = {}
-    for one in sorted(read, key=lambda one: not one["in_area"]):
-        if not 1 <= one["site"] <= len(sites):
-            continue
-        site = sites[one["site"] - 1]
+    for site, one in sorted(read, key=lambda found: not found[1]["in_area"]):
         name, address = ((one[key] or "").strip() for key in ("name", "address"))
-        at = "ABCD".find((one["number"] or "-").strip().upper()[:1])
+        phone = _chosen(one["number"], site)
         checks = {
             "not a single business": one["own_site"],
             "does not offer this": one["offers"],
-            "no clear number": 0 <= at < len(site.numbers),
+            "no clear number": phone is not None,
             "name not on the site": is_written(name, site.text),
             "address not on the site": is_written(address, site.text),
-            "another town": in_town(address, place),
+            "another town": not address or in_town(address, place),
         }
         problems = [problem for problem, right in checks.items() if not right]
         if problems:
             logger.info("Left out %s: %s", site.host, ", ".join(problems))
             continue
-        phone, (_, source) = list(site.numbers.items())[at]
+        source = site.numbers[phone][1]
         suppliers.setdefault(
             phone,
             Found(

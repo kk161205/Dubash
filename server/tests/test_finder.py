@@ -169,3 +169,47 @@ def test_a_maker_is_not_a_repairer():
     llm = Reads(said())
     find_suppliers(Pages(PAGE), llm, "ceiling fan", "Jaipur", repair=True)
     assert "only makes or sells" in llm.messages[0]["content"]
+
+
+def test_the_number_itself_is_as_good_as_its_letter():
+    llm = Reads(said(number="9829012345"))
+    assert find_suppliers(Pages(PAGE), llm, "chairs", "Jaipur")[0].phone == "+919829012345"
+    llm = Reads(said(number="+91 98290 99999"))
+    assert find_suppliers(Pages(PAGE), llm, "chairs", "Jaipur") == []
+
+
+def test_a_list_of_dealers_is_not_a_supplier():
+    page = Page("https://a.in", "Top 7 dealers in Jaipur", PAGE.text)
+    assert find_suppliers(Pages(page), None, "chairs", "Jaipur") == []
+
+
+def test_a_broken_answer_is_asked_once_more():
+    class Breaks(Reads):
+        asked = 0
+
+        def answer(self, messages, **options):
+            self.asked += 1
+            return super().answer(messages) if self.asked > 1 else '{"sites": [\n\n\n'
+
+    llm = Breaks(said())
+    assert len(find_suppliers(Pages(PAGE), llm, "chairs", "Jaipur")) == 1 and llm.asked == 2
+
+    class Broken(Reads):
+        def answer(self, messages, **options):
+            return "no"
+
+    with pytest.raises(SearchFailed, match="could not be read"):
+        find_suppliers(Pages(PAGE), Broken(), "chairs", "Jaipur")
+
+
+def test_many_sites_are_read_in_small_groups():
+    pages = [Page(f"https://s{at}.in", "Chairs", f"Call 98290123{at:02}") for at in range(20)]
+    asked = []
+
+    class Counts(Reads):
+        def answer(self, messages, **options):
+            asked.append(messages[1]["content"].count("Title:"))
+            return super().answer(messages)
+
+    find_suppliers(Pages(*pages), Counts(), "chairs", "Jaipur")
+    assert sorted(asked) == [4, 8, 8]

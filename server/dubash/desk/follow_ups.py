@@ -126,6 +126,23 @@ def plan_follow_up(db: sqlite3.Connection, conversation: sqlite3.Row, words: str
     return True
 
 
+def promised_time(db: sqlite3.Connection, conversation_id: str) -> str | None:
+    """The words with the time for which Dubash promised a call, or None."""
+    asked = ""
+    promised = None
+    for turn in db.execute(
+        "SELECT speaker, heard_text FROM turns WHERE conversation_id = ? ORDER BY start_ms, rowid",
+        (conversation_id,),
+    ):
+        for sentence in re.split(r"(?<=[.।!?])", turn["heard_text"] or ""):
+            if turn["speaker"] == "supplier":
+                if ABOUT_CALLING.search(sentence) and read_time(sentence, now()):
+                    asked = sentence
+            elif PROMISES_CALL.search(sentence) and "?" not in sentence:
+                promised = sentence if read_time(sentence, now()) else asked
+    return promised or None
+
+
 def keep_promise(db: sqlite3.Connection, conversation_id: str) -> bool:
     """Dubash can say "I will call in five minutes" and forget its tool. Then code plans the call.
 
@@ -141,18 +158,7 @@ def keep_promise(db: sqlite3.Connection, conversation_id: str) -> bool:
         (conversation_id,),
     ).fetchone() or next_call(db, conversation["task_id"], conversation["contact_id"]):
         return False
-    asked = ""
-    promised = None
-    for turn in db.execute(
-        "SELECT speaker, heard_text FROM turns WHERE conversation_id = ? ORDER BY start_ms, rowid",
-        (conversation_id,),
-    ):
-        for sentence in re.split(r"(?<=[.।!?])", turn["heard_text"] or ""):
-            if turn["speaker"] == "supplier":
-                if ABOUT_CALLING.search(sentence) and read_time(sentence, now()):
-                    asked = sentence
-            elif PROMISES_CALL.search(sentence) and "?" not in sentence:
-                promised = sentence if read_time(sentence, now()) else asked
+    promised = promised_time(db, conversation_id)
     if not promised or not plan_follow_up(db, conversation, promised):
         return False
     due = next_call(db, conversation["task_id"], conversation["contact_id"])

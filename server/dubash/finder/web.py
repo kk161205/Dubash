@@ -21,6 +21,7 @@ NOT_FROM = [
     "exportersindia.com",
     "facebook.com",
     "indiamart.com",
+    "infoaboutcompanies.com",
     "instagram.com",
     "justdial.com",
     "linkedin.com",

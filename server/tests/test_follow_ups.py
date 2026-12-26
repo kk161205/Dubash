@@ -9,6 +9,7 @@ from dubash.desk.brief import build_brief
 from dubash.desk.follow_ups import due_follow_ups, keep_promise, plan_follow_up, read_time
 from dubash.reporter.report import CALL_AGAIN, gather_facts, in_hindi
 from dubash.suppliers.cards import load_card
+from dubash.voice_check import saved_talk
 
 # Friday, 3 in the afternoon.
 FRIDAY = datetime(2026, 12, 25, 15, 0, tzinfo=INDIA)
@@ -139,7 +140,9 @@ def test_a_promise_is_kept_although_the_agent_forgot_its_tool(db, task, new_talk
             " start_ms, end_ms, interrupted) VALUES (?, ?, ?, 'Hindi', ?, ?, ?, ?, 0)",
             (f"turn_{at}", talk, speaker, words, words, at * 1000, at * 1000 + 900),
         )
+    assert saved_talk(db, talk).promise_lost is planned
     assert keep_promise(db, talk) is planned
+    assert saved_talk(db, talk).promise_lost is False
     waiting = db.execute("SELECT COUNT(*) FROM follow_ups WHERE state = 'waiting'").fetchone()[0]
     assert waiting == planned
     # A second look must not plan a second call.

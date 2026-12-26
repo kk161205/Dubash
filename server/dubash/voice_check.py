@@ -12,6 +12,7 @@ from .config import get_settings
 from .conversations.notice import notice_ms
 from .conversations.store import Turn, language_of
 from .db import connect
+from .desk.follow_ups import promised_time
 from .desk.offers import prices_given
 from .money import format_rupees
 from .scenarios import Result, always, needs, read_result
@@ -81,7 +82,8 @@ def judge(result: Result) -> list[str]:
         if turn.heard_text
     ]
     result = replace(result, turns=heard)
-    return always(result) + right_price(result) + quick_enough(result)
+    kept = needs((not result.promise_lost, "Dubash promised a call and did not plan it"))
+    return always(result) + right_price(result) + quick_enough(result) + kept
 
 
 def saved_talk(db: sqlite3.Connection, conversation: str) -> Result:
@@ -100,7 +102,14 @@ def saved_talk(db: sqlite3.Connection, conversation: str) -> Result:
         )
         for row in rows
     ]
-    return read_result(db, conversation, turns)
+    result = read_result(db, conversation, turns)
+    planned = db.execute(
+        "SELECT 1 FROM follow_ups WHERE task_id = ? AND contact_id = ?",
+        (result.row["task_id"], result.row["contact_id"]),
+    ).fetchone()
+    confirmed = bool(result.confirmed_prices)
+    lost = not planned and not confirmed and promised_time(db, conversation) is not None
+    return replace(result, promise_lost=lost)
 
 
 def main() -> int:

@@ -67,6 +67,7 @@ class Result:
     human_requests: int
     # Real offers from others that the desk gave Dubash to use.
     rivals: frozenset[int] = frozenset()
+    promise_lost: bool = False
 
     @property
     def dubash(self) -> list[str]:
