@@ -31,8 +31,8 @@ class Language:
 
 
 LANGUAGES: dict[str, Language] = {
-    "Hindi": Language("hi-IN", "simran_hi_assistant"),
-    "English": Language("en-IN", "simran_en_customer"),
+    "Hindi": Language("hi-IN", "ishita_hi_banking"),
+    "English": Language("en-IN", "ishita_en_customer"),
     "Bengali": Language("bn-IN", "roopa_bn_conversational", "\u0980-\u09ff"),
     "Gujarati": Language("gu-IN", "pooja_gu_customer", "\u0a80-\u0aff"),
     "Kannada": Language("kn-IN", "chaitra_kn_conversation", "\u0c80-\u0cff"),
