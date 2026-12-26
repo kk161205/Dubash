@@ -20,6 +20,7 @@ def health(request: Request) -> dict[str, bool]:
         "voice_agent_set": None
         not in (config.sarvam_org_id, config.sarvam_workspace_id, config.sarvam_app_id),
         "can_search": config.tavily_api_key is not None,
+        "can_call": config.real_calls_enabled and not config.public_demo,
         "public_demo": config.public_demo,
         "live_voice_enabled": config.live_voice_enabled,
     }

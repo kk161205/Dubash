@@ -57,19 +57,18 @@ def call_token(settings: Settings, conversation_id: str) -> str:
 
 
 def approve_call(db: sqlite3.Connection, conversation_id: str, phone: str) -> None:
-    """Call only after the user has said yes to calling exactly this number."""
+    """Call inside a transaction, after the user has said yes to calling exactly this number."""
     if not INDIAN_NUMBER.fullmatch(phone):
         raise CallRefused("Write the number as +91 and ten digits.")
-    with transaction(db):
-        since = to_text(now() - timedelta(hours=20))
-        if db.execute(
-            "SELECT 1 FROM phone_calls WHERE phone = ? AND placed_at > ?", (phone, since)
-        ).fetchone():
-            raise CallRefused("This number was already called today. Nobody is called twice.")
-        db.execute(
-            "INSERT INTO phone_calls (conversation_id, phone, approved_at) VALUES (?, ?, ?)",
-            (conversation_id, phone, to_text(now())),
-        )
+    since = to_text(now() - timedelta(hours=20))
+    if db.execute(
+        "SELECT 1 FROM phone_calls WHERE phone = ? AND placed_at > ?", (phone, since)
+    ).fetchone():
+        raise CallRefused("This number was already called today. Nobody is called twice.")
+    db.execute(
+        "INSERT INTO phone_calls (conversation_id, phone, approved_at) VALUES (?, ?, ?)",
+        (conversation_id, phone, to_text(now())),
+    )
 
 
 def _send(settings: Settings) -> Send:
@@ -85,6 +84,28 @@ def _send(settings: Settings) -> Send:
             return reply.read()
 
     return send
+
+
+def check_allowed(settings: Settings, moment: datetime) -> None:
+    """Raises if no real call may be placed now."""
+    if settings.public_demo or not settings.real_calls_enabled:
+        raise CallRefused("Real calls are off. Set REAL_CALLS_ENABLED=true to allow them.")
+    needed = {
+        "SARVAM_ORG_ID": settings.sarvam_org_id,
+        "SARVAM_WORKSPACE_ID": settings.sarvam_workspace_id,
+        "SARVAM_APP_ID": settings.sarvam_app_id,
+        "SARVAM_APP_VERSION": settings.sarvam_app_version,
+        "SARVAM_PHONE_CONNECTION_ID": settings.sarvam_phone_connection_id,
+        "SARVAM_PHONE_NUMBER": settings.sarvam_phone_number,
+        "PUBLIC_BASE_URL": settings.public_base_url,
+        "TOOL_SHARED_SECRET": settings.tool_shared_secret,
+        "SARVAM_VOICE_AGENTS_API_KEY": settings.voice_agents_key,
+    }
+    missing = [name for name, value in needed.items() if value is None]
+    if missing:
+        raise CallRefused(f"Set these in .env first: {', '.join(missing)}")
+    if not OPENS <= moment.astimezone(INDIA).hour < CLOSES:
+        raise CallRefused(f"Shops are called only from {OPENS}:00 to {CLOSES}:00.")
 
 
 class RealCall:
@@ -107,7 +128,7 @@ class RealCall:
 
     def run(self) -> CallResult:
         """Place the call, wait until it ends, and save what was said."""
-        self._check_allowed()
+        check_allowed(self._settings, self._moment())
         limit = self._settings.max_conversation_seconds
         db = connect(self._settings.database_path)
         try:
@@ -135,27 +156,6 @@ class RealCall:
             return CallResult("connected", ended["seconds"], has_words)
         finally:
             db.close()
-
-    def _check_allowed(self) -> None:
-        settings = self._settings
-        if settings.public_demo or not settings.real_calls_enabled:
-            raise CallRefused("Real calls are off. Set REAL_CALLS_ENABLED=true to allow them.")
-        needed = {
-            "SARVAM_ORG_ID": settings.sarvam_org_id,
-            "SARVAM_WORKSPACE_ID": settings.sarvam_workspace_id,
-            "SARVAM_APP_ID": settings.sarvam_app_id,
-            "SARVAM_APP_VERSION": settings.sarvam_app_version,
-            "SARVAM_PHONE_CONNECTION_ID": settings.sarvam_phone_connection_id,
-            "SARVAM_PHONE_NUMBER": settings.sarvam_phone_number,
-            "PUBLIC_BASE_URL": settings.public_base_url,
-            "TOOL_SHARED_SECRET": settings.tool_shared_secret,
-            "SARVAM_VOICE_AGENTS_API_KEY": settings.voice_agents_key,
-        }
-        missing = [name for name, value in needed.items() if value is None]
-        if missing:
-            raise CallRefused(f"Set these in .env first: {', '.join(missing)}")
-        if not OPENS <= self._moment().astimezone(INDIA).hour < CLOSES:
-            raise CallRefused(f"Shops are called only from {OPENS}:00 to {CLOSES}:00.")
 
     @property
     def _workspace(self) -> str:

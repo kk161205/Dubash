@@ -52,12 +52,20 @@ export function App() {
         </p>
       )}
       {task ? (
-        <TaskView key={task} id={task} busy={busy} run={run} leave={() => open("")} />
+        <TaskView
+          canCall={!!status?.can_call}
+          key={task}
+          id={task}
+          busy={busy}
+          run={run}
+          leave={() => open("")}
+        />
       ) : (
         <Request
           publicDemo={!!status?.public_demo}
           canSearch={!!status?.can_search}
           canSpeak={!!status?.live_voice_enabled}
+          canCall={!!status?.can_call}
           busy={busy}
           run={run}
           open={open}

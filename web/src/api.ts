@@ -68,8 +68,18 @@ export type Conversation = {
   // Real offers from others that Dubash really spoke about.
   rivals_told: number[];
 };
+export type Shop = {
+  id: string;
+  name: string;
+  phone: string;
+  area: string | null;
+  source: string;
+};
 export type Task = {
   id: string;
+  shops: Shop[];
+  // Only for real shops, without practice suppliers.
+  real: boolean;
   state: string;
   job: Job;
   item: string;
@@ -91,6 +101,7 @@ export type Status = {
   voice_agent_set: boolean;
   live_voice_enabled: boolean;
   can_search: boolean;
+  can_call: boolean;
   public_demo: boolean;
 };
 export type Credits = {

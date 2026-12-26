@@ -23,6 +23,8 @@ SITES_AT_ONCE = 8
 MOST_NUMBERS_OF_ONE = 4
 MOST_ADDRESSES_OF_ONE = 3
 MOST_SUPPLIERS = 8
+# Home pages that are read when a site showed no address or number yet. Five cost one credit.
+MOST_HOME_PAGES = 10
 OPENING = 300
 # "Top 7 dealers" lists other businesses, even on a business's own blog.
 A_LIST = re.compile(r"\b(?:top|best)\s+\d+\b|\b\d+\s+(?:best|top)\b", re.IGNORECASE)
@@ -117,6 +119,8 @@ SCHEMA = {
 class Search(Protocol):
     def pages(self, words: str) -> list[Page]: ...
 
+    def read(self, addresses: list[str]) -> list[Page]: ...
+
 
 class Thinker(Protocol):
     def answer(self, messages: list[dict[str, Any]], **options: Any) -> str: ...
@@ -180,8 +184,8 @@ def numbers_in(text: str) -> dict[str, str]:
     return found
 
 
-def sites_of(pages: list[Page]) -> list[Site]:
-    """The websites that show a phone number. One site can have several pages."""
+def sites_of(pages: list[Page]) -> dict[str, Site]:
+    """The websites of these pages by name. One site can have several pages."""
     sites: dict[str, Site] = {}
     for page in pages:
         host = (urlsplit(page.address).hostname or "").removeprefix("www.")
@@ -198,7 +202,19 @@ def sites_of(pages: list[Page]) -> list[Site]:
         for phone, around in numbers_in(text).items():
             if len(site.numbers) < MOST_NUMBERS_OF_ONE:
                 site.numbers.setdefault(phone, (around, page.address))
-    return [site for site in sites.values() if site.numbers][:MOST_SITES]
+    return sites
+
+
+def with_home_pages(search: Search, pages: list[Page], what: str, place: str) -> list[Site]:
+    """Many shops write their address only on their home page, so read it if it is missing."""
+    lacking = [
+        f"https://{site.host}/"
+        for site in sites_of(pages).values()
+        if shows_trade("", what, site)
+        and not (site.numbers and any(in_town(address, place) for address in site.addresses))
+    ]
+    more = search.read(lacking[:MOST_HOME_PAGES])
+    return [site for site in sites_of([*pages, *more]).values() if site.numbers][:MOST_SITES]
 
 
 def _words(text: str) -> list[str]:
@@ -299,7 +315,7 @@ def find_suppliers(
             problem = failed
     if not pages and problem:
         raise problem
-    sites = sites_of(list(pages.values()))
+    sites = with_home_pages(search, list(pages.values()), what, place)
     if not sites:
         return []
     prompt = PROMPT.format(what=what, place=place, offers=REPAIRS if repair else SELLS)

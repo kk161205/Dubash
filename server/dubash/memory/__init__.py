@@ -9,7 +9,9 @@ from ..db import new_id
 def find_or_add(db: sqlite3.Connection, name: str, language: str | None) -> str:
     """A person is known by name. A remembered language wins over the one in the file."""
     row = db.execute(
-        "SELECT id, preferred_language FROM contacts WHERE name = ? COLLATE NOCASE", (name,)
+        "SELECT id, preferred_language FROM contacts"
+        " WHERE name = ? COLLATE NOCASE AND phone IS NULL",
+        (name,),
     ).fetchone()
     if row is None:
         contact_id = new_id("contact")
@@ -21,6 +23,21 @@ def find_or_add(db: sqlite3.Connection, name: str, language: str | None) -> str:
     if row["preferred_language"] is None:
         db.execute("UPDATE contacts SET preferred_language = ? WHERE id = ?", (language, row["id"]))
     return row["id"]
+
+
+def find_or_add_shop(
+    db: sqlite3.Connection, name: str, phone: str, language: str | None = None
+) -> str:
+    """A real shop is known by its number, so it never shares a practice supplier's memory."""
+    row = db.execute("SELECT id FROM contacts WHERE phone = ?", (phone,)).fetchone()
+    if row:
+        return row["id"]
+    contact_id = new_id("contact")
+    db.execute(
+        "INSERT INTO contacts (id, name, phone, preferred_language) VALUES (?, ?, ?, ?)",
+        (contact_id, name, phone, language),
+    )
+    return contact_id
 
 
 def remember(db: sqlite3.Connection, conversation_id: str) -> None:

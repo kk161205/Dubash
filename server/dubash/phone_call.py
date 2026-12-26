@@ -16,7 +16,7 @@ from .credits import CreditGuard, NotConnected, SpendingRefused, phone_call_pais
 from .db import connect, create_tables, new_id, transaction
 from .desk.brief import LimitInText
 from .desk.offers import best_offers
-from .memory import find_or_add
+from .memory import find_or_add_shop
 from .money import format_rupees, rupees_to_paise
 from .talk import report
 from .voice_agents.real_call import CallRefused, RealCall, approve_call
@@ -42,8 +42,7 @@ def make_task(db, asked: argparse.Namespace) -> str:
                 "repair" if asked.repair else "buy",
             ),
         )
-        contact = find_or_add(db, asked.shop, asked.language)
-        db.execute("UPDATE contacts SET phone = ? WHERE id = ?", (asked.phone, contact))
+        contact = find_or_add_shop(db, asked.shop, asked.phone, asked.language)
         db.execute(
             "INSERT INTO conversations"
             " (id, task_id, contact_id, kind, session_type, state, started_at)"
@@ -83,7 +82,8 @@ def main() -> int:
     try:
         conversation = make_task(db, asked)
         try:
-            approve_call(db, conversation, asked.phone)
+            with transaction(db):
+                approve_call(db, conversation, asked.phone)
             result = RealCall(settings, guard, conversation).run()
         except (
             CallRefused,

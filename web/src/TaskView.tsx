@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Game } from "./Game";
-import { call, clock, day, read, rupees, type Conversation, type Task } from "./api";
+import { call, clock, day, read, rupees, type Conversation, type Shop, type Task } from "./api";
 
 const HEADINGS: Record<string, string> = {
-  AwaitingPlanApproval: "The plan is waiting for you",
+  AwaitingPlanApproval: "Your list is ready to call",
   Talking: "Dubash is talking to them",
   AwaitingDealApproval: "The offers are in. You decide.",
   NoGoodOffer: "No offer met your terms",
@@ -25,9 +25,10 @@ type Props = {
   busy: boolean;
   run: (work: () => Promise<void>) => void;
   leave: () => void;
+  canCall: boolean;
 };
 
-export function TaskView({ id, busy, run, leave }: Props) {
+export function TaskView({ id, busy, run, leave, canCall }: Props) {
   const [task, setTask] = useState<Task>();
   const [lost, setLost] = useState("");
   const [round, setRound] = useState(0);
@@ -84,9 +85,9 @@ export function TaskView({ id, busy, run, leave }: Props) {
   // Only a game hides it.
   const limit = task.max_price_paise!;
 
-  const act = (path: string) =>
+  const act = (path: string, body: object = {}) =>
     run(async () => {
-      await call(path, {});
+      await call(path, body);
       setRound(round + 1);
     });
   const owner = (offer: string) => task.conversations.find((c) => c.offer?.id === offer);
@@ -142,13 +143,17 @@ export function TaskView({ id, busy, run, leave }: Props) {
                   {talk.supplier}
                   <small>{terms(talk.offer!.price_paise!, talk.offer!.delivery_date!)}</small>
                 </span>
-                <button
-                  className={index ? "" : "main"}
-                  disabled={busy}
-                  onClick={() => act(`/offers/${talk.offer!.id}/approve`)}
-                >
-                  {repair ? "Book this visit" : "Approve this deal"}
-                </button>
+                {task.real ? (
+                  <span className="quiet">To accept, phone them yourself.</span>
+                ) : (
+                  <button
+                    className={index ? "" : "main"}
+                    disabled={busy}
+                    onClick={() => act(`/offers/${talk.offer!.id}/approve`)}
+                  >
+                    {repair ? "Book this visit" : "Approve this deal"}
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -169,6 +174,32 @@ export function TaskView({ id, busy, run, leave }: Props) {
                 : `Dubash missed the call to ${next.supplier} planned for ${clock(next.due_at)}. Voice was off or Dubash was not running.`}
             </p>
           ))}
+
+        {task.shops.length > 0 && task.state !== "Cancelled" && (
+          <section className="real">
+            <h3>Real {repair ? "people" : "shops"} for this request</h3>
+            <p className="quiet">
+              {task.real
+                ? "Dubash phones one at a time, and only after you approve that call. Check the number on its page first."
+                : "Found on the web. The conversations below are practice with AI voices, so their prices are not from these shops."}
+            </p>
+            <ul className="found">
+              {task.shops.map((shop) => (
+                <li key={shop.id}>
+                  <strong>{shop.name}</strong>
+                  <span>{shop.area}</span>
+                  <a href={`tel:${shop.phone}`}>{shop.phone}</a>
+                  <a href={shop.source} target="_blank" rel="noreferrer noopener">
+                    Check the number on its page
+                  </a>
+                  {task.real && canCall && !RUNNING.includes(task.state) && (
+                    <CallShop shop={shop} busy={busy} act={act} />
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         <div className="talks">
           {talks.map((talk) => (
@@ -204,6 +235,40 @@ function ReadAloud({ id, busy, run }: Pick<Props, "id" | "busy" | "run">) {
     >
       Read it to me
     </button>
+  );
+}
+
+/** The digits are typed for each call, so that a wrong click phones nobody. */
+function CallShop({
+  shop,
+  busy,
+  act,
+}: {
+  shop: Shop;
+  busy: boolean;
+  act: (path: string, body: object) => void;
+}) {
+  const [digits, setDigits] = useState("");
+  return (
+    <form
+      className="call"
+      onSubmit={(event) => {
+        event.preventDefault();
+        act(`/shops/${shop.id}/call`, { last_four: digits });
+      }}
+    >
+      <label>
+        Last four digits, to approve one call
+        <input
+          inputMode="numeric"
+          autoComplete="off"
+          maxLength={4}
+          value={digits}
+          onChange={(event) => setDigits(event.target.value.replace(/\D/g, ""))}
+        />
+      </label>
+      <button disabled={busy || digits !== shop.phone.slice(-4)}>Call this shop</button>
+    </form>
   );
 }
 

@@ -17,9 +17,9 @@ from ..credits import SpendingRefused
 from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused
 from ..desk.jobs import Kind
-from ..desk.offers import best_offers, prices_given, rivals_told
+from ..desk.offers import best_offers, is_real, prices_given, rivals_told
 from ..documents import DocumentProblem
-from ..finder.suppliers import find_suppliers
+from ..finder.suppliers import MOST_SUPPLIERS, find_suppliers
 from ..finder.web import SearchFailed
 from ..languages import LANGUAGES, UserLanguage
 from ..memory import find_or_add
@@ -62,6 +62,13 @@ class Supplier(BaseModel):
     language: Literal["Hindi", "English"] | None = None
 
 
+class Shop(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    phone: str = Field(pattern=r"^\+91[1-9]\d{9}$")
+    area: str | None = Field(default=None, max_length=120)
+    source: str = Field(pattern=r"^https?://", max_length=2000)
+
+
 class NewTask(BaseModel):
     user_name: str = Field(min_length=1, max_length=80)
     user_language: UserLanguage
@@ -71,7 +78,9 @@ class NewTask(BaseModel):
     needed_by: date
     max_price_rupees: str
     shareable_facts: list[Annotated[str, Field(max_length=200)]] = Field(default=[], max_length=10)
-    suppliers: list[Supplier] = Field(min_length=1, max_length=MAX_AT_ONCE)
+    # Played by an AI. Without them, the task is only for real shops.
+    suppliers: list[Supplier] = Field(default=[], max_length=MAX_AT_ONCE)
+    shops: list[Shop] = Field(default=[], max_length=MOST_SUPPLIERS)
 
 
 class Start(BaseModel):
@@ -159,11 +168,13 @@ def read_document(state: Sarvam, file: Annotated[UploadFile, File()]) -> TaskCar
 
 @router.post("/tasks")
 def create_task(task: NewTask, db: Database) -> dict[str, str]:
+    if not (task.suppliers or task.shops):
+        raise HTTPException(422, "Add at least one supplier.")
     limit = rupees_to_paise(task.max_price_rupees)
     if limit is None:
         raise HTTPException(422, "The highest price is not a clear amount.")
     shared = [task.item, task.user_name, *task.shareable_facts]
-    shared += [supplier.name for supplier in task.suppliers]
+    shared += [supplier.name for supplier in (*task.suppliers, *task.shops)]
     if any(mentions_price(text, limit) for text in shared):
         raise HTTPException(422, "Suppliers would hear your highest price. Remove it.")
     names = {supplier.name.strip().lower() for supplier in task.suppliers}
@@ -194,7 +205,28 @@ def create_task(task: NewTask, db: Database) -> dict[str, str]:
                 "INSERT INTO task_contacts VALUES (?, ?, ?, ?)",
                 (task_id, contact, position, f"{CARDS[task.job]}_{position}"),
             )
+        db.executemany(
+            "INSERT INTO shops VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                (new_id("shop"), task_id, position, one.name, one.phone, one.area, one.source)
+                for position, one in enumerate(task.shops, start=1)
+            ],
+        )
     return {"id": task_id}
+
+
+class CallShop(BaseModel):
+    # Typed by the user for each call, so that a wrong click calls nobody.
+    last_four: str = Field(max_length=10)
+
+
+@router.post("/shops/{shop_id}/call")
+def call_shop(shop_id: str, asked: CallShop, manager: Manager) -> dict[str, str]:
+    """One phone call to one real person. The user approves each call by itself."""
+    try:
+        return {"conversation_id": manager.call_shop(shop_id, asked.last_four.strip())}
+    except NotPossible as problem:
+        raise HTTPException(409, str(problem)) from None
 
 
 @router.post("/game", dependencies=[share_of("game")])
@@ -308,6 +340,15 @@ def show_task(task_id: str, db: Database, manager: Manager) -> dict[str, Any]:
         "user_language": task["user_language"],
         "conversations": conversations,
         "follow_ups": [dict(row) for row in follow_ups],
+        "shops": [
+            dict(row)
+            for row in db.execute(
+                "SELECT id, name, phone, area, source FROM shops WHERE task_id = ?"
+                " ORDER BY position",
+                (task_id,),
+            )
+        ],
+        "real": is_real(db, task_id),
         "good_offers": good,
         "closest_offer": closest["id"] if closest else None,
         "report": report["text"] if report else None,

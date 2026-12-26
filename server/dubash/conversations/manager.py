@@ -11,19 +11,20 @@ from typing import Any, Protocol
 
 from ..clock import india_today, now, to_text
 from ..config import Settings
-from ..credits import CreditGuard, SpendingRefused
+from ..credits import CreditGuard, NotConnected, SpendingRefused
 from ..db import connect, new_id, transaction
 from ..desk.approvals import approve_offer, cancel_approvals, start_confirming
 from ..desk.follow_ups import due_follow_ups, keep_promise
-from ..desk.offers import best_offers
+from ..desk.offers import best_offers, is_real
 from ..llm import SarvamLLM
-from ..memory import remember
+from ..memory import find_or_add_shop, remember
 from ..reporter.report import WRITTEN_BY_CODE, gather_facts, write_report
 from ..speech import SarvamSpeech
 from ..suppliers.brain import SupplierBrain
 from ..suppliers.cards import RoleCard, fit_to_task, load_card
 from ..suppliers.person import PERSON, PersonBrain, PersonLeft
 from ..translate import SarvamTranslate
+from ..voice_agents.real_call import CallRefused, RealCall, approve_call, check_allowed
 from ..voice_agents.session import VoiceSession
 from .store import Turn
 from .text import TextSession
@@ -57,6 +58,7 @@ class ConversationManager:
         translator: SarvamTranslate | None = None,
         head_start_seconds: float = HEAD_START_SECONDS,
         today: Callable[[], date] = india_today,
+        real_call: Callable[[Settings, CreditGuard, str], RealCall] = RealCall,
     ) -> None:
         self._settings = settings
         self._guard = guard
@@ -65,6 +67,7 @@ class ConversationManager:
         self._translator = translator
         self._head_start = head_start_seconds
         self._today = today
+        self._real_call = real_call
         self._pool = ThreadPoolExecutor(MAX_AT_ONCE, thread_name_prefix="conversation")
         self._lock = threading.Lock()
         self._sessions: dict[str, Session] = {}
@@ -165,6 +168,8 @@ class ConversationManager:
                         (conversation, task_id, row["contact_id"], session_type, moment),
                     )
                     conversations.append((conversation, row["card_id"]))
+                if not conversations:
+                    raise NotPossible("This task is for real shops. Approve each call by itself.")
         finally:
             db.close()
         stop = self._stops[task_id] = threading.Event()
@@ -294,6 +299,65 @@ class ConversationManager:
                 self._finish_quotes(task_id)
 
         self._work[task_id] = [self._pool.submit(run)]
+
+    # Real shops
+
+    def call_shop(self, shop_id: str, last_four: str) -> str:
+        """Phone one real person, once. The four digits are the user's approval of this call."""
+        self._check_ready("voice")
+        db = connect(self._settings.database_path)
+        try:
+            shop = db.execute("SELECT * FROM shops WHERE id = ?", (shop_id,)).fetchone()
+            if shop is None:
+                raise NotPossible("This shop is not in the list.")
+            if last_four != shop["phone"][-4:]:
+                raise NotPossible("These are not the last four digits. Nobody was called.")
+            task_id = shop["task_id"]
+            if not is_real(db, task_id):
+                raise NotPossible(
+                    "This task has practice suppliers, and their prices are not real."
+                    " Make a task for real shops only."
+                )
+            check_allowed(self._settings, now())
+            conversation = new_id("conv")
+            with transaction(db):
+                self._move(
+                    db,
+                    task_id,
+                    ("AwaitingPlanApproval", "AwaitingDealApproval", "NoGoodOffer"),
+                    "Talking",
+                )
+                contact = find_or_add_shop(db, shop["name"], shop["phone"])
+                db.execute(
+                    "INSERT INTO conversations"
+                    " (id, task_id, contact_id, kind, session_type, state, started_at)"
+                    " VALUES (?, ?, ?, 'quote', 'voice', 'live', ?)",
+                    (conversation, task_id, contact, to_text(now())),
+                )
+                approve_call(db, conversation, shop["phone"])
+        except CallRefused as refused:
+            raise NotPossible(str(refused)) from None
+        finally:
+            db.close()
+
+        def run() -> None:
+            try:
+                result = self._real_call(self._settings, self._guard, conversation).run()
+                if result.status != "connected":
+                    self.problems[conversation] = f"The call was not held: {result.status}."
+                elif not result.has_words:
+                    self.problems[conversation] = "The words of this call are not available."
+            except (CallRefused, NotConnected, SpendingRefused, ConnectionError) as problem:
+                self.problems[conversation] = str(problem)
+            except Exception:
+                logger.exception("The call %s failed", conversation)
+                self.problems[conversation] = "This call stopped because of an error."
+            finally:
+                self._interrupted(conversation)
+                self._finish_quotes(task_id)
+
+        self._work[task_id] = [self._pool.submit(run)]
+        return conversation
 
     # The second approval
 

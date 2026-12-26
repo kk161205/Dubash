@@ -24,10 +24,15 @@ ADDRESS = "12 MI Road, Jaipur 302001"
 class Pages:
     def __init__(self, *pages):
         self.found, self.asked = pages, []
+        self.homes, self.read_too = [], []
 
     def pages(self, words):
         self.asked.append(words)
         return list(self.found)
+
+    def read(self, addresses):
+        self.read_too += addresses
+        return [page for page in self.homes if page.address in addresses]
 
 
 class Reads:
@@ -233,3 +238,22 @@ def test_the_site_itself_must_name_the_thing(proof, found):
     page = Page("https://a.in", "Sharma Furniture AC repair", text)
     llm = Reads(said(proof=proof))
     assert len(find_suppliers(Pages(page), llm, "ceiling fan", "Jaipur", repair=True)) == found
+
+
+def test_a_missing_address_is_looked_up_on_the_home_page():
+    search = Pages(
+        Page("https://www.a.in/chairs", "Sharma Furniture plastic chairs", "Call 9829012345"), PAGE
+    )
+    search.homes = [Page("https://a.in/", "", f"Sharma Furniture, {ADDRESS}")]
+    found = find_suppliers(search, Reads(said()), "plastic chairs", "Jaipur")
+    # The other site showed its address already, so it is not read again.
+    assert search.read_too == ["https://a.in/"]
+    assert [one.site for one in found] == ["a.in"]
+
+
+def test_a_page_that_cannot_be_read_is_no_problem():
+    def broken(*asked):
+        raise TimeoutError
+
+    assert WebSearch(ask=broken).read(["https://a.in/"]) == []
+    assert WebSearch(ask=broken).read([]) == []

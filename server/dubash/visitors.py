@@ -36,6 +36,9 @@ A_DAY = {
     "document": 3,
     "find": 5,
 }
+# What all visitors together may do in a day. The free search has a monthly limit.
+FOR_ALL = {"find": 30}
+EVERYONE = "everyone"
 # People who share an internet connection count together, but get more room.
 SAME_ADDRESS = 4
 MAX_VISITORS = 30
@@ -114,7 +117,11 @@ class Visitors:
                         429,
                         "You have reached today's limit for this free demo. Come back tomorrow.",
                     )
-            for who in (name, address):
+            if self._used[today, what, EVERYONE] >= FOR_ALL.get(what, float("inf")):
+                raise HTTPException(
+                    429, "Today's free searches are used up. You can still add suppliers yourself."
+                )
+            for who in (name, address, EVERYONE):
                 self._used[today, what, who] += 1
 
     def close(self) -> None:

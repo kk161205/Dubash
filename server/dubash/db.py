@@ -36,6 +36,16 @@ CREATE TABLE IF NOT EXISTS task_contacts (
     card_id TEXT NOT NULL,
     PRIMARY KEY (task_id, contact_id)
 );
+-- Real businesses that were found on the web. Practice conversations never use them.
+CREATE TABLE IF NOT EXISTS shops (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    position INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    area TEXT,
+    source TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS reports (
     task_id TEXT PRIMARY KEY REFERENCES tasks(id),
     language TEXT NOT NULL,

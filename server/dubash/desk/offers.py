@@ -138,6 +138,17 @@ def best_rival_paise(
     return row[0]
 
 
+def is_real(db: sqlite3.Connection, task_id: str) -> bool:
+    """A task for real shops has no practice suppliers, so an AI's price is never told to them."""
+    return bool(
+        db.execute(
+            "SELECT EXISTS (SELECT 1 FROM shops WHERE task_id = ?)"
+            " AND NOT EXISTS (SELECT 1 FROM task_contacts WHERE task_id = ?)",
+            (task_id, task_id),
+        ).fetchone()[0]
+    )
+
+
 def best_offers(db: sqlite3.Connection, task_id: str) -> list[sqlite3.Row]:
     """Offers the user can accept, best first."""
     limits = load_limits(db, task_id)

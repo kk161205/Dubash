@@ -11,6 +11,7 @@ from typing import Any
 from pydantic import SecretStr
 
 ADDRESS = "https://api.tavily.com/search"
+READER = "https://api.tavily.com/extract"
 WAIT_SECONDS = 25
 MOST_PAGES = 20
 # Their pages mix many businesses, hide the real numbers or show private people's numbers.
@@ -53,14 +54,14 @@ class Page:
     text: str
 
 
-def ask(body: dict[str, Any], key: SecretStr | None) -> dict[str, Any]:
+def ask(body: dict[str, Any], key: SecretStr | None, address: str = ADDRESS) -> dict[str, Any]:
     access = (
         {"Authorization": f"Bearer {key.get_secret_value()}"}
         if key
         else {"X-Tavily-Access-Mode": "keyless"}
     )
     request = urllib.request.Request(  # noqa: S310
-        ADDRESS, json.dumps(body).encode(), {"Content-Type": "application/json", **access}
+        address, json.dumps(body).encode(), {"Content-Type": "application/json", **access}
     )
     with urllib.request.urlopen(request, timeout=WAIT_SECONDS) as reply:  # noqa: S310
         return json.load(reply)
@@ -70,7 +71,7 @@ class WebSearch:
     def __init__(
         self,
         key: SecretStr | None = None,
-        ask: Callable[[dict[str, Any], SecretStr | None], dict[str, Any]] = ask,
+        ask: Callable[..., dict[str, Any]] = ask,
     ) -> None:
         self._key = key
         self._ask = ask
@@ -105,3 +106,17 @@ class WebSearch:
         except Exception as error:
             logger.warning("The web search failed: %s", type(error).__name__)
         raise SearchFailed("The web search did not work. Try again, or add suppliers yourself.")
+
+    def read(self, addresses: list[str]) -> list[Page]:
+        """The text of these pages. It only adds to a search, so a failure is no problem."""
+        if not addresses:
+            return []
+        body = {"urls": addresses, "extract_depth": "basic", "format": "text"}
+        try:
+            return [
+                Page(page["url"], "", page.get("raw_content") or "")
+                for page in self._ask(body, self._key, READER)["results"]
+            ]
+        except Exception as error:
+            logger.warning("The pages could not be read: %s", type(error).__name__)
+            return []

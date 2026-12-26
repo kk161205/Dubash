@@ -5,10 +5,14 @@ import urllib.error
 from datetime import datetime
 
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from dubash.clock import INDIA
+from dubash.conversations.manager import ConversationManager
 from dubash.credits import BudgetReached, CreditGuard, NotConnected
+from dubash.main import create_app
+from dubash.memory import find_or_add, find_or_add_shop
 from dubash.voice_agents.real_call import CallRefused, RealCall, approve_call, call_token
 
 PHONE = "+919829012345"
@@ -95,7 +99,10 @@ def test_the_limit_is_not_in_the_request(db, api, call):
     approve_call(db, call.talk, PHONE)
     sarvam = Sarvam(api)
     call(sarvam).run()
-    assert "700" not in json.dumps(sarvam.sent[0][2]["app_config"]["agent_variables"])
+    told = sarvam.sent[0][2]["app_config"]["agent_variables"]
+    # These two are random letters, which can hold any digits.
+    told = {name: told[name] for name in told if name not in ("tool_token", "conversation_id")}
+    assert "700" not in json.dumps(told)
 
 
 def test_nobody_is_called_without_approval(api, call):
@@ -182,3 +189,99 @@ def test_only_sarvam_can_say_how_a_call_ended(db, api, ready, call):
     # Before the call is placed, even the right address changes nothing.
     api.post(f"/calls/{call.talk}/{call_token(ready, call.talk)}", json=body)
     assert db.execute("SELECT status FROM phone_calls").fetchone()[0] is None
+
+
+# From the app
+
+SHOP = {
+    "name": "Wani Furniture",
+    "phone": PHONE,
+    "area": "Jawahar Nagar, Jaipur",
+    "source": "https://shop.example/contact",
+}
+CARD = {
+    "user_name": "Asha",
+    "user_language": "Hindi",
+    "item": "plastic chairs",
+    "quantity": 50,
+    "needed_by": "2027-01-01",
+    "max_price_rupees": "700",
+}
+
+
+@pytest.fixture
+def app(ready, db, monkeypatch):
+    server = create_app(ready)
+    server.state.llm = server.state.speech = object()
+    monkeypatch.setattr("dubash.conversations.manager.now", lambda: NOON)
+    with TestClient(server, "http://localhost") as client:
+        client.sarvam = Sarvam(client)
+
+        def real_call(settings, guard, conversation):
+            return RealCall(
+                settings,
+                guard,
+                conversation,
+                send=client.sarvam,
+                sleep=lambda _: None,
+                moment=lambda: NOON,
+            )
+
+        client.manager = server.state.manager = ConversationManager(
+            ready, server.state.guard, object(), object(), real_call=real_call
+        )
+        yield client
+
+
+def make(app, **more):
+    task = app.post("/api/tasks", json={**CARD, "shops": [SHOP], **more}).json()["id"]
+    return task, app.get(f"/api/tasks/{task}").json()
+
+
+def test_a_real_shop_is_called_from_the_app(app):
+    task, shown = make(app)
+    assert shown["real"] is True
+    [shop] = shown["shops"]
+    wrong = app.post(f"/api/shops/{shop['id']}/call", json={"last_four": "0000"})
+    assert wrong.status_code == 409 and app.sarvam.sent == []
+    assert app.post(f"/api/shops/{shop['id']}/call", json={"last_four": "2345"}).status_code == 200
+    app.manager.wait(task)
+    shown = app.get(f"/api/tasks/{task}").json()
+    assert shown["state"] == "NoGoodOffer" and shown["report"]
+    assert [turn["speaker"] for turn in shown["conversations"][0]["turns"]] == [
+        "dubash",
+        "supplier",
+    ]
+    again = app.post(f"/api/shops/{shop['id']}/call", json={"last_four": "2345"})
+    assert again.status_code == 409 and "already called" in again.json()["detail"]
+    assert app.get(f"/api/tasks/{task}").json()["state"] == "NoGoodOffer"
+
+
+def test_real_shops_never_hear_a_practice_price(app):
+    """An AI supplier's offer is invented. Telling it to a real shop would be a lie."""
+    _, shown = make(app, suppliers=[{"name": "Sharma Store"}])
+    assert shown["real"] is False
+    reply = app.post(f"/api/shops/{shown['shops'][0]['id']}/call", json={"last_four": "2345"})
+    assert reply.status_code == 409 and "practice" in reply.json()["detail"]
+    assert app.sarvam.sent == []
+
+
+def test_approving_the_plan_calls_no_real_shop(app):
+    task, _ = make(app)
+    assert app.post(f"/api/tasks/{task}/approve-plan", json={}).status_code == 409
+    assert app.get(f"/api/tasks/{task}").json()["state"] == "AwaitingPlanApproval"
+    assert app.sarvam.sent == []
+
+
+def test_a_practice_supplier_and_a_real_shop_with_one_name_stay_apart(db):
+    practice = find_or_add(db, "Wani Furniture", "Hindi")
+    db.execute("UPDATE contacts SET last_price_paise = 65000")
+    real = find_or_add_shop(db, "Wani Furniture", PHONE)
+    assert real != practice and find_or_add_shop(db, "Wani", PHONE) == real
+    assert find_or_add(db, "Wani Furniture", None) == practice
+
+
+@pytest.mark.parametrize("wrong", [{"phone": "9829012345"}, {"source": "javascript:alert(1)"}])
+def test_a_shop_needs_a_number_and_a_web_page(app, wrong):
+    card = {**CARD, "shops": [{**SHOP, **wrong}]}
+    assert app.post("/api/tasks", json=card).status_code == 422

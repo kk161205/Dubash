@@ -63,16 +63,20 @@ const HOW = [
   ],
 ];
 
+/** "real" only makes the list of shops. Each call is approved later, by itself. */
+type How = "text" | "voice" | "real";
+
 type Props = {
   publicDemo: boolean;
   canSearch: boolean;
   canSpeak: boolean;
+  canCall: boolean;
   busy: boolean;
   run: (work: () => Promise<void>) => void;
   open: (id: string) => void;
 };
 
-export function Request({ publicDemo, canSearch, canSpeak, busy, run, open }: Props) {
+export function Request({ publicDemo, canSearch, canSpeak, canCall, busy, run, open }: Props) {
   const [words, setWords] = useState("");
   const [plan, setPlan] = useState<Plan>();
   const [suppliers, setSuppliers] = useState<Supplier[]>(PRACTICE.buy);
@@ -116,7 +120,7 @@ export function Request({ publicDemo, canSearch, canSpeak, busy, run, open }: Pr
         <h1>Say it once. Dubash gets you the better price.</h1>
         <div>
           <p>
-            It talks to four suppliers at the same time, bargains in Hindi and English, and brings
+            It finds suppliers, bargains with four at the same time in Hindi and English, and brings
             the offers back to you.
             {publicDemo &&
               " Free to try, without signing in. On this website an AI plays each supplier, with its own prices, and nobody is phoned."}
@@ -216,10 +220,11 @@ export function Request({ publicDemo, canSearch, canSpeak, busy, run, open }: Pr
           busy={busy}
           canSearch={canSearch}
           canSpeak={canSpeak}
+          canCall={canCall}
           start={(card, how) =>
             run(async () => {
               const { id } = await read<{ id: string }>("/tasks", card);
-              await read(`/tasks/${id}/approve-plan`, { session_type: how });
+              if (how !== "real") await read(`/tasks/${id}/approve-plan`, { session_type: how });
               open(id);
             })
           }
@@ -290,6 +295,7 @@ function PlanForm({
   busy,
   canSearch,
   canSpeak,
+  canCall,
   start,
 }: {
   plan: Plan;
@@ -302,8 +308,10 @@ function PlanForm({
   busy: boolean;
   canSearch: boolean;
   canSpeak: boolean;
-  start: (card: object, how: "text" | "voice") => void;
+  canCall: boolean;
+  start: (card: object, how: How) => void;
 }) {
+  const [shops, setShops] = useState<Found[]>([]);
   const [card, setCard] = useState({
     job: plan.job,
     user_name: localStorage.getItem("name") ?? "",
@@ -343,9 +351,10 @@ function PlanForm({
             .split("\n")
             .map((fact) => fact.trim())
             .filter(Boolean),
-          suppliers,
+          shops: shops.map(({ name, phone, area, source }) => ({ name, phone, area, source })),
         };
-        start(talk, pressed?.value === "voice" ? "voice" : "text");
+        const how = (pressed?.value || "text") as How;
+        start({ ...talk, suppliers: how === "real" ? [] : suppliers }, how);
       }}
     >
       <h2>Check the plan</h2>
@@ -401,7 +410,15 @@ function PlanForm({
       </div>
 
       {canSearch && (
-        <RealSuppliers job={card.job} item={card.item} said={plan.place} busy={busy} run={run} />
+        <RealSuppliers
+          job={card.job}
+          item={card.item}
+          said={plan.place}
+          busy={busy}
+          run={run}
+          kept={shops}
+          keep={setShops}
+        />
       )}
 
       <h3>{repair ? "Who to talk to in this practice" : "Suppliers for this practice"}</h3>
@@ -475,6 +492,11 @@ function PlanForm({
             Approve and talk aloud (paid)
           </button>
         )}
+        {canCall && shops.length > 0 && (
+          <button value="real" disabled={busy}>
+            Make a list to call these {shops.length} real shops
+          </button>
+        )}
         <span className="quiet">
           Dubash only asks for prices now.{" "}
           {repair ? "Nothing is booked until you say yes." : "You decide on the deal later."}
@@ -491,17 +513,25 @@ function RealSuppliers({
   said,
   busy,
   run,
+  kept,
+  keep,
 }: {
   job: Plan["job"];
   item: string;
   said: string | null;
   busy: boolean;
   run: Props["run"];
+  kept: Found[];
+  keep: (shops: Found[]) => void;
 }) {
   const [place, setPlace] = useState(said ?? "");
   const [found, setFound] = useState<Found[]>();
   const find = () =>
-    run(async () => setFound(await read<Found[]>("/suppliers", { job, item, place })));
+    run(async () => {
+      const shops = await read<Found[]>("/suppliers", { job, item, place });
+      setFound(shops);
+      keep(shops);
+    });
 
   return (
     <section className="real">
@@ -537,7 +567,21 @@ function RealSuppliers({
           <ul className="found">
             {found.map((one) => (
               <li key={one.phone}>
-                <strong>{one.name}</strong>
+                <label className="keep">
+                  <input
+                    type="checkbox"
+                    checked={kept.includes(one)}
+                    onChange={(event) =>
+                      // In the order of the list, whatever is ticked first.
+                      keep(
+                        found.filter((shop) =>
+                          shop === one ? event.target.checked : kept.includes(shop),
+                        ),
+                      )
+                    }
+                  />
+                  <strong>{one.name}</strong>
+                </label>
                 <span>{[one.area, one.known_for].filter(Boolean).join(" · ")}</span>
                 <a href={`tel:${one.phone}`}>{one.phone}</a>
                 <a href={one.source} target="_blank" rel="noreferrer noopener">
@@ -547,7 +591,8 @@ function RealSuppliers({
             ))}
           </ul>
           <p className="quiet">
-            Check a number on its page before you rely on it. Dubash does not phone real shops yet.
+            The ticked ones stay with your request. Check a number on its page before you rely on
+            it.
           </p>
         </>
       )}

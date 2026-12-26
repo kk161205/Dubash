@@ -371,6 +371,28 @@ main:not(:has(.play)) footer {
   color: var(--quiet);
 }
 
+.found .keep {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  max-width: none;
+}
+.found .keep input {
+  width: 1.2rem;
+  height: 1.2rem;
+  flex: none;
+}
+.call {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+}
+.call label {
+  flex: 1 1 10rem;
+}
+
 /* A running or finished task */
 .state {
   background: var(--sun);

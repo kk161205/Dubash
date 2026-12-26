@@ -1,41 +1,51 @@
 # Dubash
 
-**You say it once. Dubash makes the call.**
+**Say what you need. Dubash finds the suppliers, bargains with them, and brings the decision back to you.**
 
-Dubash is a multilingual AI assistant that talks to other people for you. You give it a task in your language. It reads your file, speaks to several suppliers at once in their languages, bargains within your limit, and reports back in your language. It agrees to nothing until you say yes.
+Dubash is a multilingual AI assistant for buying things and getting things repaired. You tell it what you need, where, by when and for how much, in any of 11 Indian languages. It looks for suppliers on the web, talks to several at once in Hindi and English, uses one real offer to improve another, and reports back in your language. It agrees to nothing until you say yes.
 
 The name comes from *do bhasha*: two languages.
 
-> **Status: working prototype.** The whole path from request to approved deal runs with Sarvam in text: four practice suppliers, real offers used against each other, a report, and your approval. Live voice conversations run through Sarvam Voice Agents with AI suppliers, over simulated phone sound. In the latest talks Dubash brought ₹720 down to ₹680 while the supplier changed from Hindi to English and back. Nobody is really phoned yet.
+**Try it:** [dubash.onrender.com](https://dubash.onrender.com). No key and no account needed. The suppliers there are AI voices in text, and nobody is phoned.
 
 Built for the Sarvam Year-End Hackathon (25 to 30 December 2026), Stop Procrastinating track.
 
-## What the first version does
+## What works today
+
+| Part | State on 26 December 2026 |
+| --- | --- |
+| Request by voice or text in 11 languages, or from a photo of a bill | Works, on the website too |
+| Finding real suppliers with phone number, address and source page | Works, on the website too. In our last check by hand 11 of 16 were right, 1 was wrong and 4 could not be confirmed |
+| Voice conversations with AI suppliers | 10 different ones in a row passed, with interruptions, a corrected price and a rude shopkeeper |
+| Four AI suppliers at once by voice | Ran once from start to finish with the right recommendation, in under 3 minutes. One promised call back was lost, which is fixed since |
+| Phoning a real shop | Built and locked. Not yet tried on a real phone line |
+
+## What it does
 
 - Does two chores: buying something, and getting something repaired, with a visit booked.
-- Takes a spoken or typed task, such as "Use the supplier Excel and get me 50 chairs by Friday, at most ₹700 each."
-- Reads suppliers from an Excel or CSV file.
-- Lets you ask and read the report in 11 languages: Hindi, English, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil and Telugu. Suppliers are spoken to in Hindi or English.
+- Takes a task such as "Get me 50 chairs in Jaipur by Friday, at most ₹700 each."
+- Searches the web for suppliers and keeps only those whose own website shows the number, an address in your town and the thing you want. Suppliers can also come from an Excel or CSV file.
 - Reads a photo or PDF of an old bill or a quote, and looks for the same thing for less. The paper is not kept.
+- Follows the other person from Hindi to English and back, stops when interrupted, stays kind, and records every conversation.
+- Uses a real offer from one supplier to bargain with another, without naming anyone.
+- Remembers "call me in ten minutes" and goes back to that practice supplier by itself.
+- Shows the best offer with the moment in the recording when the price was said, and confirms a practice deal only after your approval.
 - Lets you be the shopkeeper: Dubash calls you, and you bargain against it by typing.
-- Holds conversations with up to four **dummy suppliers**. Each is a second AI with its own voice, mood and hidden lowest price.
-- Follows the other person from Hindi to English and back.
-- Stops when interrupted, stays kind, and records every conversation.
-- Uses a real offer from one supplier to bargain with another.
-- Shows the best offer with proof, and confirms only after your approval.
+
+Practice suppliers are AIs, each with its own voice, mood and hidden lowest price. Their names are invented, and their prices are never told to a real shop.
 
 ## Built with Sarvam
 
 | Product | Its job |
 | --- | --- |
 | Voice Agents | Dubash's side of each live conversation |
-| Sarvam 105B | Plans the task, thinks for the dummy suppliers, and plays Dubash in text tests |
+| Sarvam 105B | Plans the task, reads the websites of suppliers, thinks for the practice suppliers, and plays Dubash in text |
 | Document AI | Reading the photo or PDF of a bill or quote |
 | Sarvam Translate | The report in nine more languages. Code refuses a translation that changes a number |
 | Bulbul | The suppliers' voices and the spoken report |
 | Saaras | Turning the user's spoken task into text |
 
-Real phone calls are a possible later step. The first version does not dial anyone.
+The supplier search itself uses [Tavily](https://tavily.com), because Sarvam has no web search. Its free key is optional but recommended.
 
 ## How it works
 
@@ -49,7 +59,8 @@ Real phone calls are a possible later step. The first version does not dial anyo
 | --- | --- |
 | `server/dubash/desk/` | Offer rules, approvals, and the facts Dubash may know |
 | `server/dubash/voice_agents/` | Live conversations and the audio link |
-| `server/dubash/suppliers/` | Dummy suppliers |
+| `server/dubash/finder/` | Finding suppliers on the web, and checking each one |
+| `server/dubash/suppliers/` | Practice suppliers |
 | `server/dubash/planner/` | Turning words and supplier files into a plan |
 | `server/dubash/conversations/` | Running up to four conversations at once |
 | `server/dubash/reporter/` | The report in your language |
@@ -101,6 +112,14 @@ Without a key it uses the public website. To run everything on your own computer
 ## Live conversation
 
 Create the agent as described in [agent/README.md](agent/README.md) and a key under Voice Agents > Settings > API Key (it is separate from the model key). Fill in the Sarvam values in `.env`, and set `LIVE_VOICE_ENABLED=true`. Then run `python -m dubash.talk` in `server/`. This uses Sarvam credits.
+
+## Calling a real shop
+
+This phones a real person, so it is locked. It needs a number rented from Sarvam, its values in `.env`, `REAL_CALLS_ENABLED=true` and a public address for the server.
+
+Then the plan offers a list for real shops only. You approve each call by typing the last four digits of its number. Each approval places one call, nobody is called twice within 20 hours, and calls go out only from 10:00 to 19:00. Dubash says first that it is an AI and that the call is recorded. The public website can never call anyone.
+
+Before you use it, check the rules for calls with an AI voice in your country. In India, ask the phone company that gives you the number.
 
 ## Tests
 
