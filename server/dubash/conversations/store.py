@@ -15,8 +15,9 @@ class Turn:
     speaker: str
     text: str
     heard_text: str
-    start_ms: int
-    end_ms: int
+    # None for a real phone call, because Sarvam does not say when each sentence began.
+    start_ms: int | None
+    end_ms: int | None
     language: str | None = None
     interrupted: bool = False
 

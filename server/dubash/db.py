@@ -121,6 +121,17 @@ CREATE TABLE IF NOT EXISTS follow_ups (
     state TEXT NOT NULL DEFAULT 'waiting'
         CHECK (state IN ('waiting', 'started', 'dropped', 'missed'))
 );
+-- Calls to real phones. Each row is one call that the user approved, and it is used once.
+CREATE TABLE IF NOT EXISTS phone_calls (
+    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),
+    phone TEXT NOT NULL,
+    approved_at TEXT NOT NULL,
+    placed_at TEXT,
+    attempt_id TEXT,
+    status TEXT,
+    seconds INTEGER,
+    interaction_id TEXT
+);
 CREATE TABLE IF NOT EXISTS tool_requests (
     id INTEGER PRIMARY KEY,
     request_key TEXT NOT NULL,

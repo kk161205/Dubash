@@ -221,10 +221,8 @@ def is_address(address: str, text: str) -> bool:
     return bool(wanted) and len(shown) >= len(wanted) * (0.6 if pins else 0.8)
 
 
-def shows_trade(proof: str, what: str, text: str) -> bool:
+def shows_trade(proof: str, what: str, site: Site) -> bool:
     """Whether the site's own words name the thing itself, such as a fan and not only an AC."""
-    if not is_written(proof, text):
-        return False
     things = [
         re.sub(r"(?<=[xhs])es$|s$", "", word)
         for word in _words(what)
@@ -232,7 +230,10 @@ def shows_trade(proof: str, what: str, text: str) -> bool:
     ]
     # A site in English cannot be compared with a wish in another script.
     things = [thing for thing in things if thing.isascii()]
-    return not things or any(thing in proof.lower() for thing in things)
+    shown = f"{site.title} {site.opening}"
+    if is_written(proof, site.text):
+        shown += f" {proof}"
+    return not things or any(thing in shown.lower() for thing in things)
 
 
 def town_of(place: str) -> set[str]:
@@ -317,7 +318,7 @@ def find_suppliers(
         checks = {
             "not a single business": one["own_site"],
             "does not offer this": one["offers"],
-            "its words do not show this": shows_trade(one["proof"] or "", what, site.text),
+            "its words do not show this": shows_trade(one["proof"] or "", what, site),
             "no clear number": phone is not None,
             "name not on the site": is_written(name, site.text),
             "address not on the site": is_address(address, site.text),
@@ -339,4 +340,7 @@ def find_suppliers(
                 site=site.host,
             ),
         )
+    if left := len(suppliers) - MOST_SUPPLIERS:
+        if left > 0:
+            logger.info("%s more suppliers did not fit in the list", left)
     return list(suppliers.values())[:MOST_SUPPLIERS]

@@ -73,6 +73,11 @@ def voice_agents_paise(seconds: int) -> int:
     return _round_up(seconds, 60) * 350
 
 
+def phone_call_paise(seconds: int) -> int:
+    """A real call: the agent, and ₹0.20 for each started 30 seconds of the line."""
+    return voice_agents_paise(seconds) + _round_up(seconds, 30) * 20
+
+
 @dataclass
 class Charge:
     """One paid request. Call `settle` when the real usage is known."""

@@ -41,6 +41,10 @@ class Settings(BaseSettings):
 
     live_voice_enabled: bool = False
     max_conversation_seconds: int = 115
+    # Real phone calls. All three are needed, and each call is still approved by itself.
+    real_calls_enabled: bool = False
+    sarvam_phone_connection_id: str | None = None
+    sarvam_phone_number: str | None = None
     session_budget_rupees: int = 20
     total_budget_rupees: int = 300
 

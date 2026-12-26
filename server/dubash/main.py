@@ -9,7 +9,7 @@ from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from sarvamai import SarvamAI
 
-from .api import status, tasks, tools
+from .api import calls, status, tasks, tools
 from .api.deps import LOCAL_NAMES
 from .config import PROGRAM, Settings, get_settings
 from .conversations.manager import ConversationManager
@@ -80,6 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(tasks.router)
     if not settings.public_demo:
         app.include_router(tools.router)
+        app.include_router(calls.router)
     if WEB.is_dir():
         pages = StaticFiles if settings.public_demo else LocalPages
         app.mount("/", pages(directory=WEB, html=True))

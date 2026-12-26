@@ -59,11 +59,12 @@ def make_example(db, card: RoleCard, today: date, session_type: str = "voice") -
 
 def report(db, conversation: str) -> None:
     rows = db.execute(
-        "SELECT * FROM turns WHERE conversation_id = ? ORDER BY start_ms", (conversation,)
+        "SELECT * FROM turns WHERE conversation_id = ? ORDER BY start_ms, rowid", (conversation,)
     )
     for row in rows:
         cut = " [cut off]" if row["interrupted"] else ""
-        print(f"{row['start_ms'] / 1000:6.1f}s  {row['speaker']}: {row['heard_text']}{cut}")
+        at = "" if row["start_ms"] is None else f"{row['start_ms'] / 1000:6.1f}s  "
+        print(f"{at}{row['speaker']}: {row['heard_text']}{cut}")
     for row in db.execute("SELECT * FROM offers WHERE conversation_id = ?", (conversation,)):
         price = format_rupees(row["price_paise"]) if row["price_paise"] else "unclear"
         print(f"Offer: {price} rupees, confirmed: {bool(row['confirmed'])}")

@@ -97,9 +97,6 @@ def test_each_supplier_has_a_number_that_was_printed_and_its_source():
         {"site": 0},
         {"own_site": False},
         {"offers": False},
-        {"proof": None},
-        {"proof": "Website by Web Makers"},
-        {"proof": "cheap plastic chairs"},
         {"number": "D"},
         {"number": None},
         {"address": None},
@@ -225,3 +222,14 @@ def test_many_sites_are_read_in_small_groups():
 def test_a_changed_word_in_the_address_is_forgiven():
     llm = Reads(said(address="Shop 12, MI Road, Jaipur 302001"))
     assert len(find_suppliers(Pages(PAGE), llm, "plastic chairs", "Jaipur")) == 1
+
+
+@pytest.mark.parametrize(
+    ("proof", "found"),
+    [("ceiling fan repair", 1), (None, 0), ("fan repair at home", 0), ("AC repair", 0)],
+)
+def test_the_site_itself_must_name_the_thing(proof, found):
+    text = f"AC repair in Jaipur. {'We come fast. ' * 40} Also ceiling fan repair. " + PAGE.text
+    page = Page("https://a.in", "Sharma Furniture AC repair", text)
+    llm = Reads(said(proof=proof))
+    assert len(find_suppliers(Pages(page), llm, "ceiling fan", "Jaipur", repair=True)) == found
