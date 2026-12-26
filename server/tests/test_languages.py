@@ -266,8 +266,9 @@ def test_only_one_clear_date_counts(words, day):
     assert day_named(words, date(2026, 12, 26)) == day
 
 
-def test_the_plan_keeps_a_day_that_the_model_missed():
-    card = {"job": "buy", "item": "plastic chairs", "quantity": 50, "needed_by": None}
+@pytest.mark.parametrize("guess", [None, "2026-01-05"])
+def test_the_plan_keeps_a_day_that_the_model_missed(guess):
+    card = {"job": "buy", "item": "plastic chairs", "quantity": 50, "needed_by": guess}
     card |= {"max_price_rupees": 700, "user_language": "Bengali", "shareable_facts": []}
     llm = SimpleNamespace(answer=lambda *_, **__: json.dumps(card))
     plan = make_plan(llm, REQUESTS["Bengali"], date(2026, 12, 26))

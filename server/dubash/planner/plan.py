@@ -152,7 +152,9 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         # The model sometimes misses it. A repair has one price, so one amount is the limit.
         amounts = {rupees_to_paise(one or two) for one, two in RUPEES.findall(words)}
         paise = amounts.pop() if len(amounts) == 1 else None
-    needed_by = day_within(words, today) or read.needed_by or day_named(words, today)
+    # In December the model may take "5 January" for the one that is already over.
+    guess = read.needed_by if read.needed_by and read.needed_by >= today else None
+    needed_by = day_within(words, today) or guess or day_named(words, today)
     if paper:
         needed_by = None
         if not mentions_price(words, paise):
@@ -165,7 +167,7 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         else read.quantity
         if read.quantity and read.quantity > 0
         else None,
-        "needed_by": needed_by if needed_by and needed_by >= today else None,
+        "needed_by": needed_by,
         "max_price_rupees": format_rupees(paise) if paise else None,
     }
     return TaskCard(
