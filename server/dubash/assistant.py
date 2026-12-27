@@ -987,19 +987,23 @@ class Assistant:
         db = connect(self.database)
         try:
             row = db.execute(
-                "SELECT contacts.name, price_paise, tasks.quantity, delivery_date, tasks.job"
+                "SELECT contacts.name, price_paise, tasks.quantity, delivery_date, tasks.job,"
+                " conversation_id"
                 " FROM offers JOIN conversations ON conversations.id = offers.conversation_id"
                 " JOIN contacts ON contacts.id = conversations.contact_id"
                 " JOIN tasks ON tasks.id = conversations.task_id WHERE offers.id = ?",
                 (offer,),
             ).fetchone()
+            terms = load_terms(db, row["conversation_id"])
         finally:
             db.close()
+        count = row["quantity"]
         return {
             "supplier": row["name"],
             "price_paise": row["price_paise"],
-            "quantity": row["quantity"],
-            "total_paise": row["price_paise"] * row["quantity"],
+            "quantity": count,
+            "total_paise": row["price_paise"] * count,
+            "all_in_total_paise": terms.all_in(row["price_paise"], count) * count,
             "delivery_date": row["delivery_date"],
             "job": row["job"],
         }

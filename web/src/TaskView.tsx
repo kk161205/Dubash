@@ -1,6 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { Game } from "./Game";
-import { call, clock, day, read, rupees, type Conversation, type Shop, type Task } from "./api";
+import { labelsFor } from "./labels";
+import { AskShops, OrderCard } from "./Order";
+import {
+  call,
+  clock,
+  day,
+  read,
+  rupees,
+  type Conversation,
+  type Offer,
+  type Shop,
+  type Task,
+} from "./api";
 
 const HEADINGS: Record<string, string> = {
   AwaitingPlanApproval: "Your list is ready to call",
@@ -90,6 +102,7 @@ export function TaskView({ id, busy, run, leave, canCall }: Props) {
   const owner = (offer: string) => task.conversations.find((c) => c.offer?.id === offer);
   const best = task.good_offers.map(owner).filter((c) => c !== undefined);
   const closest = task.closest_offer ? owner(task.closest_offer) : undefined;
+  const cost = closest?.offer?.all_in_paise ?? closest?.offer?.price_paise ?? 0;
   const confirmed = task.conversations.filter((c) => c.kind === "confirm").pop();
   const agreed =
     task.state === "Agreed"
@@ -99,10 +112,15 @@ export function TaskView({ id, busy, run, leave, canCall }: Props) {
           .pop()
       : undefined;
   const repair = task.job === "repair";
-  const terms = (price: number, date: string) =>
-    repair
-      ? `for the whole job, visit on ${day(date)}`
-      : `${rupees(price * task.quantity)} in all, by ${day(date)}`;
+  const terms = (offer: Offer) => {
+    const plain = offer.price_paise! * task.quantity;
+    const full = offer.all_in_total_paise ?? plain;
+    const more = full === plain ? "" : `, ${rupees(full)} with everything`;
+    const date = day(offer.delivery_date!);
+    return repair
+      ? `for the whole job${more}, visit on ${date}`
+      : `${rupees(plain)} in all${more}, by ${date}`;
+  };
   const talks = [...task.conversations].sort((a, b) => a.kind.localeCompare(b.kind));
 
   return (
@@ -122,7 +140,7 @@ export function TaskView({ id, busy, run, leave, canCall }: Props) {
           <p className="agreed">
             {agreed.supplier}: <strong>{rupees(agreed.offer.price_paise!)}</strong>
             {repair ? " " : " each, "}
-            {terms(agreed.offer.price_paise!, agreed.offer.delivery_date!)}
+            {terms(agreed.offer)}
           </p>
         )}
 
@@ -140,7 +158,7 @@ export function TaskView({ id, busy, run, leave, canCall }: Props) {
                 <strong>{rupees(talk.offer!.price_paise!)}</strong>
                 <span>
                   {talk.supplier}
-                  <small>{terms(talk.offer!.price_paise!, talk.offer!.delivery_date!)}</small>
+                  <small>{terms(talk.offer!)}</small>
                 </span>
                 {task.real ? (
                   <span className="quiet">To accept, phone them yourself.</span>
@@ -159,9 +177,11 @@ export function TaskView({ id, busy, run, leave, canCall }: Props) {
         )}
         {task.state === "NoGoodOffer" && closest && (
           <p>
-            The closest was {closest.supplier} at {rupees(closest.offer!.price_paise!)}, which is{" "}
-            {rupees(closest.offer!.price_paise! - limit)} above your limit. To accept that price,
-            start a new task with a higher limit.
+            The closest was {closest.supplier} at {rupees(cost)}
+            {cost > limit && `, which is ${rupees(cost - limit)} above your limit`}.
+            {!!closest.offer!.missing?.length &&
+              ` This supplier ${closest.offer!.missing.join(", and ")}.`}
+            {cost > limit && " To accept that price, start a new task with a higher limit."}
           </p>
         )}
 
@@ -174,6 +194,8 @@ export function TaskView({ id, busy, run, leave, canCall }: Props) {
             </p>
           ))}
 
+        {task.state === "Agreed" && <OrderCard id={id} label={labelsFor("English")} />}
+
         {task.shops.length > 0 && task.state !== "Cancelled" && (
           <section className="real">
             <h3>Real {repair ? "people" : "shops"} for this request</h3>
@@ -182,21 +204,13 @@ export function TaskView({ id, busy, run, leave, canCall }: Props) {
                 ? "Dubash phones one at a time, and only after you approve that call. Check the number on its page first."
                 : "Found on the web. The conversations below are practice with AI voices, so their prices are not from these shops."}
             </p>
-            <ul className="found">
-              {task.shops.map((shop) => (
-                <li key={shop.id}>
-                  <strong>{shop.name}</strong>
-                  <span>{shop.area}</span>
-                  <a href={`tel:${shop.phone}`}>{shop.phone}</a>
-                  <a href={shop.source} target="_blank" rel="noreferrer noopener">
-                    Check the number on its page
-                  </a>
-                  {task.real && canCall && !RUNNING.includes(task.state) && (
-                    <CallShop shop={shop} busy={busy} act={act} />
-                  )}
-                </li>
-              ))}
-            </ul>
+            <AskShops task={task} label={labelsFor("English")}>
+              {(shop) =>
+                task.real &&
+                canCall &&
+                !RUNNING.includes(task.state) && <CallShop shop={shop} busy={busy} act={act} />
+              }
+            </AskShops>
           </section>
         )}
 

@@ -154,6 +154,9 @@
   gap: 0.1rem 1rem;
   padding: 0.8rem 1rem;
 }
+.job .needs {
+  flex-basis: 100%;
+}
 .stages {
   list-style: none;
   margin: 0;
@@ -281,6 +284,84 @@
 .said b {
   font-weight: 500;
   color: var(--quiet);
+}
+.terms {
+  padding: 0 1rem 0.75rem;
+  font-size: 0.875rem;
+}
+.terms dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr));
+  gap: 0.4rem 0.5rem;
+}
+.terms dt,
+.order dt {
+  color: var(--quiet);
+}
+.terms dd,
+.order dd {
+  margin: 0;
+}
+.terms [data-unsaid="true"] dd {
+  color: var(--quiet);
+}
+.terms p {
+  margin-top: 0.4rem;
+}
+.job .own summary {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  display: block;
+  font-weight: 500;
+}
+.shops {
+  display: grid;
+  gap: 0.9rem;
+}
+.job .shops strong {
+  text-align: left;
+}
+.job .found li {
+  padding: 0.25rem 0;
+}
+.job .shops {
+  padding: 0.25rem 1rem 1rem;
+  font-size: 0.95rem;
+}
+.letter {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem;
+  border-radius: 0.625rem;
+  background: var(--soft);
+  overflow-wrap: anywhere;
+}
+.letter p {
+  white-space: pre-line;
+}
+.order {
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  padding: 1rem;
+  display: grid;
+  gap: 0.75rem;
+}
+.order header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.order dl {
+  margin: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+.order dl div {
+  display: grid;
+  grid-template-columns: minmax(0, 11rem) minmax(0, 1fr);
+  gap: 1rem;
 }
 .offer {
   border: 1px solid var(--ink);
@@ -431,6 +512,9 @@ kbd {
   }
   .offer dd {
     font-size: 1.1rem;
+  }
+  .order dl div {
+    grid-template-columns: minmax(0, 7rem) minmax(0, 1fr);
   }
 }
 @media (prefers-reduced-motion: reduce) {

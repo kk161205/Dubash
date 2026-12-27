@@ -164,6 +164,7 @@ def test_the_whole_conversation_can_be_shown(chatty, web):
     assert (asked["who"], asked["text"], asked["language"]) == ("you", "chairs", "en-IN")
     assert started["who"] == "dubash" and started["task"] == task and started["offer"] is None
     assert result["offer"]["price_paise"] == 68000 and result["offer"]["total_paise"] == 3400000
+    assert result["offer"]["all_in_total_paise"] >= 3400000
     chatty.start_over()
     now = chatty.as_json()
     assert (now["state"], now["chat"], now["task"], now["say"]["text"]) == ("idle", [], None, "")

@@ -1,9 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { day, read, rupees, type Conversation, type Task } from "./api";
-import type { Labels } from "./labels";
+import { labelsFor, type Labels } from "./labels";
+import { AskShops } from "./Order";
+import { TermsRow } from "./Terms";
 import type { Deal } from "./useDubash";
 
-export type Row = { name: string; state: string; prices: number[]; words?: ReactNode };
+export type Row = {
+  name: string;
+  state: string;
+  prices: number[];
+  words?: ReactNode;
+  terms?: ReactNode;
+};
 
 type Stage = "done" | "now" | "next";
 /** Plan, search, bargain, compare, decide and confirm. Some of them run side by side. */
@@ -14,25 +22,31 @@ type CardProps = {
   title: string;
   stages: Stages;
   shops: string;
+  needs?: string;
   rows: Row[];
-  limit: number;
+  /** Null if the person named no highest price. */
+  limit: number | null;
   best?: string;
   label: Labels;
+  /** What else the person can do, under the suppliers. */
+  children?: ReactNode;
   more?: () => void;
 };
 
 /** One job in the conversation: each supplier, and how far its price came down. */
-export function JobCard({ title, stages, shops, rows, limit, best, label, more }: CardProps) {
-  const known = [limit, ...rows.flatMap((row) => row.prices)];
+export function JobCard(card: CardProps) {
+  const { title, stages, shops, needs, rows, limit, best, label, children, more } = card;
+  const known = [...(limit === null ? [] : [limit]), ...rows.flatMap((row) => row.prices)];
   const low = Math.min(...known);
   const high = Math.max(...known);
-  const room = (high - low) * 0.12 || limit * 0.1;
+  const room = (high - low) * 0.12 || low * 0.1;
   const at = (price: number) => `${((price - low + room) / (high - low + 2 * room)) * 100}%`;
   return (
     <section className="job">
       <header>
         <h3>{title}</h3>
         <small role="status">{shops}</small>
+        {needs && <small className="needs">{needs}</small>}
       </header>
       <ol className="stages">
         {label.stages.split("|").map((name, index) => (
@@ -42,7 +56,7 @@ export function JobCard({ title, stages, shops, rows, limit, best, label, more }
           </li>
         ))}
       </ol>
-      {rows.map(({ name, state, prices, words }) => {
+      {rows.map(({ name, state, prices, words, terms }) => {
         const first = prices[0];
         const last = prices.at(-1);
         const line = (
@@ -52,7 +66,7 @@ export function JobCard({ title, stages, shops, rows, limit, best, label, more }
               <small>AI, {label[state as keyof Labels] ?? state}</small>
             </span>
             <span className="track" aria-hidden="true">
-              <u style={{ left: at(limit) }} />
+              {limit !== null && <u style={{ left: at(limit) }} />}
               {last !== undefined && (
                 <>
                   <b
@@ -70,17 +84,21 @@ export function JobCard({ title, stages, shops, rows, limit, best, label, more }
           </>
         );
         const look = name === best ? "best" : state === "no_offer" ? "out" : "";
-        return words ? (
-          <details key={name} className={look}>
-            <summary>{line}</summary>
-            {words}
-          </details>
-        ) : (
-          <div key={name} className={`line ${look}`}>
-            {line}
+        return (
+          <div key={name} className={look}>
+            {words ? (
+              <details>
+                <summary>{line}</summary>
+                {words}
+              </details>
+            ) : (
+              <div className="line">{line}</div>
+            )}
+            {terms}
           </div>
         );
       })}
+      {children}
       {more && (
         <button className="bare" onClick={more}>
           See everything about this job
@@ -106,6 +124,12 @@ export function OfferCard({ deal, label, answer }: OfferProps) {
           <div>
             <dt>{label.all.replace("#", deal.quantity.toLocaleString("en-IN"))}</dt>
             <dd>{rupees(deal.total_paise)}</dd>
+          </div>
+        )}
+        {!!deal.all_in_total_paise && deal.all_in_total_paise !== deal.total_paise && (
+          <div>
+            <dt>{label.withAll}</dt>
+            <dd>{rupees(deal.all_in_total_paise)}</dd>
           </div>
         )}
         <div>
@@ -175,7 +199,7 @@ export function LiveJob({ id, active, looking, working, best, label, more }: Liv
     };
   }, [id, active]);
 
-  if (!task?.max_price_paise) return null;
+  if (!task) return null;
   const repair = task.job === "repair";
   // A busy supplier is called twice, and the newest call counts.
   const talks = new Map<string, Conversation[]>();
@@ -183,12 +207,20 @@ export function LiveJob({ id, active, looking, working, best, label, more }: Liv
     if (talk.kind === "quote")
       talks.set(talk.supplier, [...(talks.get(talk.supplier) ?? []), talk]);
   const found = task.shops.length;
+  const most =
+    task.max_price_paise !== null &&
+    (repair ? label.mostInAll : label.most).replace("#", rupees(task.max_price_paise));
+  // Until the best one is known, they stay in the order in which they were asked.
+  const place = (row: { name: string; cost: number }) => (row.name === best ? -1 : row.cost);
   return (
     <JobCard
-      title={`${repair ? "" : `${task.quantity} `}${task.item}, ${(repair
-        ? label.mostInAll
-        : label.most
-      ).replace("#", rupees(task.max_price_paise))}`}
+      title={`${repair ? "" : `${task.quantity} `}${task.item}${most ? `, ${most}` : ""}`}
+      // The server names them in English.
+      needs={
+        task.must_have.length && label.needs === labelsFor("English").needs
+          ? `${label.needs}: ${task.must_have.join(", ")}`
+          : undefined
+      }
       stages={stagesOf(task, looking, working)}
       shops={
         looking
@@ -199,34 +231,48 @@ export function LiveJob({ id, active, looking, working, best, label, more }: Liv
               ? label.one
               : label.many.replace("#", String(found))
       }
-      rows={[...talks].map(([name, calls]) => {
-        const last = calls.at(-1)!;
-        const turns = calls.flatMap((one) => one.turns);
-        return {
-          name,
-          state:
-            last.state === "live"
-              ? last.turns.length
-                ? "live"
-                : "waiting"
-              : (last.outcome ?? "ended"),
-          prices: last.prices,
-          words: turns.length > 0 && (
-            <div className="said">
-              {turns.map((turn, index) => (
-                <p key={index} lang={turn.language === "Hindi" ? "hi" : "en"}>
-                  <b>{turn.speaker === "dubash" ? "Dubash" : "Supplier"}</b>
-                  <span>{turn.heard_text}</span>
-                </p>
-              ))}
-            </div>
-          ),
-        };
-      })}
+      rows={[...talks]
+        .map(([name, calls]) => {
+          const last = calls.at(-1)!;
+          const offer = last.outcome === "offer" ? last.offer : null;
+          const turns = calls.flatMap((one) => one.turns);
+          return {
+            name,
+            cost: offer?.all_in_paise ?? Infinity,
+            terms: offer?.terms && <TermsRow offer={offer} repair={repair} label={label} />,
+            state:
+              last.state === "live"
+                ? last.turns.length
+                  ? "live"
+                  : "waiting"
+                : (last.outcome ?? "ended"),
+            prices: last.prices,
+            words: turns.length > 0 && (
+              <div className="said">
+                {turns.map((turn, index) => (
+                  <p key={index} lang={turn.language === "Hindi" ? "hi" : "en"}>
+                    <b>{turn.speaker === "dubash" ? "Dubash" : "Supplier"}</b>
+                    <span>{turn.heard_text}</span>
+                  </p>
+                ))}
+              </div>
+            ),
+          };
+        })
+        .sort((one, two) => (best ? place(one) - place(two) || 0 : 0))}
       limit={task.max_price_paise}
       best={best}
       label={label}
       more={active && !talks.size ? undefined : more}
-    />
+    >
+      {!looking && found > 0 && (
+        <details className="own">
+          <summary>
+            {found === 1 ? label.askOne : label.askMany.replace("#", String(found))}
+          </summary>
+          <AskShops task={task} label={label} />
+        </details>
+      )}
+    </JobCard>
   );
 }

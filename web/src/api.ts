@@ -99,6 +99,8 @@ export type Shop = {
 export type Order = {
   title: string;
   practice: boolean;
+  // The supplier has said yes to it again.
+  agreed: boolean;
   lines: { name: string; value: string }[];
   text: string;
 };
