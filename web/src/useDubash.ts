@@ -9,6 +9,8 @@ export type Deal = {
   price_paise: number;
   quantity: number;
   total_paise: number;
+  // With GST and delivery, as far as the supplier named them. Older talks do not have it.
+  all_in_total_paise?: number;
   delivery_date: string;
   job: Job;
 };

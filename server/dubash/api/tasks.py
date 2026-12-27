@@ -292,16 +292,18 @@ def with_terms(
     if conversation["kind"] != "quote" or not offer["price_paise"]:
         return offer
     terms = load_terms(db, conversation["id"])
-    count = db.execute(
-        "SELECT quantity FROM tasks WHERE id = ?", (conversation["task_id"],)
-    ).fetchone()["quantity"]
+    task = db.execute(
+        "SELECT quantity, user_language FROM tasks WHERE id = ?", (conversation["task_id"],)
+    ).fetchone()
+    count = task["quantity"]
     all_in = terms.all_in(offer["price_paise"], count)
     problems = terms.problems(load_needs(db, conversation["task_id"]))
+    hindi = task["user_language"] == "Hindi"
     return offer | {
         "terms": asdict(terms),
         "all_in_paise": all_in,
         "all_in_total_paise": all_in * count,
-        "missing": [PROBLEMS[one][0] for one in problems],
+        "missing": [PROBLEMS[one][hindi] for one in problems],
     }
 
 

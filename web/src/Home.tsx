@@ -36,7 +36,7 @@ const STEPS = [
   ],
   [
     "Search",
-    "It finds real shops near you on the web, with a phone number and its source.",
+    "It finds real shops near you, and writes a message that you can send them.",
     "Tavily, Sarvam 105B",
   ],
   [
@@ -46,7 +46,7 @@ const STEPS = [
   ],
   [
     "Compare",
-    "Ordinary code checks price, quantity and date, and picks the best offer.",
+    "Ordinary code compares the full cost, with GST, delivery and what you insist on.",
     "Our own code",
   ],
   [
@@ -56,7 +56,7 @@ const STEPS = [
   ],
   [
     "Confirm",
-    "It repeats the terms to the supplier. If one has changed, it asks you again.",
+    "It repeats the terms to the supplier, then gives you the order to copy.",
     "Sarvam 105B, our own code",
   ],
 ];
@@ -84,8 +84,8 @@ export function Home({ open }: { open: (page: string) => void }) {
         <h1>Say what you need. Dubash does the buying work.</h1>
         <div>
           <p>
-            Dubash is an AI procurement agent. It plans the order, finds shops, bargains and compares
-            the offers. You make one decision, in any of 11 Indian languages.
+            Dubash is an AI procurement agent. It plans the order, finds shops, bargains and
+            compares the offers. You make one decision, in any of 11 Indian languages.
           </p>
           <button className="main" onClick={() => open("agent")}>
             Open Dubash <Icon name="next" />

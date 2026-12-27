@@ -147,4 +147,5 @@ def order_of(db: sqlite3.Connection, task_id: str) -> dict[str, Any] | None:
     ]
     title = (("Order", "ऑर्डर"), ("Booking", "बुकिंग"))[repair][hindi]
     text = "\n".join([title, *(f"{one['name']}: {one['value']}" for one in lines)])
-    return {"title": title, "practice": True, "lines": lines, "text": text}
+    agreed = task["state"] == "Agreed"
+    return {"title": title, "practice": True, "agreed": agreed, "lines": lines, "text": text}

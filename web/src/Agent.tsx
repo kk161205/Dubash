@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { read } from "./api";
 import { EXAMPLES } from "./examples";
 import { LiveJob, OfferCard } from "./Job";
+import { OrderCard } from "./Order";
 import { labelsFor } from "./labels";
 import { Icon, Mark, type Mood } from "./Mark";
 import { useDubash, type Memory, type Now } from "./useDubash";
@@ -72,6 +73,12 @@ export function Agent({ app = false, publicDemo, home, open }: Props) {
     seen.add(line.task);
     begins.add(index);
   });
+  // The order belongs under the last words about a job, once that job is over.
+  const ends = new Set(
+    [...seen]
+      .filter((task) => task !== now!.task || now!.state === "done")
+      .map((task) => chat.findLastIndex((line) => line.who === "dubash" && line.task === task)),
+  );
   const bestOf = (task: string | null) =>
     chat.findLast((line) => line.offer && line.task === task)?.offer?.supplier;
 
@@ -160,8 +167,12 @@ export function Agent({ app = false, publicDemo, home, open }: Props) {
                       }
                     />
                   )}
+                  {ends.has(index) && <OrderCard id={line.task!} label={label} />}
                   {line === last && mood === "quiet" && now!.say.text === line.text && (
-                    <button className="bare hear" onClick={() => dubash.speak(now!.say.number, false)}>
+                    <button
+                      className="bare hear"
+                      onClick={() => dubash.speak(now!.say.number, false)}
+                    >
                       <Icon name="sound" /> Listen
                     </button>
                   )}
@@ -209,7 +220,8 @@ export function Agent({ app = false, publicDemo, home, open }: Props) {
               value={typed}
               onChange={(event) => setTyped(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
+                  return;
                 event.preventDefault();
                 submit();
               }}

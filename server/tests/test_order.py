@@ -36,6 +36,7 @@ def test_an_order_holds_only_what_was_said(db, task, new_talk, confirmed_offer):
     db.execute("UPDATE tasks SET state = 'Agreed', user_language = 'English'")
     order = order_of(db, task)
     assert "Total with everything: ₹34,000 (₹680 x 50)" in order["text"]
+    assert order["agreed"]
     assert "AI, for practice" in order["text"] and "GST: in the price" in order["text"]
     assert "Warranty" not in order["text"] and "bill" not in order["text"]
 
