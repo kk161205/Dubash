@@ -51,9 +51,11 @@ YES = re.compile(
     re.IGNORECASE,
 )
 NO = re.compile(
+    # Only a first "ना" is a no. "कर दो ना" is a friendly yes.
     r"\bcancel\b|\bstop\b|\bdon.?t\b|\bnever\b|रुको|मत |रद्द|रहने द"
-    r"|নয়|(?<!\S)না(?!\S)|નહીં|(?<!\S)ના(?!\S)"
-    r"|ಇಲ್ಲ|ಬೇಡ|ഇല്ല|വേണ്ട|नको|नाही|ନାହିଁ|(?<!\S)ନା(?!\S)|ਨਹੀਂ|(?<!\S)ਨਾ(?!\S)|இல்லை|வேண்டாம்|లేదు|వద్దు",
+    r"|^\W*(?:जी\W+|ji\W+)?(?:ना|na|naa)(?![\w\u0900-\u0963])"
+    r"|নয়|(?<!\S)না(?![^\s.,!?।])|નહીં|(?<!\S)ના(?![^\s.,!?।])"
+    r"|ಇಲ್ಲ|ಬೇಡ|ഇല്ല|വേണ്ട|नको|नाही|ନାହିଁ|(?<!\S)ନା(?![^\s.,!?।])|ਨਹੀਂ|(?<!\S)ਨਾ(?![^\s.,!?।])|இல்லை|வேண்டாம்|లేదు|వద్దు",
     re.IGNORECASE,
 )
 STOP = re.compile(
@@ -536,7 +538,7 @@ class Assistant:
         ]
         if self._still_searching:
             steps.insert(0, {"who": "shops", "state": "live", "price_paise": None})
-        elif self._shops:
+        elif self._shops is not None:
             steps.insert(0, {"who": "shops", "state": str(self._shops), "price_paise": None})
         return steps
 

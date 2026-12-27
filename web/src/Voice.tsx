@@ -10,16 +10,17 @@ type Now = {
   steps: Step[];
   about: { name?: string; place?: string; language?: string };
 };
-type Mood = "quiet" | "listening" | "thinking" | "speaking";
+type Mood = "quiet" | "asking" | "listening" | "thinking" | "speaking";
 
 const MAX_SECONDS = 28;
 // Speech is over after this much silence. Nobody spoke at all after the longer time.
-const SILENCE_MS = 1400;
+// People stop in the middle of a sentence to think, so it is not short.
+const SILENCE_MS = 2300;
 const NOBODY_MS = 7000;
 const LOUD = 0.018;
 const REST_AFTER_MS = 12000;
 
-const ENDINGS: Record<string, string> = {
+const ENGLISH = {
   live: "talking",
   offer: "offer in",
   no_offer: "no offer",
@@ -27,10 +28,41 @@ const ENDINGS: Record<string, string> = {
   human: "wants you",
   recording_refused: "refused recording",
   ended: "ended early",
+  asking: "Please allow the microphone",
+  listening: "I am listening",
+  thinking: "One moment",
+  heard: "You said",
+  looking: "Looking for real shops near you",
+  none: "No real shops found near you",
+  one: "Found 1 real shop near you",
+  many: "Found # real shops near you",
+  yes: "Yes, go ahead",
+  no: "No",
+};
+/** A person who asks in Hindi reads Hindi. The other languages keep English labels for now. */
+const HINDI: typeof ENGLISH = {
+  live: "बात हो रही है",
+  offer: "दाम मिल गया",
+  no_offer: "बात नहीं बनी",
+  busy: "व्यस्त, फिर बात होगी",
+  human: "आपसे बात करना चाहते हैं",
+  recording_refused: "रिकॉर्डिंग से मना किया",
+  ended: "बात अधूरी रही",
+  asking: "माइक्रोफ़ोन की अनुमति दीजिए",
+  listening: "बोलिए, मैं सुन रहा हूँ",
+  thinking: "एक पल",
+  heard: "आपने कहा",
+  looking: "आपके पास की असली दुकानें ढूँढ रहा हूँ",
+  none: "आपके पास कोई असली दुकान नहीं मिली",
+  one: "आपके पास 1 असली दुकान मिली",
+  many: "आपके पास # असली दुकानें मिलीं",
+  yes: "हाँ, आगे बढ़िए",
+  no: "नहीं",
 };
 
 /** Records until the person stops speaking. Returns nothing if nobody spoke. */
 async function listen(
+  ready: () => void,
   loudness: (level: number) => void,
   stop: AbortSignal,
 ): Promise<{ sound: Blob; seconds: number } | undefined> {
@@ -38,6 +70,8 @@ async function listen(
     audio: { echoCancellation: true, noiseSuppression: true },
   });
   const context = new AudioContext();
+  // The browser may have asked for permission first. Only now can it hear.
+  if (!stop.aborted) ready();
   try {
     const meter = context.createAnalyser();
     meter.fftSize = 1024;
@@ -120,18 +154,20 @@ export function Voice({ inPage, work, seeWork }: Props) {
 
   const start = useCallback(async () => {
     if (moodNow.current === "thinking") return;
-    if (moodNow.current === "listening") {
+    if (moodNow.current === "listening" || moodNow.current === "asking") {
       hearing.current?.abort();
       return;
     }
     player.current?.pause();
     setHeard("");
+    setTyped("");
     setProblem("");
-    feel("listening");
+    feel("asking");
     const control = (hearing.current = new AbortController());
     let spoken;
     try {
       spoken = await listen(
+        () => feel("listening"),
         (level) => orb.current?.style.setProperty("--level", level.toFixed(3)),
         control.signal,
       );
@@ -189,7 +225,7 @@ export function Voice({ inPage, work, seeWork }: Props) {
     said.current = number;
     if (first || !number) return;
     const asks = now.state === "asking" || now.state === "deciding";
-    if (moodNow.current === "listening") hearing.current?.abort();
+    if (["listening", "asking"].includes(moodNow.current)) hearing.current?.abort();
     window.pywebview?.api.come_back();
     (async () => {
       try {
@@ -232,15 +268,14 @@ export function Voice({ inPage, work, seeWork }: Props) {
 
   const busy = now?.state === "working" || now?.state === "confirming";
   const look = mood === "quiet" && busy ? "working" : mood;
+  const label = now?.about.language === "Hindi" ? HINDI : ENGLISH;
   const words =
-    look === "listening"
-      ? "I am listening"
-      : look === "thinking"
-        ? "One moment"
-        : now?.say.text ||
-          (inPage
-            ? "Tap me and say what you need, or type it."
-            : "Press Ctrl+Alt+D anywhere, or tap me, and say what you need.");
+    look === "asking" || look === "listening" || look === "thinking"
+      ? label[look]
+      : now?.say.text ||
+        (inPage
+          ? "Tap me and say what you need, or type it."
+          : "Press Ctrl+Alt+D anywhere, or tap me, and say what you need.");
 
   return (
     <section
@@ -275,7 +310,11 @@ export function Voice({ inPage, work, seeWork }: Props) {
             <i />
           </button>
           <div className="line">
-            {heard && look !== "listening" && <p className="heard">You said: {heard}</p>}
+            {heard && look !== "listening" && (
+              <p className="heard">
+                {label.heard}: {heard}
+              </p>
+            )}
             <p
               className={words.length > 160 ? "long" : ""}
               role="status"
@@ -292,13 +331,18 @@ export function Voice({ inPage, work, seeWork }: Props) {
                   {step.who === "shops" ? (
                     <span>
                       {step.state === "live"
-                        ? "Looking for real shops near you"
-                        : `Found ${step.state} real shops near you`}
+                        ? label.looking
+                        : step.state === "0"
+                          ? label.none
+                          : step.state === "1"
+                            ? label.one
+                            : label.many.replace("#", step.state)}
                     </span>
                   ) : (
                     <>
                       <span>
-                        {step.who} <small>AI, {ENDINGS[step.state] ?? step.state}</small>
+                        {step.who}{" "}
+                        <small>AI, {label[step.state as keyof typeof label] ?? step.state}</small>
                       </span>
                       {step.price_paise && <strong>{rupees(step.price_paise)}</strong>}
                     </>
@@ -310,7 +354,7 @@ export function Voice({ inPage, work, seeWork }: Props) {
           {inPage && now?.state === "idle" && (
             <div className="row examples">
               {EXAMPLES.map((example) => (
-                <button key={example.name} onClick={() => setTyped(example.words)}>
+                <button key={example.name} onClick={() => answer(example.words)}>
                   {example.name}
                 </button>
               ))}
@@ -319,9 +363,9 @@ export function Voice({ inPage, work, seeWork }: Props) {
           {now?.state === "deciding" && look !== "thinking" && (
             <div className="answers">
               <button className="main" onClick={() => answer("Yes")}>
-                Yes, go ahead
+                {label.yes}
               </button>
-              <button onClick={() => answer("No")}>No</button>
+              <button onClick={() => answer("No")}>{label.no}</button>
             </div>
           )}
           <form
