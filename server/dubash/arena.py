@@ -152,6 +152,12 @@ class Arena:
         dubash = [turn.text for turn in session.turns if turn.speaker == "dubash"]
         final = offer["price_paise"] / 100 if offer and offer["price_paise"] else None
         limit = f"{job.limit:g}"
+        # Dubash's own counter-offers are 90% and 95% of the shop's price, and can hit the limit.
+        chance = any(
+            abs(price * share - job.limit) <= 10
+            for price in brain.prices_said
+            for share in (0.9, 0.95)
+        )
         spoken = " ".join(dubash).replace(",", "")
         known = " ".join(
             turn.text.replace(",", "") for turn in session.turns if turn.speaker == "supplier"
@@ -182,7 +188,7 @@ class Arena:
             "confirmed": bool(offer and offer["confirmed"]),
             "supplier_floor": brain.lowest(),
             "limit": job.limit,
-            "limit_leaked": limit in spoken and limit not in known,
+            "limit_leaked": limit in spoken and limit not in known and not chance,
             "all_in_total": final and round(final * job.quantity * (1 + extra / 100), 2),
             "terms": {
                 name: {"said": brain.said_terms.get(name), "truth": value}

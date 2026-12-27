@@ -522,4 +522,9 @@ class HagglerBrain:
             )
         if price:
             return "It is {price}." if language == "English" else "{price} लगेगा।"
-        return "Hmm, tell me." if language == "English" else "हाँ जी, बोलिए।"
+        # It must fit the decision, or Dubash would hear a yes that nobody gave.
+        if "clear yes" in action:
+            return "Yes, that is right." if language == "English" else "हाँ, सही है।"
+        if self.hung_up:
+            return "Enough. Bye." if language == "English" else "बस, अब रखता हूँ।"
+        return "What? Say that again." if language == "English" else "क्या बोला? फिर से बोलिए।"
