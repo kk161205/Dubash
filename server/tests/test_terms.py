@@ -319,3 +319,10 @@ def test_a_gst_bill_does_not_mean_that_gst_is_extra():
     assert only_what_was_said(heard, "GST bill मिलेगा।", asked).gst is None
     assert only_what_was_said(heard, "GST 18% ऊपर लगेगा।", asked).gst == "extra"
     assert only_what_was_said(heard, "Not included, sir.", asked).gst == "extra"
+
+
+def test_the_delivery_share_is_read_from_the_words():
+    words = "एक का दाम 275 है। Delivery का खर्च price के ऊपर 3% लगेगा। 30 की delivery हो जाएगी।"
+    terms = only_what_was_said(Terms(), words, set())
+    assert (terms.delivery, terms.delivery_percent, terms.delivery_paise) == ("extra", 3, None)
+    assert only_what_was_said(Terms(), "Free delivery, GST 18% extra", set()).delivery is None

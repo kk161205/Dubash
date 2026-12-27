@@ -480,6 +480,10 @@ def test_a_yes_can_mean_the_price_that_dubash_named(db, new_talk, say_offer):
         ("Yes, that is right. But wait, who are you really? Is this some robot call?", True),
         ("हाँ, सही है। पर तुम Dubash हो या कोई और? पहले सीधा जवाब दो।", True),
         ("हाँ सही है, buyer कौन है?", True),
+        ("हाँ, सब सही है। बाकी बात बाद में।", True),
+        ("जी हाँ, बिलकुल सही है। इधर customer है, बाद में detail भेजता हूँ।", True),
+        ("Yes, correct. I will confirm the price later.", False),
+        ("जी हाँ, सही है। पहले owner से पूछ लूँ, मैं बाद में call करता हूँ।", False),
         ("Yes, that is right. But the tempo is 500 extra.", False),
         ("Yes, that is right. But let me ask my boss.", False),
         ("हाँ, सही है। bill का हिसाब शायद बाद में देखेंगे।", False),
@@ -501,3 +505,24 @@ def test_somebody_who_says_the_rate_is_fixed_first_is_asked_once(new_talk, say_o
     )
     assert "very last price" in first["say"]
     assert say_offer(talk, 680, original_words="₹680 only")["move"] == "REPEAT_BACK"
+
+
+def test_a_shop_that_asks_for_a_better_price_hears_it(new_talk, say_offer, confirmed_offer):
+    """From a practice talk: 305 was final, and "if you have a better price, tell me" was missed."""
+    confirmed_offer(new_talk("Supplier 1"), 640)
+    talk = new_talk("Supplier 2")
+    say_offer(talk, 690, original_words="₹690 is my last price, by 1 January")
+    words = "Yes, that is right. If you have a better price, tell me."
+    told = say_offer(talk, 690, confirmed=True, original_words=words)
+    assert (told["move"], told["rival_price_rupees"]) == ("MENTION_RIVAL", "640")
+    # It is told only once.
+    assert say_offer(talk, 690, original_words="No, ₹690 only")["move"] != "MENTION_RIVAL"
+
+
+def test_confirming_an_order_tomorrow_is_no_delivery_day(db, new_talk, say_offer):
+    talk = new_talk("Supplier 1")
+    say_offer(talk, 640, original_words="₹640 is my last price, by 1 January")
+    words = "जी, बिल्कुल सही है। Order कल ही confirm कर दूँगा।"
+    say_offer(talk, 640, delivery_date="2026-12-26", original_words=words)
+    row = db.execute("SELECT delivery_date FROM offers WHERE valid = 1").fetchone()
+    assert row["delivery_date"] == "2027-01-01"

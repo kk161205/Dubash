@@ -116,6 +116,17 @@ OWN_PART = re.compile(
     r"\s(?=(?:but|so|lekin|par|magar|main|mai|hum|i|we|isliye)\b|लेकिन|मगर|पर |मैं |हम |इसलिए|आपको )",
     re.IGNORECASE,
 )
+# "If you have a better price, tell me, and I will give a big discount."
+WANTS_RIVAL = re.compile(
+    r"\b(?:better|lower|cheaper|other|another) (?:price|rate|offer|quote)\b"
+    r"|\b(?:sasta|kam) (?:rate|daam|bhav|price)\b[^.?!]*\bmila\b"
+    r"|(?:बेहतर|कम|सस्ता|दूसरा|और कोई|कोई और) (?:भाव|दाम|रेट|ऑफ़र|ऑफर|कीमत|क़ीमत|price|rate|offer)"
+    r"[^।?!]*(?:है|हो|मिला|मिले)",
+    re.IGNORECASE,
+)
+INVITES = re.compile(
+    r"\b(?:if|tell|show|do you have|agar|bata\w*|dikha\w*)\b|अगर|बता|दिखा|क्या", re.IGNORECASE
+)
 # They are in a hurry, or tired of the bargain.
 LOSES_PATIENCE = re.compile(
     r"\b(?:insult\w*|hurry|quick(?:ly)?|be fast|wast(?:e|ing)|no time"
@@ -337,19 +348,35 @@ ABOUT_THE_CALLER = re.compile(
 )
 
 
-def _without_caller_talk(words: str) -> str:
+# "Yes, all correct. I have a customer here, details later." The yes stands.
+ONLY_LATER = re.compile(r"\b(?:later|baad mein|baad me)\b|बाद में", re.IGNORECASE)
+ABOUT_THE_DEAL = re.compile(
+    r"\b(?:price|rate|daam|bhaa?v|final|confirm\w*|order|warranty|delivery|gst|pakka)\b"
+    r"|दाम|भाव|क़ीमत|कीमत|रेट|पक्का|ऑर्डर|वारंटी|डिलीवरी|जीएसटी",
+    re.IGNORECASE,
+)
+
+
+def _is_side_talk(sentence: str) -> bool:
+    if numbers_said(sentence):
+        return False
+    if ABOUT_THE_CALLER.search(sentence):
+        return True
+    rest, later = ONLY_LATER.subn("", sentence)
+    return bool(later) and not (ABOUT_THE_DEAL.search(rest) or NOT_SURE.search(rest))
+
+
+def _without_side_talk(words: str) -> str:
     """Only after a clear yes, and only sentences without a number."""
     first, *rest = SENTENCES.findall(words) or [words]
     if not CLEAR_YES.search(first) or first.endswith("?"):
         return words
-    return first + "".join(
-        one for one in rest if numbers_said(one) or not ABOUT_THE_CALLER.search(one)
-    )
+    return first + "".join(one for one in rest if not _is_side_talk(one))
 
 
 def _said_yes(words: str) -> bool:
     """At least one sentence is a plain yes, and nothing in the reply takes it back."""
-    words = _without_caller_talk(words)
+    words = _without_side_talk(words)
     if STARTS_WITH_NO.match(words) or NOT_SURE.search(words):
         return False
     if GO_ON.search(words) and not CLEAR_YES.search(words):
@@ -406,6 +433,16 @@ def _own_parts(words: str) -> list[tuple[str, bool]]:
             past = IN_THE_PAST.search(piece) and not REPEATS_ITSELF.search(piece)
             parts.append((piece, not NOT_THEIRS.search(piece) and not past))
     return parts
+
+
+def _wants_rival(words: str) -> bool:
+    return any(
+        WANTS_RIVAL.search(sentence)
+        and INVITES.search(sentence)
+        and not SAID_PRICE.search(with_digits(sentence))
+        and not SAID_NO.search(sentence)
+        for sentence in SENTENCES.findall(words)
+    )
 
 
 def loses_patience(words: str) -> bool:
@@ -486,8 +523,24 @@ GETS_IT = re.compile(
 )
 
 
+NOT_THE_GOODS = re.compile(
+    r"\b(?:confirm\w*|call|phone|ask|pay\w*|batat?\w*|pooch\w*)\b|कन्फ़?र्म|कॉल|फ़ोन|फोन|पूछ|बता",
+    re.IGNORECASE,
+)
+
+
+def _about_the_goods(words: str) -> str:
+    """ "I will confirm the order tomorrow" is no delivery day."""
+    return " ".join(
+        sentence
+        for sentence in SENTENCES.findall(words)
+        if GETS_IT.search(sentence) or not NOT_THE_GOODS.search(sentence)
+    )
+
+
 def _tomorrow(words: str) -> date | None:
     """ "उद्या" in an offer. "Open today" and "today's price" are no delivery day."""
+    words = _about_the_goods(words)
     day = day_relative(words, india_today())
     return day if day and day > india_today() and not CLOSED.search(words) else None
 
@@ -520,7 +573,7 @@ def _only_what_was_said(
         and not named
         and not weekday_named(words, india_today())
         and not re.search(rf"(?<!\d){day.day}(?!\d)", words)
-        and not ABOUT_A_DAY.search(words)
+        and not ABOUT_A_DAY.search(_about_the_goods(words))
         and not (day_asked and _said_yes(words))
     ):
         # The agent filled in a date. The supplier has not said one.
@@ -984,6 +1037,7 @@ def record_offer(
         Move.ASK_DETAILS,
         Move.ASK_LOWER,
         Move.MENTION_RIVAL,
+        Move.REPEAT_BACK,  # A yes keeps the day that was repeated.
     )
     heard = _only_what_was_said(heard, original_words, limits, day_asked)
     if heard.quantity is not None and heard.quantity > limits.quantity:
@@ -1005,6 +1059,7 @@ def record_offer(
         open_questions=len(questions(terms, limits.needs, job is BUY)),
     )
     talk, same_round = _talk_so_far(db, conversation, offer)
+    talk = replace(talk, wants_rival=_wants_rival(original_words or ""))
     rival = best_rival_paise(db, task["id"], conversation["contact_id"], limits, terms)
 
     def reply(move: Move, asked_at: tuple[int, ...] = talk.asked_at) -> DeskReply:

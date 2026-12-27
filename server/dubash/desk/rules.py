@@ -78,6 +78,8 @@ class Talk:
     # They are in a hurry or annoyed, and how often Dubash asked for less since it heard that.
     impatient: bool = False
     asks_since_impatient: int = 0
+    # "If you have a better price, tell me."
+    wants_rival: bool = False
 
 
 def counter_price(price_paise: int, asked_at: tuple[int, ...] = ()) -> int | None:
@@ -139,7 +141,8 @@ def next_move(limits: Limits, talk: Talk, offer: Offer, rival_paise: int | None)
         and rival_paise < offer.price_paise
         and (talk.lowest_rival_told is None or rival_paise < talk.lowest_rival_told)
         # After "that is my last price" a rival wins nothing, and more of them hang up.
-        and not (talk.impatient or offer.final)
+        # Unless they ask for it themselves.
+        and (talk.wants_rival or not (talk.impatient or offer.final))
     ):
         return Move.MENTION_RIVAL
     if still_bargaining(talk, offer):

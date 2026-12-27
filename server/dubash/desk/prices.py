@@ -50,6 +50,10 @@ CHARGE = (
     r"(?:tempo|transport\w*|deliver\w*|freight|bhada|bhaada|auto|courier|cartage|loading|visit"
     r"|टेम्पो|टेंपो|ट्रांसपोर्ट|डिलीवर\S*|डिलिवर\S*|भाड़ा|ऑटो|गाड़ी|विज़िट|विजिट)"
 )
+# "40 की delivery हो जाएगी" brings 40 pieces.
+BROUGHT = re.compile(
+    r"\s*(?:ho|kar|kr|mil|by|on|is possible|हो|कर|मिल)(?![\u0900-\u0963])", re.IGNORECASE
+)
 CHARGE_AFTER = re.compile(
     rf"\s*(?:/-|{RUPEES})?\s*(?:for |ka |ki |ke |का |की |के |extra |more )?(?:the )?{CHARGE}",
     re.IGNORECASE,
@@ -102,6 +106,8 @@ def _is_charge(text: str, found: re.Match[str]) -> bool:
     if NOT_A_PRICE.match(text, found.end()):
         return False  # "Delivery of 20 bags" and "delivery 2 January" add no cost.
     after = CHARGE_AFTER.match(text, found.end())
+    if after and not marked and BROUGHT.match(text, after.end()):
+        return False
     # "It is 760 with delivery" has the word later, and that price is a price.
     return bool(after or CHARGE_BEFORE.search(text[: found.start()]))
 

@@ -18,6 +18,7 @@ from ..db import connect, new_id
 from ..desk.brief import NOBODY, AgentBrief, ConfirmBrief, build_brief, build_confirm_brief
 from ..desk.offers import agrees
 from ..desk.rules import Move
+from ..desk.terms import TOPICS
 from ..llm import talking
 from ..numbers import with_digits
 from ..suppliers.brain import SupplierBrain
@@ -268,6 +269,8 @@ class TextSession:
         words = self.turns[-1].text if self.turns and self.turns[-1].speaker == "supplier" else ""
         if tries or self._confirming or not words or not agrees(words):
             return None
+        if any(re.search(topic, words, re.IGNORECASE) for topic in TOPICS.values()):
+            return None  # "Right, and the warranty is six months" may hold a new term.
         db = connect(self._settings.database_path)
         try:
             last = db.execute(

@@ -31,6 +31,11 @@ NO_GST = re.compile(
     r"|\b(?:don.?t|do not|not) (?:charge|take|add|have) (?:any )?gst\b",
     re.IGNORECASE,
 )
+DELIVERY_SHARE = re.compile(
+    r"(?:\bdeliver\w*|\btransport\w*|डिलीवर\S*|डिलिवर\S*|भाड़ा)(?:(?!gst|जीएसटी|tax)[^.।!?,\d])*"
+    r"(\d+(?:\.\d+)?)\s*(?:%|percent|प्रतिशत)",
+    re.IGNORECASE,
+)
 # "You will get a GST bill" does not say that the tax comes on top.
 SAYS_EXTRA = re.compile(
     r"%|percent|\b(?:plus|extra|separate\w*|alag|upar|on top|add\w*|jod\w*|lagega|lagta|charge\w*"
@@ -60,9 +65,10 @@ ONLY_YES = re.compile(
 )
 # "Khud le jao": they do not bring it.
 PICK_IT_UP = re.compile(
-    r"\bkhud (?:hi )?(?:le ?ja\w*|utha\w*|aa ?kar)\b|\b(?:you|yourself) (?:have to |must |can )?"
-    r"(?:collect|pick (?:it )?up|take it)\b|\b(?:no|not|don.?t|do not) deliver\w*"
-    r"|\bdelivery nahi(?!\w* (?:lag|extra|alag))|(?:ख़ुद|खुद) (?:ही )?(?:ले ?जा|उठा)"
+    r"\bkhud (?:hi |aa ?kar |aa ?ke )*(?:le ?ja\w*|utha\w*|aa ?kar)\b|\b(?:you|yourself) "
+    r"(?:have to |must |can )?(?:collect|pick (?:it )?up|take it)\b"
+    r"|\b(?:no|not|don.?t|do not) deliver\w*"
+    r"|\bdelivery nahi(?!\w* (?:lag|extra|alag))|(?:ख़ुद|खुद) (?:ही |आकर |आ कर |आके )*(?:ले ?जा|उठा)"
     r"|डिलीवरी नहीं (?:है|कर|द|हो)",
     re.IGNORECASE,
 )
@@ -309,6 +315,9 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
         heard = replace(heard, gst="included" if NOTHING_ON_TOP.search(words) else "extra")
     if heard.gst == "extra" and not SAYS_EXTRA.search(words):
         heard = replace(heard, gst=None, gst_percent=None)
+    if share := DELIVERY_SHARE.search(words):
+        # "Delivery का खर्च price के ऊपर 3% लगेगा", also if the agent did not send it.
+        heard = replace(heard, delivery="extra", delivery_percent=float(share[1]))
     if added := charges(words):
         # "590 plus 600 tempo", also if the agent did not send the tempo.
         heard = replace(heard, delivery="extra", delivery_paise=round(added[0] * 100))
