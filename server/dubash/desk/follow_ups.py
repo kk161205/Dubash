@@ -29,11 +29,11 @@ WORD_CLOCK = re.compile(rf"{COUNT}\s*(?:o'?clock|baje|बजे)", re.IGNORECASE
 PARTS = (
     (re.compile(r"\bmorning\b|\bsubah\b|सुबह", re.IGNORECASE), MORNING),
     (re.compile(r"\b(?:noon|afternoon|dopahar)\b|दोपहर", re.IGNORECASE), NOON),
-    (re.compile(r"\b(?:evening|shaam|sham)\b|शाम", re.IGNORECASE), EVENING),
-    (re.compile(r"\b(?:night|tonight|raat)\b|रात", re.IGNORECASE), NIGHT),
+    (re.compile(r"\b(?:evening|shaam|sham)\b|(?<![\u0900-\u0963])शाम", re.IGNORECASE), EVENING),
+    (re.compile(r"\b(?:night|tonight|raat)\b|(?<![\u0900-\u0963])रात", re.IGNORECASE), NIGHT),
 )
-TODAY = re.compile(r"\b(?:today|aaj|tonight)\b|आज", re.IGNORECASE)
-TOMORROW = re.compile(r"\b(?:tomorrow|kal)\b|कल", re.IGNORECASE)
+TODAY = re.compile(r"\b(?:today|aaj|tonight)\b|(?<![\u0900-\u0963])आज", re.IGNORECASE)
+TOMORROW = re.compile(r"\b(?:tomorrow|kal)\b|(?<![\u0900-\u0963])कल", re.IGNORECASE)
 AFTER_TOMORROW = re.compile(r"\bday after tomorrow\b|\bparson\b|परसों", re.IGNORECASE)
 
 ABOUT_CALLING = re.compile(r"\b(?:call|phone|ring|later|after)\b|कॉल|फ़ोन|फोन|बाद", re.IGNORECASE)

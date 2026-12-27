@@ -123,7 +123,7 @@ NOT_PRICES = re.compile(
 ASKS_LESS = re.compile(
     r"\b(?:better|lower|less|reduce|discount|cheaper|kam|behtar|chhoot|zyada|mehnga)\b"
     r"|\b(?:too high|a bit high|more than (?:i|we)|(?:last|lowest|final|best) price)\b"
-    r"|महंग|महँग|(?:ज़्यादा|ज्यादा) (?:है|लग|हो)|(?:आख़िरी|आखिरी|अंतिम|लास्ट|last|final)"
+    r"|महंग|महँग|(?:ज़्यादा|ज्यादा) (?:है|लग|हो)|(?:आख़िरी|आखिरी|अंतिम|(?<!प्)लास्ट|last|final)"
     r" (?:दाम|भाव|रेट|कीमत|क़ीमत|price|rate)"
     r"|(?<!से )कम(?! से कम)(?![\u0900-\u097f])|बेहतर|छूट|रियायत|घटा",
     re.IGNORECASE,

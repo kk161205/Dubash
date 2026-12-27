@@ -21,7 +21,7 @@ def test_worked_example(db, task, new_talk, say_offer, confirmed_offer):
     assert third["move"] == "REPEAT_BACK" or "very last price" in third["say"]
     assert confirmed_offer(one, 680)["move"] == "HOLD"
 
-    told = say_offer(two, 740, final=True)
+    told = say_offer(two, 740, original_words="₹740 each")
     assert (told["move"], told["rival_price_rupees"]) == ("MENTION_RIVAL", "680")
     assert "Supplier 1" not in json.dumps(told)
     assert say_offer(two, 690)["move"] == "ASK_LOWER"

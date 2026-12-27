@@ -432,7 +432,7 @@ def record(body: RecordOffer, db: Database) -> Reply:
 SAYS_WHEN = re.compile(
     r"\d|\b(?:tomorrow|morning|noon|afternoon|evening|tonight|week|month|hours?|minutes?"
     r"|kal|parson|subah|dopahar|shaam|\w+day)\b"
-    r"|कल|परसों|सुबह|दोपहर|शाम|रात|बजे|घंटे|मिनट|हफ|महीने|वार(?![\u0900-\u097f])",
+    r"|(?<![\u0900-\u0963])कल|परसों|सुबह|दोपहर|(?<![\u0900-\u0963])शाम|(?<![\u0900-\u0963])रात|बजे|घंटे|मिनट|हफ|महीने|वार(?![\u0900-\u097f])",
     re.IGNORECASE,
 )
 

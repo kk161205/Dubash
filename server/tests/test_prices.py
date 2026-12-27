@@ -217,3 +217,22 @@ def test_a_day_that_nobody_said_is_not_saved(db, new_talk, say_offer, words, day
 @pytest.mark.parametrize("words", ["That sounds reasonable.", "Asha जी गंभीर हैं।", "अच्छा दाम है।"])
 def test_a_reaction_neither_praises_nor_knows_the_buyer(words):
     assert safe_reaction(words, language_of(words)) is None
+
+
+def test_plastic_is_not_a_last_price(new_talk, say_offer):
+    """ "प्लास्टिक" holds the word "लास्ट", so plastic chairs were never bargained for."""
+    words = "प्लास्टिक chair का rate 730 है।"
+    assert say_offer(new_talk("Supplier 1"), 730, original_words=words)["move"] == "ASK_LOWER"
+    final = say_offer(new_talk("Supplier 2"), 730, original_words="730 लास्ट है")
+    assert final["move"] != "ASK_LOWER"
+
+
+def test_code_is_never_spoken():
+    said = "That is a big order.</arg_value> <arg_key>reaction_en</arg_key> <arg_value>That is"
+    assert safe_reaction(said, "English") == "That is a big order."
+
+
+def test_certainly_is_no_total(new_talk, say_offer):
+    """ "बिल्कुल" holds the word "कुल"."""
+    reply = say_offer(new_talk("Supplier 1"), 480, original_words="बिल्कुल, ₹480 में दे दूँगा")
+    assert reply["move"] == "ASK_LOWER"

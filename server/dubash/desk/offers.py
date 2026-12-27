@@ -72,17 +72,18 @@ CLAUSES = re.compile(r"(?:[^.।!?\n,]|(?<=\d)[.,](?=\d))+[.।!?\n,]?")
 SAID_FINAL = re.compile(
     r"\b(?:final|last|lowest|best|less|lower|aakhri|akhri)\b"
     r"|\bfixed (?:price|rate)|\b(?:price|rate) is fixed\b"
-    r"|आख़िरी|आखिरी|आख़री|अंतिम|शेवटच\S*|फ़ाइनल|फाइनल|लास्ट|कम नहीं|कम नही",
+    r"|आख़िरी|आखिरी|आख़री|अंतिम|शेवटच\S*|फ़ाइनल|फाइनल|(?<!प्)लास्ट|कम नहीं|कम नही",
     re.IGNORECASE,
 )
 # Said together with a price, these leave no doubt. "Best" and "less" can mean other things.
 CLEARLY_FINAL = re.compile(
-    r"\b(?:final|last|aakhri|akhri)\b|आख़िरी|आखिरी|आख़री|अंतिम|शेवटच\S*|फ़ाइनल|फाइनल|लास्ट", re.IGNORECASE
+    r"\b(?:final|last|aakhri|akhri)\b|आख़िरी|आखिरी|आख़री|अंतिम|शेवटच\S*|फ़ाइनल|फाइनल|(?<!प्)लास्ट",
+    re.IGNORECASE,
 )
 # "₹760 ही लगेगा। यह आख़िरी दाम है।" says it in the next sentence.
 LAST_PRICE = re.compile(
     r"\b(?:final|last|aakhri|akhri) (?:price|rate|offer|daam|dam|bhav|bhaav)\b"
-    r"|(?:आख़िरी|आखिरी|आख़री|अंतिम|शेवटच\S*|फ़ाइनल|फाइनल|लास्ट)"
+    r"|(?:आख़िरी|आखिरी|आख़री|अंतिम|शेवटच\S*|फ़ाइनल|फाइनल|(?<!प्)लास्ट)"
     r" (?:दाम|भाव|क़ीमत|कीमत|रेट|प्राइस|price|rate)",
     re.IGNORECASE,
 )
@@ -117,11 +118,13 @@ OWN_PART = re.compile(
 # They are in a hurry, or tired of the bargain.
 LOSES_PATIENCE = re.compile(
     r"\b(?:hurry|quick(?:ly)?|be fast|wast(?:e|ing)|no time|(?:customers?|people) (?:are )?waiting"
+    r"|rush|busy"
     r"|(?:already|just) (?:told|said)|i (?:told|said)|again and again|how many times|leave it"
     r"|(?:price|rate) (?:is )?fix(?:ed)?|fixed (?:price|rate)|jaldi|lena h(?:ai|o) toh?|bol diya"
     r"|bata diya|keh diya|baa?r baa?r|bheed|line lagi|(?:time|samay) nahi\w*)\b"
     r"|जल्दी|(?:टाइम|समय|वक़्त|वक्त|time) नहीं|लेना (?:है|हो) तो|(?:बोल|बता|कह) दिया|बार[- ]बार"
-    r"|(?:लोग|ग्राहक|कस्टमर) (?:खड़|बैठ|आ रह|इंतज़ार)|भीड़|लाइन लगी|फिर भी|रेट फ़?िक्स|फिक्स रेट"
+    r"|(?:लोग|ग्राहक|कस्टमर) (?:खड़|बैठ|आ रह|इंतज़ार)|भीड़|(?:wait|इंतज़ार|इंतजार) (?:कर|kar)"
+    r"|रश|बिज़ी|बिजी|व्यस्त|लाइन लगी|फिर भी|रेट फ़?िक्स|फिक्स रेट"
     r"|दिमाग़|दिमाग|परेशान",
     re.IGNORECASE,
 )
@@ -129,7 +132,7 @@ SENDS_IT = re.compile(
     r"\b(?:deliver\w*|send|sent|reach|bhej\w*|pahunch\w*)\b|डिलीवर|भेज|पहुँच|पहुंच", re.IGNORECASE
 )
 FOR_ALL = re.compile(
-    r"\b(?:total|altogether|in all|kul)\b|कुल|टोटल|\bfor all\b"
+    r"\b(?:total|altogether|in all|kul)\b|(?<![\u0900-\u0963])कुल|टोटल|\bfor all\b"
     r"|\b(?:sab|sabhi|poore|pure)(?: \d+)?(?: pieces?)? (?:ke|ka)\b"
     r"|(?:पूरे|सब|सभी)(?: \d+)?(?: पीस)? (?:के|का)(?![\u0900-\u0963])",
     re.IGNORECASE,
@@ -148,14 +151,14 @@ ONLY_ONE = re.compile(
 
 # A count under 100 that is not in digits, such as "only thirty five" or "पैंतीस हैं".
 COUNT_IN_WORDS = re.compile(
-    r"\b(?:only|just|sirf|bas|half|aadh\w*|have|left|bach\w*|pad[ei])\b|सिर्फ़|सिर्फ|केवल|बस|आध|बच|पड़[ेी]",
+    r"\b(?:only|just|sirf|bas|half|aadh\w*|have|left|bach\w*|pad[ei])\b|सिर्फ़|सिर्फ|केवल|(?<![\u0900-\u0963])बस|(?<![\u0900-\u0963])आध|बच|पड़[ेी]",
     re.IGNORECASE,
 )
 
 # Words about a day. Without them, the user's own date must not be saved as the supplier's.
 ABOUT_A_DAY = re.compile(
     r"\b(?:by|until|till|within|days?|weeks?|tomorrow|today|come|coming|visit|tak|din|hafte|kal)\b"
-    r"|तक|दिन|हफ|कल|परसों|आज|आऊँ|आऊं|आएँ|आएं|आ जा|उद्या|परवा"
+    r"|(?<![\u0900-\u0963])(?:तक|दिन|कल|आज)|हफ|परसों|आऊँ|आऊं|आएँ|आएं|आ जा|उद्या|परवा"
     # "I will deliver" agrees to the day that was asked. "Delivery is extra" says nothing about it.
     r"|\b(?:will|can|we|i)(?:'ll)?\b[^.?!]*\bdeliver\w*"
     r"|\bdeliver\w* (?:is |will be )?(?:possible|done|on time)"
@@ -165,12 +168,14 @@ ABOUT_A_DAY = re.compile(
 )
 
 # "We are closed on Sunday" names a day that is not the offer.
-CLOSED = re.compile(r"\b(?:closed|holiday|busy|off|band|chhutti)\b|बंद|छुट्टी|व्यस्त", re.IGNORECASE)
+CLOSED = re.compile(
+    r"\b(?:closed|holiday|busy|off|band|chhutti)\b|(?<![\u0900-\u0963])बंद|छुट्टी|व्यस्त", re.IGNORECASE
+)
 
 # "हाँ जी, बोलिए" only means that they are listening.
 GO_ON = re.compile(
     r"\b(?:tell me|go on|go ahead|speak|listening|bolo|boliye|bataiye|batao|suno|kahiye)\b"
-    r"|बोलिए|बोलिये|बोलो|बताइए|बताइये|बताओ|कहिए|कहिये|कहो|सुन रह|सुनाइए|आगे",
+    r"|बोलिए|बोलिये|बोलो|बताइए|बताइये|बताओ|कहिए|कहिये|कहो|सुन रह|सुनाइए|(?<![\u0900-\u0963])आगे",
     re.IGNORECASE,
 )
 CLEAR_YES = re.compile(r"\b(?:correct|right|exactly|sahi)\b|सही|पक्का|बिल्कुल|बिलकुल", re.IGNORECASE)
@@ -178,7 +183,7 @@ CLEAR_YES = re.compile(r"\b(?:correct|right|exactly|sahi)\b|सही|पक्�
 CALLS_IT_FINAL = re.compile(
     r"\b(?:final|last|lowest|aakhri|akhri)\b|\bfixed (?:price|rate)"
     r"|\b(?:price|rate) (?:is |ek ?dum )?fix(?:ed)?\b|रेट फ़?िक्स"
-    r"|आख़िरी|आखिरी|आख़री|अंतिम|शेवटच\S*|फ़ाइनल|फाइनल|लास्ट",
+    r"|आख़िरी|आखिरी|आख़री|अंतिम|शेवटच\S*|फ़ाइनल|फाइनल|(?<!प्)लास्ट",
     re.IGNORECASE,
 )
 

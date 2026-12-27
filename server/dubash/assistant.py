@@ -76,11 +76,12 @@ FACTS = ("name", "place", "language")
 MOST_PRICE_ASKS = 2
 QUEUE_SECONDS = 5
 FOR_ALL_TOGETHER = re.compile(
-    r"\b(?:total|all|together|sab|sabhi|poore|pure|kul|saare)\b|कुल|सब|पूरे|सारे|टोटल", re.IGNORECASE
+    r"\b(?:total|all|together|sab|sabhi|poore|pure|kul|saare)\b|(?<![\u0900-\u0963])कुल|सब|पूरे|सारे|टोटल",
+    re.IGNORECASE,
 )
 IN_TOTAL = re.compile(
     r"\b(?:in )?total\b|\baltogether\b|\b(?:for|in) all\b|\b(?:kul|total) (?:mila\w*|budget)\b"
-    r"|कुल|टोटल|सब मिला",
+    r"|(?<![\u0900-\u0963])कुल|टोटल|सब मिला",
     re.IGNORECASE,
 )
 WANTS = re.compile(
@@ -117,7 +118,8 @@ FOR_EACH = re.compile(
 )
 A_DAY_SAID = re.compile(
     r"\b(?:today|tomorrow|tonight|morning|evening|(?:mon|tues|wednes|thurs|fri|satur|sun)day|aaj|kal"
-    r"|parso\w*|subah|shaam|sham|dopahar|raat)\b|आज|कल|परसों|सुबह|शाम|दोपहर|वार को",
+    r"|parso\w*|subah|shaam|sham|dopahar|raat)\b"
+    r"|(?<![\u0900-\u0963])(?:आज|कल|शाम)|परसों|सुबह|दोपहर|वार को",
     re.IGNORECASE,
 )
 ABOUT_THE_DEAL = re.compile(

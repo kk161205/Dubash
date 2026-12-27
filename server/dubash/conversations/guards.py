@@ -49,7 +49,7 @@ NOT_IN_A_REACTION = re.compile(
     # Nobody knows this about the buyer, and nobody asked for the time.
     r"|\b(?:serious|genuine|definitely|surely|guarantee\w*|minutes?)\b"
     # Praise before "could you do less" makes the request weak.
-    r"|\b(?:reasonable|fair|good price|great|nice|excellent|attractive)\b"
+    r"|\b(?:reasonable|steep|high|fair|good price|great|nice|excellent|attractive)\b"
     r"|वाजिब|बढ़िया|अच्छ[ाेी] (?:दाम|भाव|रेट|ऑफ़र|ऑफर|लग|है|price|rate)"
     r"|सोचती हूँ|सुनकर|गंभीर|ज़्यादा|ज्यादा|सीरियस|ज़रूर ले|जरूर ले|पक्के|मिनट"
     r"|धन्यवाद|शुक्रिया|बजट|महंग|महँग|सस्त|नमस्ते|सौदा|पक्का|मंज़ूर|मंजूर",
@@ -57,9 +57,14 @@ NOT_IN_A_REACTION = re.compile(
 )
 
 
+def without_markup(text: str) -> str:
+    """The model once said "steep for us.</arg_value> <arg_key>" to a shop."""
+    return re.split(r"</?[a-z_|]+\b[^>]*>?", text, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+
+
 def safe_reaction(text: str | None, language: str) -> str | None:
     """The model's own first words, or None if anything in them could do harm."""
-    text = " ".join((text or "").split()).strip(' "')
+    text = " ".join(without_markup(text or "").split()).strip(' "')
     if not text or len(text.split()) > MOST_WORDS or language_of(text) != language:
         return None
     wrong = (NOT_IN_A_REACTION, HUMAN_CLAIM, ORDERS, AGREES, OTHER_OFFER)

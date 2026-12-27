@@ -40,7 +40,7 @@ def offer(price=68000, quantity=50, day=FRIDAY, confirmed=True, final=False):
         (offer(day=FRIDAY + timedelta(1)), Talk(), None, Move.ASK_TERMS),
         (offer(quantity=49), Talk(terms_asks=1), None, Move.DECLINE),
         (offer(), Talk(), 65000, Move.MENTION_RIVAL),
-        (offer(final=True), Talk(price_asks=2), 65000, Move.MENTION_RIVAL),
+        (offer(final=True), Talk(price_asks=2), 65000, Move.HOLD),
         (offer(), Talk(lowest_rival_told=65000), 65000, Move.HOLD),
         (offer(), Talk(lowest_rival_told=65000), 64999, Move.MENTION_RIVAL),
         # A confirmed price is never bargained again.
