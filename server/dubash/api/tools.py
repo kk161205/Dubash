@@ -234,7 +234,7 @@ def notice_first(
 def answer_first(say: object, words: str, user_name: str) -> object:
     """The next move must not make the agent ignore what the supplier asked."""
     if ASKS_BUDGET.search(words):
-        first = "First say that you do not know the budget."
+        first = "First say kindly that you cannot share a budget."
     elif WANTS_YES.search(words):
         first = f"First say that nothing is ordered yet, and {user_name} will decide."
     elif any(

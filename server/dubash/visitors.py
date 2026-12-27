@@ -22,6 +22,7 @@ from .conversations.manager import ConversationManager
 from .credits import CreditGuard
 from .db import create_tables
 from .llm import SarvamLLM
+from .requests import Busy
 from .speech import SarvamSpeech
 from .translate import SarvamTranslate
 
@@ -46,7 +47,8 @@ EVERYONE = "everyone"
 # People who share an internet connection count together, but get more room.
 SAME_ADDRESS = 4
 MAX_VISITORS = 30
-MAX_TASKS_AT_ONCE = 3
+# Each job holds four talks. Sarvam limits requests by the minute, and more would slow all down.
+MAX_TASKS_AT_ONCE = 5
 FORGET_AFTER_SECONDS = 2 * 60 * 60
 # When every place is taken, somebody who left a while ago makes room.
 MAKE_ROOM_AFTER_SECONDS = 15 * 60
@@ -133,7 +135,7 @@ class Visitors:
                     if other != name
                 )
                 if running >= MAX_TASKS_AT_ONCE:
-                    raise HTTPException(429, "Dubash is busy for others. Try again in a minute.")
+                    raise Busy
             for who, limit in ((name, A_DAY[what]), (address, A_DAY[what] * SAME_ADDRESS)):
                 if self._used[today, what, who] >= limit:
                     raise HTTPException(

@@ -6,6 +6,7 @@ from dataclasses import asdict
 from datetime import date
 from typing import Annotated, Literal
 
+from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from .clock import now, to_text
@@ -25,6 +26,13 @@ CARDS: dict[str, str] = {"buy": "supplier", "repair": "repair"}
 
 # The user named no highest price. Every offer is then theirs to judge.
 NO_LIMIT_PAISE = 10**11
+
+
+class Busy(HTTPException):
+    """Too many jobs run at this moment. The assistant waits for its turn."""
+
+    def __init__(self) -> None:
+        super().__init__(429, "Dubash is busy for others. Try again in a minute.")
 
 
 class TaskRefused(Exception):

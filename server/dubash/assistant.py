@@ -11,6 +11,7 @@ import re
 import secrets
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
@@ -35,8 +36,17 @@ from .finder.web import SearchFailed
 from .languages import LANGUAGES, language_of_request
 from .money import format_rupees, with_commas
 from .planner.plan import PlanFailed, TaskCard, make_plan
-from .reporter.report import in_hindi
-from .requests import NO_LIMIT_PAISE, NewTask, Shop, Supplier, TaskRefused, add_shops, add_task
+from .reporter.report import closest_offer, in_hindi
+from .requests import (
+    NO_LIMIT_PAISE,
+    Busy,
+    NewTask,
+    Shop,
+    Supplier,
+    TaskRefused,
+    add_shops,
+    add_task,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +69,17 @@ MOST_JOBS = 8
 FACTS = ("name", "place", "language")
 # After this many questions about the price, Dubash asks the suppliers without one.
 MOST_PRICE_ASKS = 2
+QUEUE_SECONDS = 5
+A_DAY_SAID = re.compile(
+    r"\b(?:today|tomorrow|tonight|morning|evening|(?:mon|tues|wednes|thurs|fri|satur|sun)day|aaj|kal"
+    r"|parso\w*|subah|shaam|sham|dopahar|raat)\b|आज|कल|परसों|सुबह|शाम|दोपहर|वार को",
+    re.IGNORECASE,
+)
+ABOUT_THE_DEAL = re.compile(
+    r"\b(?:go ahead|confirm\w*|book\w*|take (?:it|this|that|the offer)|proceed|accept)\b"
+    r"|आगे बढ़|पक्का|पक्की|बुक|ले लूँ|मंज़ूर",
+    re.IGNORECASE,
+)
 NO_IDEA = re.compile(
     r"\b(?:don.?t know|no idea|not sure|no (?:limit|budget)|any price|you (?:tell|decide)|cheapest"
     r"|whatever|pata nahi|nahi pata|aap (?:hi )?(?:bata|batao|dekh)\w*|jo (?:sahi|theek) \w+)\b"
@@ -193,6 +214,12 @@ class Assistant:
     # What the last question asked for.
     _lacking: list[str] = field(default_factory=list)
     _price_asks: int = 0
+    # A question that the model asked by itself, such as "Shall I ask about the warranty?". A yes
+    # after it is not a yes to the offer.
+    _proposal: str | None = None
+    # A job that waits until fewer others run, and when it was last tried.
+    _queued: tuple[TaskCard, str | None] | None = None
+    _tried_at: float = 0.0
     # The user asked for an earlier job again, so Dubash says what that means.
     _again: bool = False
     # A job that a restart stopped. A yes starts it again.
@@ -284,6 +311,8 @@ class Assistant:
             # Only their own words change the language, and not a reply that slipped into another.
             self.remember(language=reply.language)
         self._speak(reply.reply, reply.language, listen=not reply.goodbye)
+        question = re.findall(r"[^.!?।]*\?", reply.reply)
+        self._proposal = question[-1].strip() if question else None
 
     def _listen(self, words: str) -> None:
         """Nothing is going on, or something is missing. Is this about a job, or just talk?"""
@@ -294,9 +323,14 @@ class Assistant:
         if self._said and self.state == "asking" and STOP.search(words):
             self._request(words)
             return
+        if self.state == "asking" and self._accepts(words):
+            return
+        proposal = self._proposal
         reply = self._talk(words)
-        if reply and reply.kind == "talk":
+        if reply and reply.kind == "talk" and not self._answers(words, reply):
             self._reply(reply)
+            if not reply.reply.endswith("?"):
+                self._proposal = proposal
             return
         if reply and reply.again is not None:
             jobs = self.memory()["jobs"]
@@ -307,6 +341,38 @@ class Assistant:
                 self._said.append(f"The user means this earlier job: {job_in_words(job, True)}")
                 self._again = True
         self._request(words, reply)
+
+    def _answers(self, words: str, reply: Reply) -> bool:
+        """ "Kal subah" and "800" answer an open question, whatever the model calls them."""
+        if self.state != "asking" or "?" in words or reply.goodbye or self.task:
+            return False
+        return bool(self._lacking and (prices_given(words) or A_DAY_SAID.search(words)))
+
+    def _accepts(self, words: str) -> bool:
+        """A yes to something that Dubash proposed, or to the lowest price after no good offer."""
+        if not self.task or not says_yes(words):
+            return False
+        if self._proposal and self._change(words, None, accepted=self._proposal):
+            return True
+        db = connect(self.database)
+        try:
+            closest = closest_offer(db, self.task)
+        finally:
+            db.close()
+        if not closest or closest["problems"]:
+            return False
+        price = with_commas(closest["all_in_paise"])
+        if self._proposal and price in self._proposal:
+            return False
+        each = self._card and self._card.job == "repair"
+        self._say(
+            f"The lowest price was ₹{price}{'' if each else ' each'}, above your limit. Shall I ask"
+            f" again with ₹{price} as the most you will pay?",
+            f"सबसे कम दाम ₹{price} था, जो आपकी सीमा से ज़्यादा है। क्या मैं ज़्यादा से ज़्यादा"
+            f" ₹{price} के साथ फिर पूछूँ?",
+        )
+        self._proposal = f"Is {price} rupees the most that you will pay now?"
+        return True
 
     def pick_up(self, lines: list[dict[str, str]], request: list[str], working: bool) -> None:
         """After a restart, the person's own browser brings back the talk and the open request."""
@@ -342,6 +408,15 @@ class Assistant:
 
     def _decide(self, words: str) -> None:
         answer = says_yes(words)
+        if answer and self._proposal and not ABOUT_THE_DEAL.search(self._proposal):
+            # "Shall I ask about the warranty?" "Yes" must never confirm the deal.
+            if self._change(words, None, accepted=self._proposal):
+                return
+            self._say(
+                "Do you mean the offer that I told you? Shall I go ahead with it?",
+                "क्या आप उसी ऑफ़र की बात कर रहे हैं जो मैंने बताया? क्या मैं उसे पक्का करूँ?",
+            )
+            return
         if answer is None or (answer is False and len(words.split()) > PLAIN_NO_WORDS):
             # The model may answer, or take a no for a no. Only code can take a yes.
             reply = self._talk(words)
@@ -375,6 +450,11 @@ class Assistant:
         if STOP.search(words):
             self._cancel()
             self._say("I have stopped. Nothing was ordered.", "मैंने रोक दिया। कुछ भी ऑर्डर नहीं हुआ है।")
+        elif self._queued:
+            self._say(
+                "Your job is still in line. I will start it by myself in a moment.",
+                "आपका काम अभी कतार में है। मैं उसे थोड़ी देर में अपने आप शुरू कर दूँगी।",
+            )
         elif self.state == "working" and self._result():
             # There is an offer already, and only a call back is still to come.
             self._tell_result()
@@ -405,6 +485,7 @@ class Assistant:
         self.state, self.task, self._offer = "idle", None, None
         self._said, self._asked, self._shops, self._again = [], 0, None, False
         self._lacking, self._card, self._price_asks = [], None, 0
+        self._proposal, self._queued = None, None
 
     # A new request
 
@@ -423,12 +504,17 @@ class Assistant:
             return None
         return card
 
-    def _change(self, words: str, reply: Reply) -> bool:
-        """Starts the job again with another limit, number, day or kind of thing."""
+    def _change(self, words: str, reply: Reply | None, accepted: str | None = None) -> bool:
+        """Starts the job again with another limit, number, day or kind of thing.
+
+        `accepted` is Dubash's own proposal, if the words are a yes to it.
+        """
         old = self._card
-        if not old or says_yes(words):
+        if not old or (says_yes(words) and not accepted):
             return False
-        if card := self._new_job(words, reply):
+        new = [f"Dubash asked: {accepted}"] if accepted else []
+        new.append(f"User: {words}")
+        if card := None if accepted else self._new_job(words, reply):
             if self.state == "working":
                 self._say(
                     "I do one job at a time. Ask me for that again when this one is finished.",
@@ -442,7 +528,7 @@ class Assistant:
             return True
         self.count("plan")
         try:
-            card = make_plan(self.llm, "\n".join([*self._said, f"User: {words}"]), india_today())
+            card = make_plan(self.llm, "\n".join([*self._said, *new]), india_today())
         except (PlanFailed, SpendingRefused):
             return False
         if _same(old, card):
@@ -450,6 +536,7 @@ class Assistant:
         card.place = card.place or old.place
         if self._missing(card):
             return False
+        self._proposal = None
         try:
             # Before the old job stops, because a refusal must not lose it.
             self.count("talk")
@@ -457,7 +544,7 @@ class Assistant:
             self._say(str(refused.detail), str(refused.detail))
             return True
         self._cancel(keep_request=True)
-        self._said.append(f"User: {words}")
+        self._said += new
         self._start(card, self.about().get("name"), counted=True)
         if self.state == "working":
             # Say what changed, and not also "I am on it".
@@ -581,11 +668,24 @@ class Assistant:
         if not counted:
             try:
                 self.count("talk")
+            except Busy:
+                if not self._queued:
+                    self._say(
+                        "Several others are using Dubash right now. Your job is next in line, and I"
+                        " will start it by myself.",
+                        "अभी कई और लोग दुभाष का इस्तेमाल कर रहे हैं। आपका काम कतार में है, और मैं उसे"
+                        " अपने आप शुरू कर दूँगी।",
+                    )
+                self.state, self._card = "working", card
+                self._queued, self._tried_at = (card, name), time.monotonic()
+                return
             except HTTPException as refused:
+                self._queued = None
                 # The request is kept, so "try again" is enough.
                 self.state = "asking"
                 self._say(str(refused.detail), str(refused.detail))
                 return
+        self._queued = None
         needed_by = card.needed_by or india_today() + timedelta(days=USUAL_DAYS)
         task = NewTask(
             # Every practice talk starts in Hindi.
@@ -664,6 +764,10 @@ class Assistant:
     def look(self) -> None:
         """Notice what has changed. The window asks for this every second."""
         with self._lock:
+            if self._queued:
+                if time.monotonic() - self._tried_at > QUEUE_SECONDS:
+                    self._start(*self._queued)
+                return
             if not self.task or self.state not in ("working", "asking", "deciding", "confirming"):
                 return
             db = connect(self.database)
@@ -857,6 +961,7 @@ class Assistant:
     # What Dubash says
 
     def _say(self, english: str, hindi: str) -> None:
+        self._proposal = None
         language = self._language
         if language == "Hindi":
             self._speak(hindi, language)
@@ -949,7 +1054,8 @@ class Assistant:
                 "working": "You are working on it. The result comes by itself, usually within a"
                 " minute. You do one job at a time. If they ask for another, say that it comes"
                 " after this one.",
-                "asking": "No offer was within their limit. They may raise it or let it go.",
+                "asking": "No offer was within their limit. They may raise it, change what they"
+                " need, or let it go. If they change something, you ask all suppliers again.",
                 "deciding": "You have told them the best offer. You are waiting for THEIR yes or"
                 " no, not for a supplier."
                 " Nothing is agreed yet. You have already bargained as far as you could. If they"

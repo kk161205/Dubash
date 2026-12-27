@@ -4,7 +4,7 @@ persona: Friendly neighbourhood technician who likes a chat and is proud of care
 work: repair
 languages:
   start: Hindi
-  plan: switch_and_return
+  plan: mixed
 voice:
   model: bulbul:v4-flash
   speaker: sumit_hi_conversational

@@ -10,6 +10,7 @@ from test_tasks import web
 
 from dubash.finder.suppliers import Found
 from dubash.order import enquiry, order_of, through, whatsapp
+from dubash.requests import Busy
 
 
 def test_the_order_and_the_enquiry(dubash, web, db, monkeypatch):
@@ -83,3 +84,88 @@ def test_somebody_who_does_not_know_the_price_is_not_asked_again(dubash, web):
     dubash.hear("I don't know, whatever is right")
     assert dubash.state == "working"
     wait(dubash, web)
+
+
+def reply_with(web, *replies):
+    """The chat model answers with these, one after the other."""
+    usual, left = web.llm.answer, list(replies)
+
+    def answer(messages, **options):
+        if messages[0]["content"].startswith("You are Dubash, a personal assistant"):
+            return json.dumps(left.pop(0) if len(left) > 1 else left[0])
+        return usual(messages, **options)
+
+    web.llm.answer = answer
+
+
+def says(text: str, kind: str = "talk") -> dict:
+    return {"kind": kind, "language": "English", "reply": text}
+
+
+def test_a_yes_to_another_question_never_confirms_the_deal(dubash, web, db):
+    dubash.hear("50 chairs in Jaipur, at most 700 each")
+    wait(dubash, web)
+    assert dubash.state == "deciding"
+    reply_with(web, says("Nobody told me about a warranty. Shall I ask them about it?"))
+    dubash.hear("What about the warranty?")
+    dubash.plans = [{**WHOLE, "warranty_months": 12}]
+    dubash.hear("yes")
+    assert dubash.state == "working"
+    assert db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0
+    assert "Shall I ask them about it?" in dubash.read[-1]
+    wait(dubash, web)
+
+
+def test_a_yes_that_changes_nothing_is_asked_about(dubash, web, db):
+    dubash.hear("50 chairs in Jaipur, at most 700 each")
+    wait(dubash, web)
+    reply_with(web, says("They look fine. Do you like red?"))
+    dubash.hear("Which colour are they?")
+    dubash.hear("yes")
+    assert dubash.state == "deciding" and "Shall I go ahead with it?" in dubash.line.text
+    assert db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0
+    dubash.hear("yes")
+    assert dubash.state == "confirming"
+    web.manager.wait(dubash.task)
+
+
+def test_a_yes_after_no_offer_names_the_price(dubash, web):
+    dubash.plans = [{**WHOLE, "max_price_rupees": 500}]
+    dubash.hear("50 chairs in Jaipur, at most 500 each")
+    wait(dubash, web)
+    assert dubash.state == "asking"
+    dubash.hear("theek hai kar do")
+    assert "₹680" in dubash.line.text and "फिर पूछूँ" in dubash.line.text
+    dubash.plans = [{**WHOLE, "max_price_rupees": 680}]
+    dubash.hear("yes")
+    assert dubash.state == "working"
+    wait(dubash, web)
+
+
+def test_a_day_answers_although_the_model_only_chats(dubash, web):
+    dubash.plans = [REPAIR]
+    reply_with(web, says("और बताइए।", "job"), says("जी, मैं दाम पूछ लूँगी।"))
+    dubash.hear("mere ghar ka geyser theek karwana hai, Indore")
+    dubash.plans = [{**REPAIR, "max_price_rupees": 800}]
+    dubash.hear("kal subah")
+    assert dubash.state == "working", dubash.line.text
+    wait(dubash, web)
+
+
+def test_a_job_waits_for_its_turn(dubash, web, monkeypatch):
+    places = [Busy(), Busy(), None]
+
+    def count(what):
+        if what == "talk" and (refused := places.pop(0)):
+            raise refused
+
+    dubash.count = count
+    monkeypatch.setattr("dubash.assistant.QUEUE_SECONDS", -1)
+    dubash.hear("50 chairs in Jaipur, at most 700 each")
+    assert dubash.state == "working" and "next in line" in dubash.line.text
+    dubash.look()
+    assert dubash.task is None
+    dubash.look()
+    assert dubash.task
+    wait(dubash, web)
+    assert dubash.state == "deciding"

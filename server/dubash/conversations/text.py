@@ -35,6 +35,16 @@ ACTS_HUMAN = (
     "(Nobody heard that. You are an AI, not a person or a buyer. You have not eaten and have no"
     " family. Say it again in the same language, and say kindly that you are an AI.)"
 )
+ORDERS = re.compile(
+    r"ऑर्डर (?:ले|दे|कर|प्लेस कर) रह[ीे]|\border (?:de|le|kar) rahi\b"
+    r"|\b(?:placing|taking) (?:an|the) order\b"
+    r"|\bI(?:'d| would) like to order\b",
+    re.IGNORECASE,
+)
+ORDERS_NOTHING = (
+    "(Nobody heard that. Nothing is being ordered. You are only asking for the price. Say it again"
+    " in the same language, without saying that you order.)"
+)
 # "मैं बायर हूँ" or "I am single". An AI must never let anybody think that it is a person.
 HUMAN_CLAIM = re.compile(
     r"\bI(?:'m| am) (?:(?:not )?(?:single|married|hungry)|a (?:serious )?buyer|a person|human)\b"
@@ -160,7 +170,9 @@ class TextSession:
             if message.content and not message.tool_calls and not corrected:
                 known = big_numbers(" ".join(str(one.get("content")) for one in self._messages))
                 wrong = big_numbers(message.content) - known
-                if wrong or HUMAN_CLAIM.search(message.content):
+                human = HUMAN_CLAIM.search(message.content)
+                orders = not self._confirming and ORDERS.search(message.content)
+                if wrong or human or orders:
                     # The model misheard a price, such as 270 for 260. It must not be said.
                     corrected, wrong_at = True, len(self._messages)
                     self._messages.append({"role": "assistant", "content": message.content})
@@ -169,7 +181,9 @@ class TextSession:
                             "role": "user",
                             "content": WRONG_NUMBER.format(numbers=", ".join(sorted(wrong)))
                             if wrong
-                            else ACTS_HUMAN,
+                            else ACTS_HUMAN
+                            if human
+                            else ORDERS_NOTHING,
                         }
                     )
                     continue

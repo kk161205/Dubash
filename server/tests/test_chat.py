@@ -131,7 +131,7 @@ def test_a_new_request_after_a_failed_one_starts_clean(chatty, web):
     asked = chatty.task
     chatty.replies = [{**JOB, "kind": "job"}]
     chatty.hear("Yes, go ahead")
-    assert chatty.task == asked and "Nobody could do it" in chatty.line.text
+    assert chatty.task == asked and "The lowest price was ₹720" in chatty.line.text
     chatty.plans = [WHOLE]
     chatty.hear("Then I need 50 chairs, 700")
     assert chatty.task != asked and "iPhone" not in "".join(chatty._said)
