@@ -76,8 +76,14 @@ WEEKDAYS = [
         "|ஞாயிற்றுக்கிழமை|ఆదివార",
     )
 ]
+# "Until" or "within" in the other languages. Some of them join it to the name of the day.
+UNTIL = unicodedata.normalize("NFC", "पर्यंत|মধ্যে|સુધી|પહેલા|ಳಗೆ|കം|മുമ്പ്|മുൻപ്|ସୁଦ୍ଧା|ਤੱਕ|ਤਕ|க்குள்|లోపు|లోగా|లోపల")
 BY_WEEKDAY = [
-    re.compile(rf"\b(?:by|before)\s+(?:{names})\b|(?:{names})\s+(?:तक|tak|se pehle|से पहले)", re.I)
+    re.compile(
+        rf"\b(?:by|before)\s+(?:{names})\b|(?:{names})\s+(?:तक|tak|se pehle|से पहले)"
+        rf"|(?:{names})[\u0900-\u0d7f]{{0,8}}?\s*(?:{UNTIL})",
+        re.I,
+    )
     for names in WEEKDAYS
 ]
 

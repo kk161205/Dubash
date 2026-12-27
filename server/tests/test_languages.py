@@ -291,8 +291,11 @@ def test_the_plan_keeps_a_day_that_the_model_missed(guess):
 )
 def test_friday_is_understood_in_every_language(friday):
     assert weekday_named(friday, date(2026, 12, 28)) == date(2027, 1, 1)
-    model = SimpleNamespace(answer=lambda *a, **k: json.dumps({**READ, "needed_by": None}))
-    assert make_plan(model, friday, date(2026, 12, 28)).needed_by == date(2027, 1, 1)
+    # The model may miss the day, or count wrongly.
+    for guess in (None, "2027-01-02"):
+        read = json.dumps({**READ, "needed_by": guess})
+        model = SimpleNamespace(answer=lambda *a, read=read, **k: read)
+        assert make_plan(model, friday, date(2026, 12, 28)).needed_by == date(2027, 1, 1)
 
 
 def test_two_weekdays_are_not_guessed():
