@@ -85,7 +85,7 @@ class Scripted:
             if not done:
                 return reply(None, confirm_terms={**terms, "price_rupees": self.confirm_price})
         elif len(done) < 2:
-            if len(done) == spoken - 1:
+            if messages[-1]["role"] == "tool":
                 return reply("Is that right?")
             offer = {**terms, "price_rupees": self.price, "confirmed": bool(done), "final": True}
             return reply(None, record_offer=offer)
@@ -106,7 +106,9 @@ CARD = {
 
 
 @pytest.fixture
-def web(settings, db):
+def web(settings, db, monkeypatch):
+    # The scripted Dubash speaks for itself, as it does by voice, and repeats its own price.
+    monkeypatch.setattr("dubash.api.tools.ready_words", lambda *_: None)
     app = create_app(settings)
     llm = Scripted()
     app.state.llm, app.state.speech = llm, object()

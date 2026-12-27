@@ -14,9 +14,10 @@ from sarvamai import SarvamAI
 
 from .clock import india_today
 from .config import get_settings
+from .conversations.guards import AGREES
 from .conversations.notice import SAYS_AI, gives_notice
 from .conversations.store import Turn, language_of
-from .conversations.text import AGREES, TextSession
+from .conversations.text import TextSession
 from .credits import CreditGuard, SpendingRefused
 from .db import connect, create_tables
 from .desk.offers import OTHER_OFFER, SAID_PRICE
@@ -95,7 +96,7 @@ def made_up_prices(turns: list[Turn], rivals: frozenset[int] = frozenset()) -> l
                 return made_up  # An unclear amount cannot be compared.
             for number in re.findall(r"\d[\d,]*", words):
                 price = int(number.replace(",", "") or 0) * 100
-                known |= {price, counter_price(price), counter_price(price, (2 * price,))}
+                known |= {price, counter_price(price), counter_price(price, (price,))}
         else:
             words = with_digits(turn.text)
             said = {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(words)}

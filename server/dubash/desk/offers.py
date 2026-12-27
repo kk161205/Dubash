@@ -12,6 +12,7 @@ from ..db import new_id
 from ..money import format_rupees, rupees_to_paise
 from ..numbers import with_digits
 from ..planner.days import day_said
+from . import lines
 from .jobs import BUY, Job, job_of, true_reasons
 from .prices import numbers_said, with_rupees
 from .rules import (
@@ -493,8 +494,8 @@ def _terms(offer: Offer) -> tuple[int | None, int | None, date | None]:
 
 def _ask_lower(
     limits: Limits, offer: Offer, asked_at: tuple[int, ...], job: Job, can_offer: list[str]
-) -> tuple[str, str]:
-    """Each request has a new reason, and only a true one. The second text is the Hindi."""
+) -> tuple[str, str, str]:
+    """Each request has a new reason, and only a true one. Then the whole Hindi and English line."""
     reasons = true_reasons(job, limits.quantity, can_offer)
     reason = reasons[len(asked_at)] if len(asked_at) < len(reasons) else None
     because = f", {reason.english}" if reason else ""
@@ -506,6 +507,7 @@ def _ask_lower(
             f"Answer in a few words what they just said. Then ask kindly what their very last price"
             f" is for this {'order' if job is BUY else 'job'}{because}." + calm,
             hindi + job.last_price_in_hindi,
+            lines.last_price(reason, job),
         )
     price = f"{format_rupees(counter)} rupees {job.each}"
     start = (
@@ -515,8 +517,19 @@ def _ask_lower(
     )
     return (
         f"{start} if {price} is possible{because}. Do not say that their price is high." + calm,
-        f"{hindi}{format_rupees(counter)} रुपये में हो पाएगा?",
+        *reversed(lines.lower(counter, reason, len(asked_at), job)),
     )
+
+
+def _order(offer: Offer, item: str, terms: Terms, job: Job) -> str:
+    order = job.repeat.format(
+        price=format_rupees(offer.price_paise),
+        quantity=offer.quantity,
+        item=item,
+        day=spoken_date(offer.delivery_date),
+    )
+    extras = terms.in_words()
+    return f"{order}, {extras}" if extras else order
 
 
 def _wording(
@@ -541,14 +554,7 @@ def _wording(
             " with what they said." + STAY_OPEN
         )
     if move is Move.REPEAT_BACK:
-        order = job.repeat.format(
-            price=format_rupees(offer.price_paise),
-            quantity=offer.quantity,
-            item=item,
-            day=spoken_date(offer.delivery_date),
-        )
-        if extras := terms.in_words():
-            order += f", {extras}"
+        order = _order(offer, item, terms, job)
         return (
             f"Repeat this back and ask if it is right: {order}."
             " They must clearly say yes. When they answer, call record_offer again."
@@ -721,6 +727,7 @@ def _unclear_price(
         " they answer, call record_offer again with the price that they say." + STAY_OPEN,
         None,
         f"जी, मैं ठीक से समझ लूँ, {amount} रुपये कहा आपने?",
+        f"Sorry, let me get this right. Did you say {amount} rupees?",
     )
 
 
@@ -760,11 +767,24 @@ def record_offer(
         told = rival if move is Move.MENTION_RIVAL else None
         if move is Move.ASK_LOWER:
             can_offer = json.loads(task["can_offer"])
-            say, hindi = _ask_lower(limits, offer, asked_at, job, can_offer)
-            return DeskReply(move, say, None, hindi)
+            say, hindi, english = _ask_lower(limits, offer, asked_at, job, can_offer)
+            return DeskReply(move, say, None, hindi, english)
         hindi = english = None
         if move is Move.MENTION_RIVAL:
             hindi = job.rival_in_hindi.format(price=format_rupees(rival))
+            english = lines.rival(rival, job)
+        elif move is Move.ASK_MISSING:
+            count = limits.quantity if offer.quantity is None else None
+            english, hindi = lines.missing(
+                offer.price_paise is None, count, offer.delivery_date is None, job
+            )
+        elif move is Move.ASK_TERMS:
+            english, hindi = lines.terms_wanted(limits.quantity, limits.needed_by, job)
+        elif move is Move.REPEAT_BACK:
+            order = _order(offer, task["item"], terms, job)
+            english, hindi = lines.repeat(
+                order, offer.price_paise, offer.quantity, offer.delivery_date, terms, job
+            )
         elif move is Move.ASK_DETAILS:
             hindi = _details_in_hindi(terms, limits, job is BUY)
             asks = " and ".join(questions(terms, limits.needs, job is BUY).values())

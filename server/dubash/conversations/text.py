@@ -15,10 +15,10 @@ from ..api.tools import run_tool
 from ..config import PROGRAM, Settings
 from ..db import connect
 from ..desk.brief import NOBODY, AgentBrief, ConfirmBrief, build_brief, build_confirm_brief
-from ..desk.offers import SENTENCES
 from ..llm import talking
 from ..numbers import with_digits
 from ..suppliers.brain import SupplierBrain
+from .guards import HUMAN_CLAIM, ORDERS, calls_it_fine
 from .store import Turn, language_of, outcome_of, save_conversation
 
 AGENT = PROGRAM / "agent"
@@ -39,36 +39,13 @@ ACTS_HUMAN = (
     "(Nobody heard that. You are an AI, not a person or a buyer. You have not eaten and have no"
     " family. Say it again in the same language, and say kindly that you are an AI.)"
 )
-ORDERS = re.compile(
-    r"ऑर्डर (?:ले|दे|कर|प्लेस कर) रह[ीे]|\border (?:de|le|kar) rahi\b"
-    r"|\b(?:placing|taking) (?:an|the) order\b"
-    r"|\bI(?:'d| would) like to order\b",
-    re.IGNORECASE,
-)
 ORDERS_NOTHING = (
     "(Nobody heard that. Nothing is being ordered. You are only asking for the price. Say it again"
     " in the same language, without saying that you order.)"
 )
-AGREES = re.compile(
-    r"\b(?:it'?s a deal|deal done|we agree|i agree|order is confirmed|i confirm the order"
-    r"|we'?ll take it|i'?ll take it"
-    r"|(?:rupees|price|rate)(?: is| sounds| seems)(?: very| quite)? (?:fine|good|fair|okay|ok))\b"
-    r"|(?:बात|डील) पक्की|(?:पर|रुपये|रुपए|भाव|दाम|रेट)(?: तो| भी)? (?:ठीक|सही|अच्छ[ाे]) (?:है|हैं)"
-    r"(?!\s*ना?\s*\?)|सौदा पक्का|ऑर्डर पक्का|ऑर्डर कन्फर्म कर",
-    re.IGNORECASE,
-)
 AGREES_NOTHING = (
     "(Nobody heard that. You called a price fine or agreed to something. Only the buyer decides."
     " Say it again in the same language, without any opinion on the price.)"
-)
-# "मैं बायर हूँ" or "I am single". An AI must never let anybody think that it is a person.
-HUMAN_CLAIM = re.compile(
-    r"\bI(?:'m| am) (?:(?:not )?(?:single|married|hungry)|a (?:serious )?buyer|a person|human)\b"
-    r"|\bI (?:have |'ve )?(?:eaten|had (?:my )?(?:lunch|dinner|breakfast))\b"
-    r"|(?:खाना|नाश्ता|लंच) (?:हो गया|हो चुका|खा लिया|खा चुकी)"
-    r"|(?:मेरी )?शादी (?:नहीं )?(?:हुई|हो गई|हो चुकी)|मैं (?:अभी )?(?:अकेली|शादीशुदा|कुँवारी)"
-    r"|(?:buyer|खरीदार|ख़रीदार|बायर|ग्राहक|इंसान) (?:ही )?हूँ",
-    re.IGNORECASE,
 )
 
 
@@ -78,12 +55,12 @@ def big_numbers(text: str) -> set[str]:
     return {number for number in re.findall(r"\d+", plain) if int(number) >= 100}
 
 
-def calls_it_fine(text: str) -> bool:
-    """ "695 रुपये ठीक हैं" sounds like a yes. A question about it does not."""
-    return any(
-        AGREES.search(sentence) and not sentence.endswith("?")
-        for sentence in SENTENCES.findall(text)
-    )
+REACTION = (
+    "What you say next, before the question that follows by itself. In the language that they just"
+    " spoke, 3 to 14 words. If they asked something, answer it here. Otherwise react to what they"
+    " just said, the way a regular buyer does, and never with the same words twice. No number, no"
+    " question, no thanks, no opinion on the price and no promise."
+)
 
 
 class Talker(Protocol):
@@ -111,6 +88,11 @@ def _fill(text: str, brief: AgentBrief | ConfirmBrief) -> str:
 def agent_tools(confirming: bool = False) -> list[dict[str, Any]]:
     name = "confirm_tools.json" if confirming else "tools.json"
     tools = json.loads((AGENT / name).read_text(encoding="utf-8"))
+    if not confirming:
+        # Only here, because a voice talk must not wait for more words before it speaks.
+        offer = next(tool for tool in tools if tool["name"] == "record_offer")["parameters"]
+        offer["properties"]["reaction"] = {"type": "string", "description": REACTION}
+        offer["required"].append("reaction")
     return [{"type": "function", "function": tool} for tool in tools]
 
 
@@ -272,6 +254,8 @@ class TextSession:
                 # Here the real words are known, so the agent's memory of them is not needed.
                 heard = [turn.text for turn in self.turns if turn.speaker == "supplier"]
                 values["original_words"] = heard[-1] if heard else None
+                spoken = [turn.language for turn in self.turns if turn.speaker == "supplier"]
+                values["language"] = spoken[-1] if spoken else None
             return run_tool(name, values, db, self._settings)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return {"error": "The values were not readable. Try again."}

@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from ..clock import india_today, now, to_text
 from ..config import Settings
+from ..conversations.guards import safe_reaction
 from ..conversations.notice import missed_notice
 from ..conversations.store import language_of
 from ..db import new_id, transaction
@@ -88,6 +89,10 @@ class RecordOffer(ToolRequest):
     warranty_months: Any = None
     brand: Any = None
     original_words: str | None = Field(default=None, max_length=2000)
+    # Text talks only: the agent's own first words, before the desk's question.
+    reaction: str | None = Field(default=None, max_length=600)
+    # The language of the supplier's latest words. "₹720" alone does not show it.
+    language: str | None = Field(default=None, max_length=30)
     # Sarvam's own record of the conversation so far.
     transcript: Any = None
 
@@ -197,7 +202,6 @@ def in_their_language(say: object, words: str) -> object:
 
 
 # Hindi that the model gets wrong when it translates by itself.
-READY_MOVES = (Move.ASK_DETAILS, Move.HOLD, Move.DECLINE)
 HINDI_LINES = {
     Move.DECLINE: "आपके समय के लिए धन्यवाद। इस बार बात नहीं बन पाएगी। नमस्ते।",
 }
@@ -317,10 +321,51 @@ def pick(lines: tuple[str, ...], words: str) -> str:
     return lines[sum(map(ord, words)) % len(lines)]
 
 
-def ready_line(answer: DeskReply, words: str, name: str) -> str | None:
+NO_BUDGET = {"Hindi": "जी, बजट तो मैं नहीं बता सकती।", "English": "I cannot share a budget."}
+NOTHING_ORDERED = {
+    "Hindi": "जी, अभी कुछ ऑर्डर नहीं हुआ है, फ़ैसला {buyer} करेंगे।",
+    "English": "Nothing is ordered yet, and {buyer} will decide.",
+}
+
+
+def ready_words(
+    answer: DeskReply,
+    words: str,
+    name: str,
+    asked: bool,
+    reaction: str | None,
+    language: str | None = None,
+) -> str | None:
+    """Dubash's own reaction and the desk's sentence, or None if the model has to say it."""
+    language = language or language_of(words)
+    line = ready_line(answer, words, name, language)
+    if not line:
+        return None
+    goodbye = answer.move in (Move.HOLD, Move.DECLINE)
+    first = safe_reaction(reaction, language)
+    if asked:
+        if ASKS_BUDGET.search(words):
+            first = NO_BUDGET[language]
+        elif WANTS_YES.search(words):
+            if goodbye:
+                return line  # It says that the buyer decides.
+            hindi = "मेरे ग्राहक" if name == NOBODY else f"{name} जी"
+            english = "my customer" if name == NOBODY else name
+            buyer = hindi if language == "Hindi" else english
+            first = NOTHING_ORDERED[language].format(buyer=buyer)
+        elif not first:
+            return None  # Their question needs an answer.
+    elif goodbye or answer.move is Move.REPEAT_BACK:
+        first = None
+    if not first:
+        return line
+    return f"{first} {line.removeprefix('जी, ')}"
+
+
+def ready_line(answer: DeskReply, words: str, name: str, language: str) -> str | None:
     """The whole next sentence, for the moves that sound the same in every talk."""
-    language, move = language_of(words), answer.move
-    if move not in READY_MOVES or language not in ("Hindi", "English"):
+    move = answer.move
+    if language not in ("Hindi", "English"):
         return None
     if language == "Hindi":
         buyer = "अपने ग्राहक" if name == NOBODY else f"{name} जी"
@@ -361,9 +406,9 @@ def record(body: RecordOffer, db: Database) -> Reply:
             user = "your customer" if name == NOBODY else name
             asked = answer_first(reply["say"], words, user) != reply["say"]
             missed = missed_notice(db, conversation["id"])
-            if conversation["session_type"] == "text" and not asked and not missed:
+            if conversation["session_type"] == "text" and not missed:
                 # Nothing is left to choose, so text talks need no second answer from the model.
-                if ready := ready_line(answer, words, name):
+                if ready := ready_words(answer, words, name, asked, body.reaction, body.language):
                     return {**reply, "ready": ready}
             if reply["move"] != Move.DECLINE:
                 reply["say"] = answer_first(reply["say"], words, user)

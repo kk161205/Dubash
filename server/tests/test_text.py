@@ -8,9 +8,11 @@ import pytest
 from test_suppliers import FakeLLM, thought
 
 from dubash.api import tools
+from dubash.conversations.guards import calls_it_fine, safe_reaction
 from dubash.conversations.store import Turn, language_of
-from dubash.conversations.text import TextSession, agent_prompt, agent_tools, calls_it_fine
+from dubash.conversations.text import TextSession, agent_prompt, agent_tools
 from dubash.desk.brief import build_brief
+from dubash.desk.rules import Move
 from dubash.scenarios import (
     AGREES,
     SAYS_AI,
@@ -81,13 +83,9 @@ def test_a_whole_negotiation(talk):
         ],
         says("जी, एक का क्या भाव है?"),
         heard(720),
-        says("क्या 650 रुपये हो सकता है?"),
         heard(700),
-        says("Can you come to 670?"),
         heard(700),
-        says("What is your last price?"),
         heard(680, final=True),
-        says("680, is that right?"),
         heard(680, confirmed=True, final=True),
     )
     replies = [json.loads(m["content"]) for m in session._llm.seen if m["role"] == "tool"]
@@ -156,8 +154,10 @@ def test_tool_list_matches_the_endpoints():
             "conversation_id",
             "call_length",
             "transcript",
+            "reaction",
+            "language",
         }
-        assert set(parameters["properties"]) == fields
+        assert set(parameters["properties"]) - {"reaction"} == fields
     assert set(listed["finish_conversation"]["properties"]["outcome"]["enum"]) == tools.OUTCOMES
 
 
@@ -245,3 +245,35 @@ def test_a_price_that_nobody_said_is_corrected_before_it_is_heard(talk):
     assert "270" not in " ".join(turn.text for turn in session.turns)
     assert "270" not in str(session._messages)
     assert session.turns[2].text == "जी, 50 कुर्सियों का क्या भाव है?"
+
+
+def test_the_reaction_comes_first_and_the_desk_asks(talk):
+    offer = {**OFFER, "confirmed": False, "final": False}
+    session, _ = talk(
+        "supplier_1",
+        [thought("दो मिनट हैं"), thought("{price}"), thought("{price}", goodbye=True)],
+        says("जी, एक का क्या भाव है?"),
+        says(None, record_offer={**offer, "price_rupees": 720, "reaction": "अच्छा जी, समझी"}),
+        says("ठीक है, नमस्ते।"),
+    )
+    assert session.turns[4].text.startswith("अच्छा जी, समझी। पूरे 50 एक ही ऑर्डर में हैं, तो 650 रुपये")
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["₹650 दे दीजिए", "यह महँगा है", "मुझे एक और ऑफ़र मिला है", "What a price", "695 रुपये ठीक हैं", "क्यों?"],
+)
+def test_a_harmful_reaction_is_left_out(text):
+    assert safe_reaction(text, "Hindi") is None
+
+
+def test_ready_words_answer_what_was_asked():
+    reply = tools.DeskReply(
+        Move.ASK_LOWER, "Bargain.", None, "जी, 650 रुपये में हो पाएगा?", "Could you?"
+    )
+    words = "It is ₹720. What is your budget?"
+    assert tools.ready_words(reply, words, "Asha", True, None).startswith("I cannot share")
+    words = "₹720 है। कब चाहिए आपको?"
+    assert tools.ready_words(reply, words, "Asha", True, None) is None
+    said = tools.ready_words(reply, words, "Asha", True, "जी, इसी हफ़्ते चाहिए")
+    assert said == "जी, इसी हफ़्ते चाहिए। 650 रुपये में हो पाएगा?"
