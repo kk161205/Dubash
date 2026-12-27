@@ -6,20 +6,28 @@ import { Voice } from "./Voice";
 
 const HOW = [
   [
-    "It talks while you wait",
-    "Dubash opens a separate conversation with each supplier, all at once. You can read every one as it happens.",
+    "Speak your own language",
+    "Ask in Hindi, English, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil or Telugu. Dubash answers aloud in the same one.",
   ],
   [
-    "Your limit stays secret",
-    "Dubash's voice never learns the most you will pay, so nobody can talk it out of it.",
+    "It finds real shops",
+    "Name your area, and it searches the web for shops there. You get the phone number and the page it came from, to check before you call.",
+  ],
+  [
+    "It bargains while you wait",
+    "Dubash talks to several suppliers at once, and follows them from Hindi to English and back. If one is busy, it goes back to them by itself.",
   ],
   [
     "Real offers do the pushing",
-    "When one supplier gives a good price, Dubash tells the others about it and asks for better.",
+    "When one supplier gives a good price, Dubash tells the others about it, without a name, and asks for better.",
+  ],
+  [
+    "Your limit stays secret",
+    "The Dubash that bargains never learns the most you will pay, so nobody can talk it out of it.",
   ],
   [
     "You make the deal",
-    "You see every word that was said. Nothing is bought or booked until you approve one exact offer.",
+    "You can read every word that was said. Nothing is bought or booked until you say yes to one exact offer.",
   ],
 ];
 
@@ -40,13 +48,15 @@ export function Home({ publicDemo, canCall, busy, run, open }: Props) {
         <h1>Say it once. Dubash gets you the better price.</h1>
         <div>
           <p>
-            Tell it what you need. It finds suppliers, bargains with four at the same time in Hindi
-            and English, and comes back with one offer for you to accept or refuse.
+            Tell it what you want to buy or get repaired, in any of 11 Indian languages. It finds
+            shops, bargains with several suppliers at once, calls back the busy ones by itself, and
+            returns with one offer for your yes or no.
           </p>
           {publicDemo && (
             <p>
-              Free to try, without signing in. On this website an AI plays each supplier, with its
-              own prices, and nobody is phoned. Leave out private details, such as phone numbers.
+              Free to try, without signing in. Here the bargaining is a practice in writing: an AI
+              plays each supplier, with its own prices. Real shops are only listed, and nobody is
+              phoned. Leave out private details, such as phone numbers.
             </p>
           )}
           <Stall />
@@ -81,12 +91,16 @@ export function Home({ publicDemo, canCall, busy, run, open }: Props) {
           <h2>It can live in your computer too</h2>
           <p>
             The Windows app is the same Dubash without a web page. Press Ctrl+Alt+D in any program
-            and speak. It works out of sight, and comes back only when it needs your yes or no.
+            and speak. It works out of sight, and comes back only when it needs your yes or no. You
+            cannot download it here yet.
           </p>
         </div>
         <div>
           <h2>Want to check each step?</h2>
-          <p>Change the plan, choose the suppliers, or start from a bill that you paid before.</p>
+          <p>
+            Change the plan, bring your own suppliers from an Excel or CSV file, or start from a
+            photo of an old bill and look for the same thing for less.
+          </p>
           <button onClick={() => open("plan")}>Plan it yourself</button>
         </div>
       </section>

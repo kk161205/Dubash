@@ -18,7 +18,8 @@ export const EXAMPLES = [
       "எனக்கு ஒரு வாரத்திற்குள் 50 பிளாஸ்டிக் நாற்காலிகள் வேண்டும். ஒன்றுக்கு 700 ரூபாய்க்கு மேல் வேண்டாம்.",
   },
   {
-    name: "Office chairs",
-    words: "I need 12 office chairs within a week, at most 3500 rupees for each one.",
+    name: "100 packing boxes",
+    words:
+      "I need 100 packing boxes in HSR Layout, Bengaluru within a week, at most 80 rupees each.",
   },
 ];

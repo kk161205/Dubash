@@ -12,12 +12,12 @@ Built for the Sarvam Year-End Hackathon (25 to 30 December 2026), Stop Procrasti
 
 ## What works today
 
-| Part | State on 26 December 2026 |
+| Part | State on 27 December 2026 |
 | --- | --- |
 | Request by voice or text in 11 languages, or from a photo of a bill | Works, on the website too |
 | Finding real suppliers with phone number, address and source page | Works, on the website too. In our last check by hand 11 of 16 were right, 1 was wrong and 4 could not be confirmed |
 | Voice conversations with AI suppliers | 10 different ones in a row passed, with interruptions, a corrected price and a rude shopkeeper |
-| Four AI suppliers at once by voice | Ran once from start to finish with the right recommendation, in under 3 minutes. One promised call back was lost, which is fixed since |
+| The whole job by voice, with four AI suppliers at once | Three in a row passed: 15 of 15 talks, with every promised call back made. The last step, confirming the deal, is in text |
 | Phoning a real shop | Built and locked. Not yet tried on a real phone line |
 
 ## What it does
