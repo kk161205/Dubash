@@ -102,8 +102,8 @@ def _terms(terms: Terms, language: str) -> list[dict[str, str]]:
 def order_of(db: sqlite3.Connection, task_id: str) -> dict[str, Any] | None:
     """The confirmed order, as lines and as one text. Only what the supplier said is in it."""
     task = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-    offers = best_offers(db, task_id)
-    if task is None or not offers or task["state"] not in ("Agreed", "AwaitingDealApproval"):
+    offers = best_offers(db, task_id) if task else []
+    if not offers or task["state"] not in ("Agreed", "AwaitingDealApproval"):
         return None
     approved = db.execute(
         "SELECT approvals.offer_id FROM approvals JOIN offers ON offers.id = approvals.offer_id"

@@ -3,7 +3,7 @@
 import io
 import json
 import threading
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -431,6 +431,32 @@ def test_dubash_calls_again_on_its_own(web, db):
     # Nothing is due any more.
     web.manager.follow_up()
     assert len(web.get(f"/api/tasks/{task}").json()["conversations"]) == 5
+
+
+def test_on_the_website_a_busy_supplier_is_called_back_meanwhile(web, settings, monkeypatch):
+    """One result, and not a first one without the supplier and a second one after it."""
+    from dubash.conversations import manager
+
+    settings.public_demo = True
+    monkeypatch.setattr(manager, "PRACTICE_BREAK", timedelta(seconds=0.1))
+    promised = []
+
+    def promise(db, conversation):
+        row = db.execute("SELECT * FROM conversations WHERE id = ?", (conversation,)).fetchone()
+        if not promised:
+            promised.append(row["contact_id"])
+            db.execute(
+                "INSERT INTO follow_ups (id, task_id, contact_id, session_type, due_at)"
+                " VALUES ('f', ?, ?, 'text', ?)",
+                (row["task_id"], row["contact_id"], to_text(now() + timedelta(minutes=5))),
+            )
+
+    monkeypatch.setattr(manager, "keep_promise", promise)
+    task = start(web)
+    web.manager.wait(task)
+    seen = web.get(f"/api/tasks/{task}").json()
+    assert len(seen["conversations"]) == 5 and seen["follow_ups"] == []
+    assert seen["state"] == "AwaitingDealApproval" and seen["report"]
 
 
 def test_a_voice_follow_up_is_missed_while_voice_is_off(web, db):

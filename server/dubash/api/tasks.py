@@ -397,6 +397,8 @@ def show_conversation(
     return {
         "id": row["id"],
         "supplier": row["name"],
+        "started_at": row["started_at"],
+        "ended_at": row["ended_at"],
         "kind": row["kind"],
         "state": row["state"],
         "outcome": row["outcome"],
