@@ -7,7 +7,7 @@ import pytest
 from conftest import LIMIT_PAISE
 
 from dubash.desk.brief import LimitInText, build_brief
-from dubash.desk.offers import best_offers, rivals_told
+from dubash.desk.offers import agrees, best_offers, rivals_told
 
 
 def test_worked_example(db, task, new_talk, say_offer, confirmed_offer):
@@ -15,20 +15,20 @@ def test_worked_example(db, task, new_talk, say_offer, confirmed_offer):
 
     first = say_offer(one, 720)
     assert first["move"] == "ASK_LOWER" and "650 rupees" in first["say"]
-    second = say_offer(one, 700)
+    second = say_offer(one, 700, original_words="₹700")
     assert second["move"] == "ASK_LOWER" and "670 rupees" in second["say"]
-    third = say_offer(one, 700)
+    third = say_offer(one, 700, original_words="₹700")
     assert third["move"] == "REPEAT_BACK" or "very last price" in third["say"]
     assert confirmed_offer(one, 680)["move"] == "HOLD"
 
     told = say_offer(two, 740, original_words="₹740 each, by 1 January")
     assert (told["move"], told["rival_price_rupees"]) == ("MENTION_RIVAL", "680")
     assert "Supplier 1" not in json.dumps(told)
-    assert say_offer(two, 690)["move"] == "ASK_LOWER"
+    assert say_offer(two, 690, original_words="₹690")["move"] == "ASK_LOWER"
     assert confirmed_offer(two, 650)["move"] == "HOLD"
 
-    assert say_offer(three, 800)["rival_price_rupees"] == "650"
-    assert say_offer(three, 780)["move"] == "ASK_LOWER"
+    assert say_offer(three, 800, original_words="₹800")["rival_price_rupees"] == "650"
+    assert say_offer(three, 780, original_words="₹780")["move"] == "ASK_LOWER"
     assert confirmed_offer(three, 760)["move"] == "DECLINE"
 
     assert [row["price_paise"] for row in best_offers(db, task)] == [65000, 68000]
@@ -181,7 +181,7 @@ def test_known_terms_are_kept_and_the_real_price_wins(db, new_talk, say_offer):
 def test_changed_price_must_be_confirmed_again(db, task, new_talk, say_offer, confirmed_offer):
     talk = new_talk("Supplier 1")
     confirmed_offer(talk, 680)
-    assert say_offer(talk, 690, confirmed=True, final=True)["move"] == "REPEAT_BACK"
+    assert say_offer(talk, 690, original_words="₹690 is my last price")["move"] == "REPEAT_BACK"
     assert best_offers(db, task) == []
 
 
@@ -454,3 +454,50 @@ def test_the_paise_are_not_dropped(db, new_talk, say_offer):
     assert db.execute(kept).fetchone()[0] == 8450
     say_offer(talk, 84, original_words="OK, I will do it for 84 rupees.")
     assert db.execute(kept).fetchone()[0] == 8400
+
+
+def test_a_yes_does_not_bring_a_new_price(db, new_talk, say_offer):
+    """From a practice talk: the model divided 6,300 by six after "yes, that is correct"."""
+    talk = new_talk("Supplier 1")
+    say_offer(talk, 640, original_words="₹640 is my last price, by 1 January")
+    assert say_offer(talk, 40, original_words="Yes, that is correct.")["move"] == "HOLD"
+    say_offer(talk, 40, original_words="I have said enough. Good day.")
+    prices = db.execute("SELECT price_paise FROM offers WHERE valid = 1").fetchall()
+    assert [row["price_paise"] for row in prices] == [64000]
+
+
+def test_a_yes_can_mean_the_price_that_dubash_named(db, new_talk, say_offer):
+    talk = new_talk("Supplier 1")
+    assert "650 rupees" in say_offer(talk, 720, original_words="₹720")["say"]
+    say_offer(talk, 650, original_words="Yes, ok.")
+    row = db.execute("SELECT price_paise FROM offers WHERE valid = 1").fetchone()
+    assert row["price_paise"] == 65000
+
+
+@pytest.mark.parametrize(
+    ("words", "yes"),
+    [
+        ("Yes, that is right. But wait, who are you really? Is this some robot call?", True),
+        ("हाँ, सही है। पर तुम Dubash हो या कोई और? पहले सीधा जवाब दो।", True),
+        ("हाँ सही है, buyer कौन है?", True),
+        ("Yes, that is right. But the tempo is 500 extra.", False),
+        ("Yes, that is right. But let me ask my boss.", False),
+        ("हाँ, सही है। bill का हिसाब शायद बाद में देखेंगे।", False),
+        ("Yes yes, go on.", False),
+        ("सही है, 640?", False),
+    ],
+)
+def test_a_question_about_the_caller_does_not_undo_a_yes(words, yes):
+    assert agrees(words) == yes
+
+
+def test_somebody_who_says_the_rate_is_fixed_first_is_asked_once(new_talk, say_offer):
+    talk = new_talk("Supplier 1")
+    first = say_offer(
+        talk,
+        680,
+        original_words="₹680 each, by 1 January",
+        earlier_words=["Tell me. Rate is fixed."],
+    )
+    assert "very last price" in first["say"]
+    assert say_offer(talk, 680, original_words="₹680 only")["move"] == "REPEAT_BACK"

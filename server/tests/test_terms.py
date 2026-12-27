@@ -311,3 +311,11 @@ def test_a_yes_about_gst_agrees_to_no_day(db, new_talk, say_offer):
     say_offer(talk, 480, original_words="haan")
     row = db.execute("SELECT delivery_date FROM offers WHERE valid = 1").fetchone()
     assert row["delivery_date"] is None
+
+
+def test_a_gst_bill_does_not_mean_that_gst_is_extra():
+    asked = {"gst", "bill"}
+    heard = Terms(gst="extra", bill=True)
+    assert only_what_was_said(heard, "GST bill मिलेगा।", asked).gst is None
+    assert only_what_was_said(heard, "GST 18% ऊपर लगेगा।", asked).gst == "extra"
+    assert only_what_was_said(heard, "Not included, sir.", asked).gst == "extra"

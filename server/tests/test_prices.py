@@ -236,3 +236,15 @@ def test_certainly_is_no_total(new_talk, say_offer):
     """ "बिल्कुल" holds the word "कुल"."""
     reply = say_offer(new_talk("Supplier 1"), 480, original_words="बिल्कुल, ₹480 में दे दूँगा")
     assert reply["move"] == "ASK_LOWER"
+
+
+@pytest.mark.parametrize(
+    ("words", "marked"),
+    [
+        ("395 मेरा last price है, इससे नीचे एक rupee भी possible नहीं है।", ["395"]),
+        ("40 का order 2 January तक पहुँच जाएगा।", []),
+        ("40 का rate तीन सौ अस्सी लगेगा।", ["380"]),
+    ],
+)
+def test_one_rupee_less_and_the_pieces_are_no_prices(words, marked):
+    assert re.findall(r"₹([\d,]+)", with_rupees(words, 40)) == marked

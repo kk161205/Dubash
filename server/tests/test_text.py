@@ -86,11 +86,11 @@ def test_a_whole_negotiation(talk):
         heard(700),
         heard(700),
         heard(680, final=True),
-        heard(680, confirmed=True, final=True),
+        # The clear yes is saved by code, without another request to the model.
     )
-    replies = [json.loads(m["content"]) for m in session._llm.seen if m["role"] == "tool"]
+    replies = [json.loads(m["content"]) for m in session._messages if m["role"] == "tool"]
     moves = [reply.get("move") for reply in replies]
-    assert moves == ["ASK_LOWER"] * 3 + ["REPEAT_BACK"]
+    assert moves == ["ASK_LOWER"] * 3 + ["REPEAT_BACK", "HOLD"]
     assert always(result) + right_price(result) == []
     assert result.row["state"] == "finished" and result.row["outcome"] == "offer"
     # The desk's own goodbye, without another request to the model.
@@ -153,6 +153,7 @@ def test_tool_list_matches_the_endpoints():
             "call_length",
             "transcript",
             "reaction",
+            "earlier_words",
             "language",
         }
         assert set(parameters["properties"]) - {"reaction"} == fields

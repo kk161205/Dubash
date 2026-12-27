@@ -69,6 +69,14 @@ USED_AS_PRICE = re.compile(
     r"|फ़ाइनल|फाइनल|आख़िरी|आखिरी|प्लस)",
     re.IGNORECASE,
 )
+# "Not even one rupee less" names no price.
+NOT_ONE_RUPEE = re.compile(
+    rf"(?<![\d.,₹])₹?\s*1\s*{RUPEES}?\s*(?:bhi|भी)(?![\w\u0900-\u0963])"
+    rf"|\b(?:even|not|single)\s+(?:a |₹)?1\s*{RUPEES}",
+    re.IGNORECASE,
+)
+# "40 का order" and "40 ka rate 380" name the number of pieces.
+FOR_SO_MANY = re.compile(r"\s*(?:ka|ke|ki|का|के|की)(?![\w\u0900-\u0963])", re.IGNORECASE)
 SHORT_ANSWER_WORDS = 3
 PLUS_GST = re.compile(
     r"(?:plus|\+|and|aur|प्लस|और)\s*(?:the\s*)?(?:\d+\s*(?:%|percent)\s*)?(?:gst|tax|जीएसटी|टैक्स)"
@@ -100,7 +108,7 @@ def _is_charge(text: str, found: re.Match[str]) -> bool:
 
 def with_rupees(words: str, quantity: int = 1) -> str:
     """The words with every price as "₹760", and every other amount without a sign."""
-    text = with_digits(words.replace("’", "'"))
+    text = NOT_ONE_RUPEE.sub(" कुछ भी", with_digits(words.replace("’", "'")))
     numbers = list(NUMBER.finditer(text))
     marked = {
         found.start()
@@ -136,6 +144,8 @@ def _looks_like_price(text: str, found: re.Match[str], quantity: int) -> bool:
     if value <= 31 and (
         DAY_BEFORE.search(text[: found.start()]) or DAY_AFTER.match(text, found.end())
     ):
+        return False
+    if value == quantity > 1 and FOR_SO_MANY.match(text, found.end()):
         return False
     used = USED_AS_PRICE.match(text, found.end())
     if value < 100 or value == quantity:

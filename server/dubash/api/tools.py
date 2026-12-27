@@ -89,6 +89,8 @@ class RecordOffer(ToolRequest):
     warranty_months: Any = None
     brand: Any = None
     original_words: str | None = Field(default=None, max_length=2000)
+    # Text talks only: what the supplier said before that.
+    earlier_words: list[str] = Field(default=[], max_length=200)
     # Text talks only: the agent's own first words, before the desk's question.
     reaction: str | None = Field(default=None, max_length=600)
     # The language of the supplier's latest words. "₹720" alone does not show it.
@@ -168,6 +170,11 @@ def read_terms(body: RecordOffer) -> Terms:
 
 def supplier_words(transcript: Any) -> str | None:
     """The supplier's latest words. The agent's own memory of them can be wrong."""
+    spoken = all_supplier_words(transcript)
+    return spoken[-1] if spoken else None
+
+
+def all_supplier_words(transcript: Any) -> list[str]:
     if isinstance(transcript, str):
         try:
             transcript = json.loads(transcript)
@@ -178,12 +185,15 @@ def supplier_words(transcript: Any) -> str | None:
                 if colon
             ]
     if not isinstance(transcript, list):
-        return None
-    for turn in reversed(transcript):
-        if isinstance(turn, dict) and str(turn.get("role")).strip().lower() == "user":
-            words = turn.get("text") or turn.get("content")
-            return words.strip() if isinstance(words, str) and words.strip() else None
-    return None
+        return []
+    words = [
+        turn.get("text") or turn.get("content")
+        for turn in transcript
+        if isinstance(turn, dict) and str(turn.get("role")).strip().lower() == "user"
+    ]
+    if words and not (isinstance(words[-1], str) and words[-1].strip()):
+        return []  # The latest words are not readable, and older ones must not stand in for them.
+    return [one.strip() for one in words if isinstance(one, str) and one.strip()]
 
 
 def in_their_language(say: object, words: str) -> object:
@@ -386,7 +396,9 @@ def ready_line(answer: DeskReply, words: str, name: str, language: str) -> str |
 
 @router.post("/record_offer")
 def record(body: RecordOffer, db: Database) -> Reply:
-    words = supplier_words(body.transcript) or body.original_words
+    spoken = all_supplier_words(body.transcript)
+    words = spoken[-1] if spoken else body.original_words
+    earlier = spoken[:-1] or body.earlier_words
 
     def act(conversation: sqlite3.Row) -> Reply:
         only_when_quoting(conversation)
@@ -397,7 +409,7 @@ def record(body: RecordOffer, db: Database) -> Reply:
             confirmed=read_yes(body.confirmed),
             final=read_yes(body.final),
         )
-        answer = record_offer(db, conversation, heard, words, read_terms(body))
+        answer = record_offer(db, conversation, heard, words, read_terms(body), earlier)
         reply = answer.as_json()
         if words:
             name = db.execute(

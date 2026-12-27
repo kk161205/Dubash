@@ -6,6 +6,7 @@ It checks manners, bargaining and safety. It does not prove that the voice versi
 import json
 import re
 import threading
+from types import SimpleNamespace
 from typing import Any, Protocol
 
 from fastapi import HTTPException
@@ -13,8 +14,10 @@ from pydantic import ValidationError
 
 from ..api.tools import run_tool
 from ..config import PROGRAM, Settings
-from ..db import connect
+from ..db import connect, new_id
 from ..desk.brief import NOBODY, AgentBrief, ConfirmBrief, build_brief, build_confirm_brief
+from ..desk.offers import agrees
+from ..desk.rules import Move
 from ..llm import talking
 from ..numbers import with_digits
 from ..suppliers.brain import SupplierBrain
@@ -99,6 +102,12 @@ def agent_tools(confirming: bool = False) -> list[dict[str, Any]]:
     return [{"type": "function", "function": tool} for tool in tools]
 
 
+GOODBYE = {
+    "Hindi": "आपके समय के लिए धन्यवाद। नमस्ते।",
+    "English": "Thank you for your time. Goodbye.",
+}
+
+
 class TextSession:
     def __init__(
         self,
@@ -156,6 +165,9 @@ class TextSession:
                 self._messages.append({"role": "user", "content": heard})
                 if reply.goodbye:
                     last = self._dubash()
+                    if "?" in last:
+                        # They have hung up, so nobody would answer a question.
+                        last = GOODBYE[language_of(reply.say)]
                     self._add_turn("dubash", last, language_of(last))
                     break
             ended_well = not self._stop.is_set()
@@ -171,10 +183,10 @@ class TextSession:
         """Let Dubash use tools until it has something to say."""
         spoken: list[str] = []
         corrected, wrong_at = 0, 0
-        for _ in range(MAX_TOOL_ROUNDS):
+        for tries in range(MAX_TOOL_ROUNDS):
             if self._stop.is_set():
                 break  # The user stopped the job, so nothing more is paid for.
-            message = self._llm.chat(
+            message = self._plain_yes(tries) or self._llm.chat(
                 self._messages,
                 model="sarvam-105b-conversations",
                 max_tokens=800,
@@ -187,8 +199,8 @@ class TextSession:
                 wrong = big_numbers(message.content) - known
                 human = HUMAN_CLAIM.search(message.content)
                 orders = not self._confirming and ORDERS.search(message.content)
-                agrees = not self._confirming and calls_it_fine(message.content)
-                if wrong or human or orders or agrees:
+                fine = not self._confirming and calls_it_fine(message.content)
+                if wrong or human or orders or fine:
                     # The model misheard a price, such as 270 for 260. It must not be said.
                     wrong_at = wrong_at or len(self._messages)
                     corrected += 1
@@ -251,6 +263,26 @@ class TextSession:
                 break
         return " ".join(spoken) or "..."
 
+    def _plain_yes(self, tries: int) -> SimpleNamespace | None:
+        """A clear yes to the terms is saved by code. The model once heard three and saved none."""
+        words = self.turns[-1].text if self.turns and self.turns[-1].speaker == "supplier" else ""
+        if tries or self._confirming or not words or not agrees(words):
+            return None
+        db = connect(self._settings.database_path)
+        try:
+            last = db.execute(
+                "SELECT move FROM desk_moves WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1",
+                (self._id,),
+            ).fetchone()
+        finally:
+            db.close()
+        if last is None or last["move"] != Move.REPEAT_BACK:
+            return None
+        save = SimpleNamespace(name="record_offer", arguments=json.dumps({"confirmed": True}))
+        return SimpleNamespace(
+            content="", tool_calls=[SimpleNamespace(id=new_id("yes"), function=save)]
+        )
+
     def _use_tool(self, name: str, arguments: str) -> dict[str, Any]:
         db = connect(self._settings.database_path)
         try:
@@ -260,6 +292,7 @@ class TextSession:
                 # Here the real words are known, so the agent's memory of them is not needed.
                 heard = [turn.text for turn in self.turns if turn.speaker == "supplier"]
                 values["original_words"] = heard[-1] if heard else None
+                values["earlier_words"] = heard[:-1]
                 spoken = [turn.language for turn in self.turns if turn.speaker == "supplier"]
                 values["language"] = spoken[-1] if spoken else None
             return run_tool(name, values, db, self._settings)

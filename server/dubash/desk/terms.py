@@ -31,6 +31,13 @@ NO_GST = re.compile(
     r"|\b(?:don.?t|do not|not) (?:charge|take|add|have) (?:any )?gst\b",
     re.IGNORECASE,
 )
+# "You will get a GST bill" does not say that the tax comes on top.
+SAYS_EXTRA = re.compile(
+    r"%|percent|\b(?:plus|extra|separate\w*|alag|upar|on top|add\w*|jod\w*|lagega|lagta|charge\w*"
+    r"|without|bina|not|no|nahi\w*|baad)\b|n't\b|\+|प्रतिशत|अलग|ऊपर|एक्स्ट्रा|जोड़|लगेगा|लगता|प्लस|बिना"
+    r"|नहीं|वेगळ|वर\b",
+    re.IGNORECASE,
+)
 NOT_ON_TOP = re.compile(
     r"\b(?:extra|separate\w*|alag|upar|includ\w*|shamil|on top)\b|अलग|ऊपर|शामिल|एक्स्ट्रा",
     re.IGNORECASE,
@@ -300,6 +307,8 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
     if heard.gst is None and PLUS_GST.search(words):
         # "GST alag se nahi" says that it is in the price.
         heard = replace(heard, gst="included" if NOTHING_ON_TOP.search(words) else "extra")
+    if heard.gst == "extra" and not SAYS_EXTRA.search(words):
+        heard = replace(heard, gst=None, gst_percent=None)
     if added := charges(words):
         # "590 plus 600 tempo", also if the agent did not send the tempo.
         heard = replace(heard, delivery="extra", delivery_paise=round(added[0] * 100))

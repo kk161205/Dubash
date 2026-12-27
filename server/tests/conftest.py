@@ -145,7 +145,8 @@ def confirmed_offer(say_offer) -> Callable[..., dict]:
 
     def send(conversation: str, price: object, **values: object) -> dict:
         values = {"final": True, **values}
-        move = say_offer(conversation, price, **values)["move"]
+        words = f"₹{price} is my last price, by 1 January"
+        move = say_offer(conversation, price, **{"original_words": words, **values})["move"]
         while move in ("MENTION_RIVAL", "ASK_TERMS", "ASK_DETAILS"):
             move = say_offer(conversation, price, **values)["move"]
         assert move == "REPEAT_BACK"

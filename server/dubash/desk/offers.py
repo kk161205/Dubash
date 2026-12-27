@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -117,7 +118,8 @@ OWN_PART = re.compile(
 )
 # They are in a hurry, or tired of the bargain.
 LOSES_PATIENCE = re.compile(
-    r"\b(?:hurry|quick(?:ly)?|be fast|wast(?:e|ing)|no time|(?:customers?|people) (?:are )?waiting"
+    r"\b(?:insult\w*|hurry|quick(?:ly)?|be fast|wast(?:e|ing)|no time"
+    r"|(?:customers?|people) (?:are )?waiting"
     r"|rush|busy"
     r"|(?:already|just) (?:told|said)|i (?:told|said)|again and again|how many times|leave it"
     r"|(?:price|rate) (?:is )?fix(?:ed)?|fixed (?:price|rate)|jaldi|lena h(?:ai|o) toh?|bol diya"
@@ -327,18 +329,50 @@ FIRST_NO = re.compile(
 )
 
 
+# "Yes, that is right. But who are you really?" agrees, and then asks about the caller.
+ABOUT_THE_CALLER = re.compile(
+    r"\b(?:robot|machine|ai|dubash|buyer|record\w*|who are you|real person|kaun|khareeda?r)\b"
+    r"|रोबोट|मशीन|दुभाष|ख़रीदार|खरीदार|बायर|रिकॉर्ड|कौन",
+    re.IGNORECASE,
+)
+
+
+def _without_caller_talk(words: str) -> str:
+    """Only after a clear yes, and only sentences without a number."""
+    first, *rest = SENTENCES.findall(words) or [words]
+    if not CLEAR_YES.search(first) or first.endswith("?"):
+        return words
+    return first + "".join(
+        one for one in rest if numbers_said(one) or not ABOUT_THE_CALLER.search(one)
+    )
+
+
 def _said_yes(words: str) -> bool:
     """At least one sentence is a plain yes, and nothing in the reply takes it back."""
+    words = _without_caller_talk(words)
     if STARTS_WITH_NO.match(words) or NOT_SURE.search(words):
         return False
     if GO_ON.search(words) and not CLEAR_YES.search(words):
         return False
+    # "Yes, that is right, and who is the buyer?" agrees first and then asks something else.
+    asks_more = [
+        clause
+        for sentence in SENTENCES.findall(words)
+        if sentence.endswith("?") and not numbers_said(sentence)
+        for clause in CLAUSES.findall(sentence)[:-1]
+        if CLEAR_YES.search(clause) and len(CLAUSES.findall(sentence)[-1].split()) > 2
+    ]
     return any(
         SAID_YES.search(sentence)
         and not sentence.endswith("?")
         and not SAID_NO.search(SAID_FINAL.sub("", sentence))
-        for sentence in SENTENCES.findall(words)
+        for sentence in [*SENTENCES.findall(words), *asks_more]
     )
+
+
+def agrees(words: str) -> bool:
+    """A yes that cannot also hold a new term."""
+    return _said_yes(words.replace("’", "'")) and not prices_given(words)
 
 
 def _amounts(words: str) -> tuple[set[int | None], set[int | None]]:
@@ -808,6 +842,24 @@ def _asked_now(
     return set(questions(load_terms(db, conversation["id"]), needs, job is BUY))
 
 
+def _prices_named(db: sqlite3.Connection, conversation: sqlite3.Row) -> set[int | None]:
+    """What Dubash itself named, so that "yes" can mean it. The model once divided 6,300 by six."""
+    asked_at = tuple(
+        row["price_paise"]
+        for row in db.execute(
+            "SELECT offers.price_paise FROM desk_moves"
+            " JOIN offers ON offers.id = desk_moves.offer_id"
+            " WHERE desk_moves.conversation_id = ? AND desk_moves.move = 'ASK_LOWER'"
+            " ORDER BY desk_moves.rowid",
+            (conversation["id"],),
+        )
+    )
+    named = {conversation["lowest_rival_told"], conversation["unclear_price_paise"]}
+    if asked_at:
+        named.add(counter_price(asked_at[-1], asked_at[:-1]))
+    return named
+
+
 def _from_nowhere(
     db: sqlite3.Connection, conversation: sqlite3.Row, heard: Offer, words: str | None
 ) -> bool:
@@ -820,7 +872,9 @@ def _from_nowhere(
             "SELECT price_paise FROM offers WHERE conversation_id = ?", (conversation["id"],)
         )
     } - {None}
-    if _said_yes(words):
+    if _said_yes(words) and not known:
+        return False
+    if _said_yes(words) and heard.price_paise in _prices_named(db, conversation):
         return False
     return bool(known) and heard.price_paise not in known and not any(prices_given(words))
 
@@ -874,13 +928,18 @@ def record_offer(
     heard: Offer,
     original_words: str | None = None,
     heard_terms: Terms | None = None,
+    earlier: Iterable[str] = (),
 ) -> DeskReply:
-    """Call inside a transaction, so two suppliers cannot change the picture midway."""
+    """`earlier` is what they said before, such as "the rate is fixed, tell me".
+
+    Call inside a transaction, so two suppliers cannot change the picture midway."""
     task = db.execute("SELECT * FROM tasks WHERE id = ?", (conversation["task_id"],)).fetchone()
     limits, job = load_limits(db, task["id"]), job_of(db, task["id"])
     if heard.price_paise is not None and _from_nowhere(db, conversation, heard, original_words):
         heard = replace(heard, price_paise=None)
-    if conversation["impatient_after"] is None and loses_patience(original_words or ""):
+    if conversation["impatient_after"] is None and any(
+        loses_patience(words) for words in (original_words or "", *earlier)
+    ):
         db.execute(
             "UPDATE conversations SET impatient_after = price_asks WHERE id = ?",
             (conversation["id"],),
