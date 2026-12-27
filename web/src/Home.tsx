@@ -15,7 +15,7 @@ const HOW = [
   ],
   [
     "It bargains while you wait",
-    "Dubash talks to several suppliers at once, and follows them from Hindi to English and back. If one is busy, it goes back to them by itself.",
+    "Dubash talks to several suppliers at once, and follows them from Hindi to English and back. If one is busy, it goes back to them by itself. Here that wait is cut short.",
   ],
   [
     "Real offers do the pushing",

@@ -376,7 +376,7 @@ def test_an_unconfirmed_price_is_not_called_no_price(
     """From the website: the screen showed ₹91, and the report said "gave no price"."""
     confirmed_offer(new_talk("Supplier 1"), 650)
     say_offer(new_talk("Supplier 2"), 910)
-    db.execute("UPDATE conversations SET state = 'ended', outcome = 'no_offer'")
+    db.execute("UPDATE conversations SET state = 'finished', outcome = 'no_offer'")
     facts = gather_facts(db, task)
     assert "Supplier 2 said ₹910 but did not confirm it." in write_report(facts, "English")
     assert "Supplier 2 ने ₹910 कहा, पर उसे पक्का नहीं किया।" in write_report(facts, "Hindi")

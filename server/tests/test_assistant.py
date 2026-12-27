@@ -150,22 +150,58 @@ def test_a_higher_limit_continues_the_same_request(dubash, web, db):
     assert dubash.state == "deciding" and "₹720" in dubash.line.text
 
 
-def test_it_waits_for_a_call_back_that_comes_soon(dubash, web, db):
-    dubash.hear("chairs")
-    task = dubash.task
-    web.manager.wait(task)
+def plan_call(db, task, minutes):
     contact = db.execute("SELECT contact_id FROM task_contacts").fetchone()[0]
     db.execute(
         "INSERT INTO follow_ups (id, task_id, contact_id, session_type, due_at)"
         " VALUES ('f', ?, ?, 'text', ?)",
-        (task, contact, to_text(now() + timedelta(minutes=5))),
+        (task, contact, to_text(now() + timedelta(minutes=minutes))),
     )
-    dubash._searching.join(5)
+
+
+def test_a_busy_supplier_does_not_hold_back_the_result(dubash, web, db):
+    """From a visitor's test: one supplier was busy, and no result ever came."""
+    dubash.hear("chairs")
+    web.manager.wait(dubash.task)
+    plan_call(db, dubash.task, 5)
+    wait(dubash, web)
+    assert dubash.state == "deciding" and "₹680" in dubash.line.text
+
+    # The call back is made all the same, and its better price is told by itself.
+    web.llm.price = 640
+    db.execute("UPDATE follow_ups SET due_at = ?", (to_text(now()),))
+    web.manager.follow_up()
+    wait(dubash, web)
+    assert dubash.state == "deciding" and "₹640" in dubash.line.text
+    assert dubash.line.text.startswith("I have called back")
+
+
+def test_a_call_back_after_no_good_offer_is_told_too(dubash, web, db):
+    web.llm.price = 720
+    dubash.hear("chairs")
+    web.manager.wait(dubash.task)
+    plan_call(db, dubash.task, 5)
+    wait(dubash, web)
+    assert dubash.state == "asking" and "No offer was within your limit" in dubash.line.text
+    web.llm.price = 640
+    db.execute("UPDATE follow_ups SET due_at = ?", (to_text(now()),))
+    web.manager.follow_up()
+    wait(dubash, web)
+    assert dubash.state == "deciding" and "₹640" in dubash.line.text
+
+
+def test_a_short_wait_is_announced(dubash, web, db):
+    dubash.hear("chairs")
+    web.manager.wait(dubash.task)
+    plan_call(db, dubash.task, 0.5)
+    wait(dubash, web)
+    assert dubash.state == "working" and "asked me to call again" in dubash.line.text
+    number = dubash.line.number
     dubash.look()
-    assert dubash.state == "working"
+    assert dubash.line.number == number
     # Asked about it, Dubash tells what it has.
     dubash.hear("What do you have so far?")
-    assert dubash.state == "deciding" and "₹680" in dubash.line.text
+    assert dubash.state == "deciding" and "I spoke to four AI suppliers" in dubash.line.text
 
 
 def test_stop_stops_everything(dubash, web, db):

@@ -38,8 +38,9 @@ PRACTICE = {
 }
 # Nobody said a day, so a week is meant. The result says which day it is.
 USUAL_DAYS = 7
-# A supplier who asked for a call this soon is waited for, so that the user decides only once.
-WAIT_FOR_CALL = timedelta(minutes=15)
+# Only a call this soon is waited for. Otherwise the user hears the result so far, because a
+# real visitor waited minutes for one busy supplier and left without any result.
+WAIT_FOR_CALL = timedelta(minutes=1)
 MOST_WORDS = 2000
 
 YES = re.compile(
@@ -112,6 +113,7 @@ class Assistant:
     _asked: int = 0
     _offer: str | None = None
     _report_at: str | None = None
+    _said_waiting: bool = False
     _searching: threading.Thread | None = None
     _shops: int | None = None
     _lock: Any = field(default_factory=threading.RLock)
@@ -257,7 +259,7 @@ class Assistant:
             self._forget_request()
             self._say(str(problem), str(problem))
             return
-        self.state, self._report_at = "working", None
+        self.state, self._report_at, self._said_waiting = "working", None, False
         self._said.append("Dubash started to look for offers.")
         if card.place and self.search:
             self._searching = threading.Thread(
@@ -299,7 +301,7 @@ class Assistant:
     def look(self) -> None:
         """Notice what has changed. The window asks for this every second."""
         with self._lock:
-            if not self.task or self.state not in ("working", "deciding", "confirming"):
+            if not self.task or self.state not in ("working", "asking", "deciding", "confirming"):
                 return
             db = connect(self.database)
             try:
@@ -321,29 +323,47 @@ class Assistant:
                 )
                 self.state = "done"
             elif state == "Talking":
-                self.state = "working"
+                if self.state == "deciding":
+                    self.state = "working"
+                    self._say(
+                        "A supplier who was busy has time now. One moment, I am asking the price.",
+                        "जो सप्लायर व्यस्त थे, उनके पास अब समय है। एक पल, मैं उनसे दाम पूछ रहा हूँ।",
+                    )
             elif state in ("AwaitingDealApproval", "NoGoodOffer") and report:
                 new = report["created_at"] != self._report_at
                 if self.state == "confirming":
                     self._say_changed()
-                elif new and not waits and not self._still_searching:
+                elif new and waits:
+                    self._say_waiting(waits)
+                elif new and not self._still_searching:
                     self._tell_result()
 
     @property
     def _still_searching(self) -> bool:
         return bool(self._searching and self._searching.is_alive())
 
-    def _waits(self, db: sqlite3.Connection) -> bool:
-        """Whether a supplier is called back so soon that the result should wait for it."""
+    def _waits(self, db: sqlite3.Connection) -> list[str]:
+        """The suppliers who are called back so soon that the result should wait for them."""
         soon = now() + WAIT_FOR_CALL
-        return any(
-            due is not None and due < soon
-            for due in (
-                next_call(db, self.task, row["contact_id"])
-                for row in db.execute(
-                    "SELECT contact_id FROM task_contacts WHERE task_id = ?", (self.task,)
-                ).fetchall()
-            )
+        return [
+            row["name"]
+            for row in db.execute(
+                "SELECT contacts.id, contacts.name FROM task_contacts"
+                " JOIN contacts ON contacts.id = task_contacts.contact_id WHERE task_id = ?",
+                (self.task,),
+            ).fetchall()
+            if (due := next_call(db, self.task, row["id"])) and due < soon
+        ]
+
+    def _say_waiting(self, names: list[str]) -> None:
+        if self._said_waiting:
+            return
+        self._said_waiting = True
+        self._say(
+            f"The others have answered. {' and '.join(names)} asked me to call again, so I am"
+            " doing that in a moment. Then you get the result.",
+            f"बाकी सबने जवाब दे दिया है। {' और '.join(names)} ने दोबारा बात करने को कहा है, इसलिए मैं"
+            " बस एक पल में फिर पूछता हूँ। उसके बाद नतीजा बताऊँगा।",
         )
 
     def _result(self) -> tuple[str, str, str | None, datetime] | None:
@@ -372,13 +392,32 @@ class Assistant:
             " यह AI सप्लायरों के साथ अभ्यास था, इसलिए असल में कुछ ऑर्डर नहीं हुआ है।",
         )
 
+    def _called_back(self) -> bool:
+        db = connect(self.database)
+        try:
+            return bool(
+                db.execute(
+                    "SELECT 1 FROM conversations WHERE task_id = ? AND kind = 'quote'"
+                    " GROUP BY contact_id HAVING COUNT(*) > 1",
+                    (self.task,),
+                ).fetchone()
+            )
+        finally:
+            db.close()
+
     def _tell_result(self) -> None:
         text, language, offer, written = self._result()
+        if self._called_back():
+            intro = {
+                "English": "I have called back the AI supplier who was busy. ",
+                "Hindi": "जो AI सप्लायर व्यस्त थे, उनसे मैंने फिर बात की। ",
+            }
+        else:
+            intro = {
+                "English": "I spoke to four AI suppliers. ",
+                "Hindi": "मैंने चार AI सप्लायरों से बात की। ",
+            }
         self._report_at, self._offer = written, offer
-        intro = {
-            "English": "I spoke to four AI suppliers. ",
-            "Hindi": "मैंने चार AI सप्लायरों से बात की। ",
-        }
         self._speak(intro.get(language, "") + text, language)
         if offer:
             self.state = "deciding"

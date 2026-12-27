@@ -6,7 +6,7 @@ import sqlite3
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Protocol
 
 from ..clock import india_today, now, to_text
@@ -36,6 +36,8 @@ MAX_AT_ONCE = 4
 HEAD_START_SECONDS = 40.0
 # How often it looks for suppliers who asked to be called again.
 LOOK_SECONDS = 5.0
+# On the website a practice supplier's "five minutes" are cut short. Visitors do not wait so long.
+PRACTICE_BREAK = timedelta(seconds=10)
 
 
 class NotPossible(Exception):
@@ -498,6 +500,13 @@ class ConversationManager:
                 remember(db, conversation)
                 with transaction(db):
                     keep_promise(db, conversation)
+                    if self._settings.public_demo:
+                        db.execute(
+                            "UPDATE follow_ups SET due_at = MIN(due_at, ?) WHERE state = 'waiting'"
+                            " AND (task_id, contact_id) IN"
+                            " (SELECT task_id, contact_id FROM conversations WHERE id = ?)",
+                            (to_text(now() + PRACTICE_BREAK), conversation),
+                        )
             finally:
                 db.close()
         except (SpendingRefused, PersonLeft) as refused:

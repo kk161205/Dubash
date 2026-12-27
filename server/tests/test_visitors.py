@@ -1,9 +1,13 @@
 """The public website: strangers share our key, but never each other's data."""
 
+from datetime import timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 from test_tasks import CARD, Scripted
 
+from dubash.clock import now, to_text
+from dubash.db import connect
 from dubash.main import create_app
 from dubash.visitors import (
     A_DAY,
@@ -45,6 +49,24 @@ def test_a_stranger_can_run_a_whole_task_without_a_key(site):
     visitor_of(site, person).manager.wait(task)
     shown = person.get(f"/api/tasks/{task}").json()
     assert shown["state"] == "AwaitingDealApproval" and shown["report"]
+
+
+def test_a_visitor_does_not_wait_five_minutes_for_a_busy_supplier(site, monkeypatch):
+    def promise(db, conversation):
+        db.execute(
+            "INSERT OR IGNORE INTO follow_ups (id, task_id, contact_id, session_type, due_at)"
+            " SELECT 'f', task_id, contact_id, 'text', ? FROM conversations WHERE id = ?",
+            (to_text(now() + timedelta(minutes=5)), conversation),
+        )
+
+    monkeypatch.setattr("dubash.conversations.manager.keep_promise", promise)
+    person = visit(site)
+    task, _ = start(person)
+    visitor_of(site, person).manager.wait(task)
+    db = connect(visitor_of(site, person).settings.database_path)
+    due = db.execute("SELECT due_at FROM follow_ups").fetchone()["due_at"]
+    db.close()
+    assert due < to_text(now() + timedelta(seconds=30))
 
 
 def test_visitors_never_see_each_others_tasks(site):
