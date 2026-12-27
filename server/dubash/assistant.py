@@ -20,13 +20,14 @@ from fastapi import HTTPException
 from .chat import NotUnderstood, Reply, talk
 from .clock import india_today, now
 from .config import Settings
+from .consent import says_yes
 from .conversations.manager import ConversationManager, NotPossible
 from .credits import SpendingRefused
 from .db import connect, transaction
 from .desk.approvals import ApprovalRefused
 from .desk.brief import NOBODY
 from .desk.follow_ups import next_call
-from .desk.offers import NOT_SURE, SAID_NO, SAID_YES, best_offers
+from .desk.offers import best_offers
 from .finder.suppliers import find_suppliers
 from .finder.web import SearchFailed
 from .languages import LANGUAGES, language_of_request
@@ -55,21 +56,6 @@ FACTS = ("name", "place", "language")
 # A longer no, such as "no, ask them for less", may want something else than an end.
 PLAIN_NO_WORDS = 3
 
-YES = re.compile(
-    r"\bgo (?:ahead|for it)\b|\bdo it\b|\bbook it\b|\bplease do\b|कर दो|कर दीजिए|कर दें|"
-    r"बढ़ो|बढ़िए|मंज़ूर|मंजूर"
-    r"|হ্যাঁ|হ্যা|ঠিক আছে|હા|બરાબર|ಹೌದು|ಸರಿ|അതെ|ശരി|(?<![\u0900-\u097f])(?:हो|होय|चालेल)(?![\u0900-\u097f])"
-    r"|ହଁ|ଠିକ୍|ਹਾਂ|ਠੀਕ|ஆம்|ஆமா|சரி|అవును|సరే",
-    re.IGNORECASE,
-)
-NO = re.compile(
-    # Only a first "ना" is a no. "कर दो ना" is a friendly yes.
-    r"\bcancel\b|\bstop\b|\bdon.?t\b|\bnever\b|रुको|मत |रद्द|रहने द"
-    r"|^\W*(?:जी\W+|ji\W+)?(?:ना|na|naa)(?![\w\u0900-\u0963])"
-    r"|নয়|(?<!\S)না(?![^\s.,!?।])|નહીં|(?<!\S)ના(?![^\s.,!?।])"
-    r"|ಇಲ್ಲ|ಬೇಡ|ഇല്ല|വേണ്ട|नको|नाही|ନାହିଁ|(?<!\S)ନା(?![^\s.,!?।])|ਨਹੀਂ|(?<!\S)ਨਾ(?![^\s.,!?।])|இல்லை|வேண்டாம்|లేదు|వద్దు",
-    re.IGNORECASE,
-)
 STOP = re.compile(
     r"\b(?:stop|cancel|forget it|leave it)\b|रुको|रुक जाओ|रद्द|बंद कर|रहने द|থামো|বাতিল|રોકો|રદ|ನಿಲ್ಲಿಸು|ರದ್ದು"
     r"|നിർത്തൂ|റദ്ദാക്കൂ|थांब|ବନ୍ଦ|ਰੁਕੋ|ਰੱਦ|நிறுத்து|ரத்து|ఆపు|రద్దు",
@@ -98,15 +84,6 @@ QUESTIONS = {
     ),
     "place": ("which area and town are you in", "आप किस इलाक़े और शहर में हैं"),
 }
-
-
-def says_yes(words: str) -> bool | None:
-    """True or False for a clear answer, and None for anything else."""
-    if NO.search(words) or SAID_NO.search(words):
-        return False
-    if NOT_SURE.search(words) or "?" in words:
-        return None
-    return True if YES.search(words) or SAID_YES.search(words) else None
 
 
 def job_in_words(job: dict[str, Any], only_request: bool = False) -> str:

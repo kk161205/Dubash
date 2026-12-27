@@ -10,8 +10,9 @@ from types import SimpleNamespace
 import pytest
 from test_tasks import READ, TODAY, web
 
-from dubash.assistant import Assistant, says_yes
+from dubash.assistant import Assistant
 from dubash.clock import now, to_text
+from dubash.consent import says_yes
 from dubash.finder.suppliers import Found
 
 WHOLE = {**READ, "place": "Jaipur", "user_language": "English"}
@@ -114,6 +115,43 @@ def test_a_no_orders_nothing(dubash, web, db, words):
         ("जी ना, रहने दीजिए", False),
         ("না।", False),
         ("हाँ, कर दो ना", True),
+        ("Yes, go ahead", True),
+        ("हाँ, आगे बढ़िए", True),
+        ("जी हाँ, ठीक है, कर दीजिए।", True),
+        ("OK, sounds good. Thank you!", True),
+        ("Yes please, that's fine", True),
+        ("theek hai, kar do", True),
+        ("ठीक आहे, करा", True),
+        ("ଠିକ୍ ଅଛି", True),
+        ("ਠੀਕ ਹੈ ਜੀ", True),
+        ("ಸರಿ, ಮಾಡಿ", True),
+        ("ശരി, ചെയ്യൂ", True),
+        # A visitor's words. Dubash once confirmed the deal after this.
+        ("Ok that is too expensive", None),
+        ("ok thats too much", None),
+        ("Sure sounds pricey", None),
+        ("Okay, what about the delivery", None),
+        ("Yes I said 600", None),
+        ("Sure, make it 20", None),
+        ("OK wait", None),
+        ("Yes and also a table", None),
+        ("Right", None),
+        ("Thanks", None),
+        ("good", None),
+        ("ठीक है, बहुत महंगा है", None),
+        ("हाँ महंगा है", None),
+        ("ठीक है पर दाम ज़्यादा है", None),
+        ("हाँ, कल बताती हूँ", None),
+        ("theek hai, bahut mehenga hai", None),
+        ("ঠিক আছে, খুব দামি", None),
+        ("હા, બહુ મોંઘું છે", None),
+        ("ಸರಿ, ತುಂಬಾ ದುಬಾರಿ", None),
+        ("ശരി, വില കൂടുതലാണ്", None),
+        ("ठीक आहे, खूप महाग आहे", None),
+        ("ଠିକ୍ ଅଛି, ବହୁତ ଦାମୀ", None),
+        ("ਠੀਕ ਹੈ, ਬਹੁਤ ਮਹਿੰਗਾ ਹੈ", None),
+        ("சரி, விலை அதிகம்", None),
+        ("సరే, చాలా ఖరీదు", None),
         ("Yes, but ask for less", None),
         ("OK, let me think", None),
         ("Is that okay?", None),
@@ -123,6 +161,15 @@ def test_a_no_orders_nothing(dubash, web, db, words):
 )
 def test_only_a_plain_yes_is_a_yes(words, answer):
     assert says_yes(words) is answer
+
+
+@pytest.mark.parametrize("words", ["Ok that is too expensive", "ठीक है, बहुत महंगा है"])
+def test_a_complaint_confirms_nothing(dubash, web, db, words):
+    dubash.hear("chairs")
+    wait(dubash, web)
+    dubash.hear(words)
+    assert dubash.state == "deciding"
+    assert db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0
 
 
 def test_an_unclear_answer_is_asked_again(dubash, web, db):
