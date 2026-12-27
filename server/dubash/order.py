@@ -40,9 +40,8 @@ def asked_for(needs: Needs, language: str) -> list[str]:
         lines.append(("I need a GST bill.", "मुझे जीएसटी बिल चाहिए।")[hindi])
     if needs.warranty_months:
         months = needs.warranty_months
-        lines.append(
-            (f"I need a warranty of {months} months.", f"मुझे {months} महीने की वारंटी चाहिए।")[hindi]
-        )
+        length = ("", "") if months == 1 else (f" of {months} months", f"{months} महीने की ")
+        lines.append((f"I need a warranty{length[0]}.", f"मुझे {length[1]}वारंटी चाहिए।")[hindi])
     if needs.brand:
         lines.append((f"It must be {needs.brand}.", f"{needs.brand} ही चाहिए।")[hindi])
     return lines

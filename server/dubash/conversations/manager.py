@@ -18,8 +18,10 @@ from ..db import connect, new_id, transaction
 from ..desk.approvals import approve_offer, cancel_approvals, start_confirming
 from ..desk.follow_ups import due_follow_ups, keep_promise
 from ..desk.offers import best_offers, is_real
+from ..desk.sense import Sense, judge, roughly
 from ..llm import SarvamLLM
 from ..memory import find_or_add_shop, remember
+from ..money import with_commas
 from ..reporter.report import WRITTEN_BY_CODE, gather_facts, write_report
 from ..speech import SarvamSpeech
 from ..suppliers.brain import SupplierBrain
@@ -155,9 +157,17 @@ class ConversationManager:
 
     def start_quotes(self, task_id: str, session_type: str) -> None:
         self._check_ready(session_type)
-        self._find_usual_price(task_id)
+        usual = self._find_usual_price(task_id)
         db = connect(self._settings.database_path)
         try:
+            limit, quantity = db.execute(
+                "SELECT max_price_paise, quantity FROM tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+            if judge(limit, usual, quantity) is Sense.HOPELESS:
+                raise NotPossible(
+                    f"I called nobody. This usually costs about ₹{with_commas(roughly(usual))}, so"
+                    " nobody will do it for your highest price. Name a higher one."
+                )
             with transaction(db):
                 self._move(db, task_id, ("AwaitingPlanApproval",), "Talking")
                 moment = to_text(now())

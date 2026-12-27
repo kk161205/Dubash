@@ -30,11 +30,12 @@ from .desk.approvals import ApprovalRefused
 from .desk.brief import NOBODY
 from .desk.follow_ups import next_call
 from .desk.offers import best_offers, prices_given
+from .desk.sense import Sense, judge, meant_thousands, roughly
 from .desk.terms import Needs, load_terms
 from .finder.suppliers import find_suppliers
 from .finder.web import SearchFailed
 from .languages import LANGUAGES, language_of_request
-from .money import format_rupees, with_commas
+from .money import format_rupees, rupees_to_paise, with_commas
 from .planner.plan import PlanFailed, TaskCard, make_plan
 from .reporter.report import closest_offer, in_hindi
 from .requests import (
@@ -47,6 +48,7 @@ from .requests import (
     add_shops,
     add_task,
 )
+from .suppliers.market import usual_price
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +72,9 @@ FACTS = ("name", "place", "language")
 # After this many questions about the price, Dubash asks the suppliers without one.
 MOST_PRICE_ASKS = 2
 QUEUE_SECONDS = 5
+FOR_ALL_TOGETHER = re.compile(
+    r"\b(?:total|all|together|sab|sabhi|poore|pure|kul|saare)\b|कुल|सब|पूरे|सारे|टोटल", re.IGNORECASE
+)
 A_DAY_SAID = re.compile(
     r"\b(?:today|tomorrow|tonight|morning|evening|(?:mon|tues|wednes|thurs|fri|satur|sun)day|aaj|kal"
     r"|parso\w*|subah|shaam|sham|dopahar|raat)\b|आज|कल|परसों|सुबह|शाम|दोपहर|वार को",
@@ -136,10 +141,35 @@ def _same(old: TaskCard, card: TaskCard) -> bool:
     )
 
 
-def _starting(card: TaskCard, task: NewTask) -> tuple[str, str]:
+def _about_the_limit(card: TaskCard, usual: int | None) -> tuple[str, str]:
+    """A word about a limit that is somewhat low or far too high."""
+    if not card.max_price_rupees:
+        return (
+            " You did not name a limit, so I will look for the lowest.",
+            " आपने सीमा नहीं बताई, इसलिए मैं सबसे कम दाम ढूँढूँगी।",
+        )
+    if usual is None:
+        return "", ""
+    about = with_commas(roughly(usual))
+    sense = judge(rupees_to_paise(card.max_price_rupees), usual, card.quantity or 1)
+    if sense is Sense.LOW:
+        return (
+            f" My rough guess of the usual price is ₹{about}, so it may be hard to get.",
+            f" मेरे अंदाज़े से आम दाम क़रीब ₹{about} है, इसलिए यह मुश्किल हो सकता है।",
+        )
+    if sense is Sense.HIGH:
+        return (
+            f" My rough guess of the usual price is only ₹{about}, so I will try for much less.",
+            f" मेरे अंदाज़े से आम दाम क़रीब ₹{about} ही है, इसलिए मैं काफ़ी कम की कोशिश करूँगी।",
+        )
+    return "", ""
+
+
+def _starting(card: TaskCard, task: NewTask, usual: int | None) -> tuple[str, str]:
     """What Dubash understood, so that a mistake can be put right at once."""
     repair, day = card.job == "repair", f"{task.needed_by.day} {task.needed_by:%B}"
     most, needs = card.max_price_rupees, card.needs
+    most = most and with_commas(rupees_to_paise(most))
     wanted = card.item if repair else f"{task.quantity} {card.item}"
     english = [f"{wanted}, by {day}"]
     spoken = card.item_spoken or card.item
@@ -151,14 +181,14 @@ def _starting(card: TaskCard, task: NewTask) -> tuple[str, str]:
         english.append(f"with {' and '.join(must)}")
         words = ["जीएसटी बिल"] if needs.bill else []
         if needs.warranty_months:
-            words.append(f"{needs.warranty_months} महीने की वारंटी")
+            some = needs.warranty_months == 1
+            words.append("वारंटी" if some else f"{needs.warranty_months} महीने की वारंटी")
         if needs.brand:
             words.append(f"{needs.brand} ब्रांड")
         if needs.delivery:
             words.append("डिलीवरी")
         hindi.append(f"{' और '.join(words)} के साथ")
-    free = ("", "") if most else (" You did not name a limit, so I will look for the lowest.",
-                                  " आपने सीमा नहीं बताई, इसलिए मैं सबसे कम दाम ढूँढूँगी।")  # fmt: skip
+    free = _about_the_limit(card, usual)
     return (
         f"I am on it: {', '.join(english)}.{free[0]} I will tell you when I have a result.",
         f"ठीक है, मैं काम पर लग गई हूँ: {', '.join(hindi)}।{free[1]} नतीजा मिलते ही बताऊँगी।",
@@ -215,6 +245,11 @@ class Assistant:
     # What the last question asked for.
     _lacking: list[str] = field(default_factory=list)
     _price_asks: int = 0
+    # A highest price that made no sense: the item, the limit, what is wrong with it, and what
+    # the user may have meant instead.
+    _doubted: tuple[str, str, Sense, str | None] | None = None
+    # What it usually costs, for the words at the start.
+    _usual: int | None = None
     # A question that the model asked by itself, such as "Shall I ask about the warranty?". A yes
     # after it is not a yes to the offer.
     _proposal: str | None = None
@@ -324,7 +359,7 @@ class Assistant:
         if self._said and self.state == "asking" and STOP.search(words):
             self._request(words)
             return
-        if self.state == "asking" and self._accepts(words):
+        if self.state == "asking" and (self._answers_doubt(words) or self._accepts(words)):
             return
         proposal = self._proposal
         reply = self._talk(words)
@@ -487,6 +522,7 @@ class Assistant:
         self._said, self._asked, self._shops, self._again = [], 0, None, False
         self._lacking, self._card, self._price_asks = [], None, 0
         self._proposal, self._queued = None, None
+        self._doubted, self._usual = None, None
 
     # A new request
 
@@ -537,6 +573,9 @@ class Assistant:
         card.place = card.place or old.place
         if self._missing(card):
             return False
+        if self._makes_no_sense(card):
+            self._proposal = f"Is {card.max_price_rupees} rupees really the most you will pay?"
+            return True
         self._proposal = None
         try:
             # Before the old job stops, because a refusal must not lose it.
@@ -595,6 +634,14 @@ class Assistant:
 
     def _price_from(self, words: str, card: TaskCard) -> None:
         """ "800 tak" answers the question about the price, also if the model did not see it."""
+        if self._doubted:
+            _, _, sense, _ = self._doubted
+            limit = rupees_to_paise(self._doubted[1])
+            if sense is Sense.LOOKS_LIKE_TOTAL and FOR_ALL_TOGETHER.search(words):
+                card.max_price_rupees = format_rupees(limit // (card.quantity or 1))
+                return
+            if prices_given(words) or NO_IDEA.search(words):
+                card.max_price_rupees = None  # The new words count, and not the old limit.
         if card.max_price_rupees is not None or not {"price", "job price"} & set(self._lacking):
             return
         prices = {
@@ -631,8 +678,92 @@ class Assistant:
             self._reply(reply)
         elif missing:
             self._ask(missing, card)
+        elif self._makes_no_sense(card):
+            self._said.append("Dubash asked: what is the most that you will really pay")
+            self._lacking = ["job price" if card.job == "repair" else "price"]
+            self.state = "asking"
         else:
             self._start(card, about.get("name"))
+
+    def _makes_no_sense(self, card: TaskCard) -> bool:
+        """Asks about a highest price that nobody would sell for, before anybody is called."""
+        self._usual = None
+        limit = rupees_to_paise(card.max_price_rupees) if card.max_price_rupees else None
+        if not limit:
+            return False
+        repair, count = card.job == "repair", card.quantity or 1
+        try:
+            usual = usual_price(
+                self.llm, card.job, card.item, count, card.shareable_facts, india_today()
+            )
+        except Exception as problem:
+            # Not knowing the price is no reason to refuse.
+            logger.warning("No usual price to compare with: %s", type(problem).__name__)
+            return False
+        self._usual = usual
+        sense = judge(limit, usual, count)
+        before, self._doubted = self._doubted, None
+        if sense not in (Sense.HOPELESS, Sense.VERY_LOW, Sense.LOOKS_LIKE_TOTAL):
+            return False
+        same = before is not None and before[:2] == (card.item, card.max_price_rupees)
+        if same and sense is not Sense.HOPELESS:
+            return False  # They were asked, and they meant it.
+        meant = meant_thousands(limit, usual) if sense is Sense.HOPELESS else None
+        meant_words = format_rupees(meant) if meant else None
+        self._doubted = (card.item, card.max_price_rupees, sense, meant_words)
+        most, about = with_commas(limit), with_commas(roughly(usual))
+        spoken = card.item_spoken or card.item
+        if sense is Sense.LOOKS_LIKE_TOTAL:
+            self._say(
+                f"Is ₹{most} for one, or for all {count} together? One usually costs about"
+                f" ₹{about}, as a rough guess.",
+                f"₹{most} एक के लिए है, या सब {count} के लिए? मेरे अंदाज़े से एक का दाम आम तौर पर"
+                f" क़रीब ₹{about} होता है।",
+            )
+        elif sense is Sense.VERY_LOW:
+            self._say(
+                f"₹{most} is very low. My rough guess for {card.item} is about ₹{about}"
+                f"{'' if repair else ' each'}. Shall I try anyway, or would you pay more?",
+                f"₹{most} बहुत कम है। मेरे अंदाज़े से {spoken} का दाम क़रीब ₹{about} होता है। क्या मैं"
+                " फिर भी कोशिश करूँ, या आप कुछ ज़्यादा दे सकते हैं?",
+            )
+        elif meant_words:
+            self._say(
+                f"I called nobody yet. ₹{most} cannot buy {card.item}, which I guess costs about"
+                f" ₹{about}. Did you mean ₹{with_commas(meant)}?",
+                f"मैंने अभी किसी को कॉल नहीं किया। ₹{most} में {spoken} नहीं मिलेगा, मेरे अंदाज़े से दाम"
+                f" क़रीब ₹{about} है। क्या आपका मतलब ₹{with_commas(meant)} था?",
+            )
+        else:
+            other = (
+                ("", "")
+                if repair
+                else (
+                    " I can also look for a used or a cheaper one.",
+                    " मैं पुराना या कोई सस्ता भी ढूँढ सकती हूँ।",
+                )  # fmt: skip
+            )
+            self._say(
+                f"I called nobody, because nobody will do it for ₹{most}. My rough guess for"
+                f" {card.item} is about ₹{about}. What is the most you would really pay?{other[0]}",
+                f"मैंने किसी को कॉल नहीं किया, क्योंकि ₹{most} में यह नहीं हो सकता। मेरे अंदाज़े से"
+                f" {spoken} का दाम क़रीब ₹{about} है। आप असल में ज़्यादा से ज़्यादा कितना देंगे?{other[1]}",
+            )
+        return True
+
+    def _answers_doubt(self, words: str) -> bool:
+        """A yes to "did you mean 70,000?" or to "shall I try anyway?"."""
+        if not self._doubted or not self._card or self.task or not says_yes(words):
+            return False
+        _, _, sense, meant = self._doubted
+        if sense is Sense.LOOKS_LIKE_TOTAL:
+            return False
+        card = self._card
+        if meant:
+            card = card.model_copy(update={"max_price_rupees": meant})
+        self._said.append(f"User: {words}" + (f", at most {meant} rupees" if meant else ""))
+        self._go_on(card, None)
+        return True
 
     def _missing(self, card: TaskCard) -> list[str]:
         missing = []
@@ -733,7 +864,7 @@ class Assistant:
                 " मैं काम पर लग गई हूँ।",
             )
             return
-        self._say(*_starting(card, task))
+        self._say(*_starting(card, task, self._usual))
 
     def _find(self, task: str, card: TaskCard) -> None:
         """Real shops, for the user to see. A failure must not stop the bargaining."""

@@ -22,6 +22,16 @@ NOT_A_PRICE = re.compile(
     r"|तारीख|तारीख़|जनवरी|फ़रवरी|फरवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर)",
     re.IGNORECASE,
 )
+# "Call me on 98765" and "the 2024 model".
+CONTACT_AFTER = re.compile(
+    r"\s*(?:pe|par|pr|on|पर|पे)\s+(?:call|phone|fone|whatsapp|msg|message|कॉल|फ़ोन|फोन|मैसेज)",
+    re.IGNORECASE,
+)
+NAME_BEFORE = re.compile(
+    r"(?:\b(?:model|year|since|number|no\.?|code|pin|mobile|call|phone|size)|मॉडल|नंबर|साल|फ़ोन|फोन)"
+    r"\s*(?:no\.?|number)?\s*:?\s*$",
+    re.IGNORECASE,
+)
 # A day such as "4 tak" or "by 29".
 DAY_BEFORE = re.compile(
     r"(?:\b(?:by|till|until|before|on|january|december|jan|dec)|जनवरी|दिसंबर)\s*$", re.IGNORECASE
@@ -104,6 +114,8 @@ def with_rupees(words: str, quantity: int = 1) -> str:
 def _looks_like_price(text: str, found: re.Match[str], quantity: int) -> bool:
     value = float(found[0].replace(",", ""))
     if value > 10_000_000 or not value or NOT_A_PRICE.match(text, found.end()):
+        return False
+    if CONTACT_AFTER.match(text, found.end()) or NAME_BEFORE.search(text[: found.start()]):
         return False
     if value <= 31 and (
         DAY_BEFORE.search(text[: found.start()]) or DAY_AFTER.match(text, found.end())
