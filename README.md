@@ -1,8 +1,8 @@
 # Dubash
 
-**Say what you need. Dubash finds the suppliers, bargains with them, and brings the decision back to you.**
+**Say what you need. Dubash plans the order, finds suppliers, bargains, compares the offers, and brings one decision back to you.**
 
-Dubash is a multilingual AI assistant for buying things and getting things repaired. You tell it what you need, where, by when and for how much, in any of 11 Indian languages. It looks for suppliers on the web, talks to several at once in Hindi and English, uses one real offer to improve another, and reports back in your language. It agrees to nothing until you say yes.
+Dubash is a multilingual AI procurement agent, for buying things and getting things repaired. You tell it what you need, where, by when and for how much, in any of 11 Indian languages. It looks for suppliers on the web, talks to several at once in Hindi and English, uses one real offer to improve another, and reports back in your language. It agrees to nothing until you say yes.
 
 The name comes from *do bhasha*: two languages.
 

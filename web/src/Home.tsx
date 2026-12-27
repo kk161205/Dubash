@@ -29,19 +29,36 @@ const FASTER = 7;
 const END = 67;
 
 const STEPS = [
-  ["You say it", "Speak, type, or show a photo of an old bill.", "Saaras, Document AI"],
-  ["Dubash looks", "It plans the job and finds real shops near you.", "Sarvam 105B, Tavily"],
   [
-    "It bargains",
-    "It asks several suppliers at once, and uses one offer to improve another.",
+    "Plan",
+    "Your words, or an old bill, become an order: what, how many, where, by when.",
+    "Saaras, Document AI, Sarvam 105B",
+  ],
+  [
+    "Search",
+    "It finds real shops near you on the web, with a phone number and its source.",
+    "Tavily, Sarvam 105B",
+  ],
+  [
+    "Bargain",
+    "It uses one offer to improve another. For now, AIs play the suppliers.",
     "Sarvam 105B",
   ],
   [
-    "Rules check it",
-    "Ordinary code checks each price. The AI that bargains never learns your limit.",
+    "Compare",
+    "Ordinary code checks price, quantity and date, and picks the best offer.",
     "Our own code",
   ],
-  ["You decide", "Nothing is agreed until you say yes to one exact offer.", "Bulbul, Translate"],
+  [
+    "Decide",
+    "You get the result in your language, and answer yes or no.",
+    "Sarvam Translate, Bulbul",
+  ],
+  [
+    "Confirm",
+    "It repeats the terms to the supplier. If one has changed, it asks you again.",
+    "Sarvam 105B, our own code",
+  ],
 ];
 
 const INSTALL = [
@@ -64,11 +81,11 @@ export function Home({ open }: { open: (page: string) => void }) {
   return (
     <>
       <section className="hero">
-        <h1>Say what you need. Dubash does the bargaining.</h1>
+        <h1>Say what you need. Dubash does the buying work.</h1>
         <div>
           <p>
-            Ask in any of 11 Indian languages. Dubash talks to several suppliers at once and brings
-            you the best offer. You say yes or no.
+            Dubash is an AI procurement agent. It plans the order, finds shops, bargains and compares
+            the offers. You make one decision, in any of 11 Indian languages.
           </p>
           <button className="main" onClick={() => open("agent")}>
             Open Dubash <Icon name="next" />
@@ -78,7 +95,7 @@ export function Home({ open }: { open: (page: string) => void }) {
       <Replay />
 
       <section className="part" id="how">
-        <h2>How it works</h2>
+        <h2>From a need to a confirmed order</h2>
         <ol className="steps">
           {STEPS.map(([title, words, tool]) => (
             <li key={title}>
@@ -154,6 +171,14 @@ function Replay() {
           <div>
             <JobCard
               title="50 plastic chairs, at most ₹700 each"
+              stages={[
+                second < 3 ? "now" : "done",
+                second < 3 ? "next" : second < 15 ? "now" : "done",
+                second < 3 ? "next" : second < 66 ? "now" : "done",
+                second < 66 ? "next" : over ? "done" : "now",
+                over ? "now" : "next",
+                "next",
+              ]}
               shops={second < 15 ? label.looking : label.many.replace("#", "4")}
               rows={rows}
               limit={70000}

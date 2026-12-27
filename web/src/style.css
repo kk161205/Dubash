@@ -219,6 +219,9 @@ button:disabled {
 .screen > header button {
   flex: none;
 }
+.screen .job .line {
+  padding-block: 0.4rem;
+}
 .result {
   display: grid;
   gap: 1rem;
@@ -227,15 +230,15 @@ button:disabled {
   visibility: hidden;
 }
 .part {
-  padding-block: clamp(2.5rem, 4.5vw, 4rem);
+  padding-block: clamp(2rem, 3.5vw, 3rem);
 }
 .steps {
   list-style: none;
-  margin: 1.75rem 0 0;
+  margin: 1.4rem 0 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 1.5rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.5rem 2.5rem;
 }
 .steps li {
   border-top: 2px solid var(--ink);
