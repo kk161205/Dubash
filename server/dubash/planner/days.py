@@ -136,6 +136,31 @@ DATES = [
 ]
 
 
+RELATIVE = [
+    (2, r"\bday after tomorrow\b|\bparso\w*\b|परसों|परवा|পরশু"),
+    (
+        1,
+        r"\b(?:tomorrow|tmrw|tmr|kal)\b|(?<![\u0900-\u0963])कल(?![\u0900-\u0963])"
+        r"|उद्या|আগামীকাল|কাল(?![\u0980-\u09ff])"
+        r"|நாளை|రేపు|ನಾಳೆ|നാളെ|આવતીકાલે|કાલે|ਕੱਲ੍ਹ|ਭਲਕੇ|ଆସନ୍ତାକାଲି",
+    ),
+    (
+        0,
+        r"\b(?:today|tonight|aaj)\b|(?<![\u0900-\u0963])आज(?![\u0900-\u0963])"
+        r"|আজ|இன்று|ఈరోజు|ಇಂದು|ഇന്ന്|આજે|ਅੱਜ",
+    ),
+]
+
+
+def day_relative(words: str, today: date) -> date | None:
+    """ "Tomorrow", if no other day is named."""
+    words = unicodedata.normalize("NFC", words)
+    for days, names in RELATIVE:
+        if re.search(names, words, re.IGNORECASE):
+            return today + timedelta(days=days)
+    return None
+
+
 def day_named(words: str, today: date) -> date | None:
     """The date in "by 5 January", if the request names one date and no other."""
     words = unicodedata.normalize("NFC", words)

@@ -3,6 +3,7 @@
 # ruff: noqa: F401, F811 (`web` and `dubash` are fixtures)
 
 import json
+from datetime import date
 
 import pytest
 from test_assistant import WHOLE, dubash, wait
@@ -11,8 +12,9 @@ from test_tasks import CARD, web
 
 from dubash.assistant import one_of
 from dubash.chat import claims_work
+from dubash.desk.offers import prices_given
 from dubash.desk.sense import Sense, judge, meant_thousands, roughly
-from dubash.planner.plan import mentions_price
+from dubash.planner.plan import make_plan, mentions_price
 from dubash.suppliers.market import Estimate, PriceUnknown
 
 
@@ -60,6 +62,14 @@ def phones(dubash, web):
 
     web.llm.answer = answer
     return dubash
+
+
+class Fixed:
+    def __init__(self, card):
+        self.card = card
+
+    def answer(self, messages, **options):
+        return json.dumps(self.card)
 
 
 def nobody_was_called(db):
@@ -207,6 +217,7 @@ def test_a_total_is_shared_out(dubash, web, db, read):
     [
         "Buy me an iPhone in Jaipur for 10 rupees",
         "I want an iPhone 16 for 10 rupees",
+        "can you get me an iphone for ten rupees?",
         "Get me one iPhone, max ₹10",
         "an iPhone please, my budget is 10",
         "mujhe ek iPhone 16 chahiye 10 rupaye mein",
@@ -249,3 +260,27 @@ def test_nobody_was_called_so_nothing_was_compared():
     assert claims_work("I compared AI suppliers and the best I can do is that price.")
     assert claims_work("मैंने सप्लायरों से बात की।")
     assert not claims_work("I have not called anybody yet. Shall I find the best price?")
+
+
+def test_a_clear_request_starts_whatever_the_model_calls_it(phones, web):
+    """From a live try: "max 5000" for a gold coin got only polite words."""
+    phones.plans = [{**PHONE, "max_price_rupees": 75000}]
+    reply_with(web, says("Understood. I will move only when you say so.", "talk"))
+    phones.hear("Need an iPhone in Jaipur by next Friday, max 75000")
+    assert phones.state == "working"
+    wait(phones, web)
+
+
+def test_words_that_the_model_loses():
+    llm = Fixed({**PHONE, "item": "table", "quantity": 10, "needed_by": None})
+    card = make_plan(llm, "আমার কাল ১০টা টেবিল ফ্যান লাগবে", date(2026, 12, 28))
+    assert card.item == "table fan" and card.needed_by == date(2026, 12, 29)
+    llm = Fixed({**PHONE, "needed_by": "2027-01-04"})
+    card = make_plan(llm, "a second hand iPhone by tomorrow", date(2026, 12, 28))
+    assert card.item == "used iPhone" and card.needed_by == date(2026, 12, 29)
+
+
+def test_ten_rupees_in_words():
+    assert prices_given("an iphone for ten rupees") == {1000}
+    assert prices_given("मुझे दस रुपये में फ़ोन चाहिए") == {1000}
+    assert prices_given("six hundred ten rupees") == {61000}

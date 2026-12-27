@@ -12,7 +12,7 @@ from ..desk.prices import how_many
 from ..desk.terms import Needs
 from ..languages import LANGUAGES, UserLanguage, language_of_request
 from ..money import format_rupees, rupees_to_paise
-from .days import day_named, day_within, weekday_named
+from .days import day_named, day_relative, day_within, weekday_named
 
 PROMPT = """Read a request for a chore and return its details as JSON.
 Today is {today}. The request may be in any Indian language, in English, or mixed.
@@ -189,6 +189,24 @@ def mentions_price(text: str, paise: int | None) -> bool:
     return paise is not None and paise in {rupees_to_paise(number) for number in numbers}
 
 
+FAN = re.compile(r"\bfan\b|फ़ैन|फैन|पंखा|फॅन|ফ্যান|পাখা|ફેન|ఫ్యాన్|ஃபேன்|ಫ್ಯಾನ್|ഫാൻ|ਫੈਨ|ଫ୍ୟାନ୍", re.IGNORECASE)
+USED = re.compile(
+    r"\b(?:used|second[- ]?hand|pre[- ]?owned|refurbished|purana|purani)\b|पुराना|पुरानी|सेकंड हैंड",
+    re.IGNORECASE,
+)
+
+
+def _whole_item(item: str | None, words: str, job: Kind) -> str | None:
+    """The model sometimes loses the word that matters most."""
+    if not item or job == "repair":
+        return item
+    if FAN.search(words) and item.lower().strip() in ("table", "tables", "ceiling", "wall"):
+        item = item.strip().removesuffix("s") + " fan"
+    if USED.search(words) and not re.search(r"\bused\b|second|owned|refurbished|old", item, re.I):
+        item = f"used {item}"
+    return item
+
+
 def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> TaskCard:
     """`paper` means that the words were printed on a bill or a quote, not said by the user."""
     prompt = PAPER_PROMPT if paper else PROMPT
@@ -214,9 +232,14 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         paise = amounts.pop() if len(amounts) == 1 else None
     # In December the model may take "5 January" for the one that is already over.
     guess = read.needed_by if read.needed_by and read.needed_by >= today else None
+    named = day_named(words, today) or weekday_named(words, today)
     needed_by = (
-        day_within(words, today) or guess or day_named(words, today) or weekday_named(words, today)
+        day_within(words, today)
+        or (None if named else day_relative(words, today))
+        or guess
+        or named
     )
+    read.item = _whole_item(read.item, words, read.job)
     if paper:
         needed_by = None
         if not mentions_price(words, paise):

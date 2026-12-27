@@ -171,10 +171,25 @@ def _short(found: re.Match[str]) -> str:
     return f"{value:.0f}"
 
 
+FEW_RUPEES = re.compile(
+    r"([^\W\d_](?:[^\W\d_]|[\u0900-\u0963])*)\s+(?=(?:rupees?|rupaye|rupay|rs)\b|रुपये|रुपए|रुपया)",
+    re.IGNORECASE,
+)
+
+
+def _few(found: re.Match[str]) -> str:
+    """ "Ten rupees" is an amount, although it is small. The end of a longer number is not."""
+    before = found.string[: found.start()].split()
+    value = {**ENGLISH, **UNITS, **TENS}.get(_plain(found[1]))
+    if value is None or value >= 100 or (before and _plain(before[-1]) in {*KNOWN, "and"}):
+        return found[0]
+    return f"{value} "
+
+
 def with_digits(text: str) -> str:
     """Write amounts of 100 or more in digits. Anything unclear stays as it was."""
     text = re.sub(r"(?<![\d-])(\d)-(\d)-(\d)(?![\d-])", r"\1\2\3", text.translate(INDIAN_DIGITS))
-    text = JOINED.sub(r"\1 ", text)
+    text = FEW_RUPEES.sub(_few, JOINED.sub(r"\1 ", text))
     text = SHORT_FORM.sub(_short, TYPED_HUNDRED.sub(r"\1 sau", text))
     out: list[str] = []
     run: list[str] = []

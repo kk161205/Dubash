@@ -46,12 +46,14 @@ FOR_ALL = {"find": 30}
 EVERYONE = "everyone"
 # People who share an internet connection count together, but get more room.
 SAME_ADDRESS = 4
-MAX_VISITORS = 30
+MAX_VISITORS = 120
 # Each job holds four talks. Sarvam limits requests by the minute, and more would slow all down.
 MAX_TASKS_AT_ONCE = 5
 FORGET_AFTER_SECONDS = 2 * 60 * 60
 # When every place is taken, somebody who left a while ago makes room.
-MAKE_ROOM_AFTER_SECONDS = 15 * 60
+MAKE_ROOM_AFTER_SECONDS = 2 * 60
+# Somebody who only opened the page, such as a link preview, makes room first.
+ONLY_LOOKED_SECONDS = 20
 
 
 @dataclass
@@ -60,6 +62,7 @@ class Visitor:
     manager: ConversationManager
     assistant: Assistant
     seen: float = field(default_factory=time.monotonic)
+    asked: bool = False
 
 
 class Visitors:
@@ -90,6 +93,8 @@ class Visitors:
             if visitor is None:
                 self._forget(FORGET_AFTER_SECONDS)
                 if len(self._visitors) >= MAX_VISITORS:
+                    self._forget(ONLY_LOOKED_SECONDS, only_lookers=True)
+                if len(self._visitors) >= MAX_VISITORS:
                     self._forget(MAKE_ROOM_AFTER_SECONDS)
                 if len(self._visitors) >= MAX_VISITORS:
                     raise HTTPException(503, "Many people are trying Dubash. Come back soon.")
@@ -116,8 +121,10 @@ class Visitors:
         with self._lock:
             self._forget(FORGET_AFTER_SECONDS)
 
-    def _forget(self, quiet_seconds: float) -> None:
+    def _forget(self, quiet_seconds: float, only_lookers: bool = False) -> None:
         for name, visitor in list(self._visitors.items()):
+            if only_lookers and visitor.asked:
+                continue
             if self._clock() - visitor.seen > quiet_seconds and not visitor.manager.busy:
                 visitor.manager.close()
                 shutil.rmtree(visitor.settings.data_path, ignore_errors=True)
@@ -127,6 +134,8 @@ class Visitors:
         """Refuse politely when a visitor has used up a day's share."""
         today = india_today().isoformat()
         with self._lock:
+            if name in self._visitors:
+                self._visitors[name].asked = True
             if what in ("talk", "deal"):
                 # A visitor's own job, which may still be stopping, never blocks a change to it.
                 running = sum(

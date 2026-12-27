@@ -82,6 +82,17 @@ IN_TOTAL = re.compile(
     r"|कुल|टोटल|सब मिला",
     re.IGNORECASE,
 )
+WANTS = re.compile(
+    r"\b(?:i |we )?(?:need|want|buy|order|get me|find me|looking for|repair|fix|require)\b"
+    r"|\b(?:chahiye|chaahiye|chahie|mangwa\w*|kharid\w*|theek kar\w*|dila do)\b"
+    r"|चाहिए|चाहिये|मँगवा|मंगवा|ख़रीद|खरीद|ठीक कर|मरम्मत|दिला द|हवा आहे|हवी|हवे|पाहिजे|লাগবে|চাই|দরকার"
+    r"|வேண்டும்|కావాలి|ಬೇಕು|വേണം|જોઈએ|ਚਾਹੀਦ|ଦରକାର",
+    re.IGNORECASE,
+)
+HOW_MUCH = re.compile(
+    r"\b(?:how much|what (?:is|does|would|will)|how do|why|kitne ka|kitna)\b|कितने का|कितना|क्यों",
+    re.IGNORECASE,
+)
 NAMED_LIMIT = re.compile(
     r"(?:\b(?:budget|max(?:imum)?|at most|limit|up ?to|not more than)\b|बजट|ज़्यादा से ज़्यादा|अधिकतम)"
     r"\s*(?:is|of|hai|है)?\s*(?:₹|rs\.?)?\s*((?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d+)?)(?![\d%])",
@@ -399,6 +410,8 @@ class Assistant:
             return
         proposal = self._proposal
         reply = self._talk(words)
+        if reply and reply.kind == "talk" and self._is_a_request(words, reply):
+            reply = None
         if reply and reply.kind == "talk" and not self._answers(words, reply):
             self._reply(reply)
             if not reply.reply.endswith("?"):
@@ -413,6 +426,13 @@ class Assistant:
                 self._said.append(f"The user means this earlier job: {job_in_words(job, True)}")
                 self._again = True
         self._request(words, reply)
+
+    def _is_a_request(self, words: str, reply: Reply) -> bool:
+        """ "I need a gold coin, max 5000" is a job, whatever the model calls it."""
+        if self.state not in ("idle", "done") or reply.goodbye or HOW_MUCH.search(words):
+            return False
+        limit = prices_given(words.replace("?", " ")) or NAMED_LIMIT.search(with_digits(words))
+        return bool(limit and WANTS.search(words))
 
     def _answers(self, words: str, reply: Reply) -> bool:
         """ "Kal subah" and "800" answer an open question, whatever the model calls them."""
@@ -694,7 +714,8 @@ class Assistant:
         """The model leaves out a price that makes no sense, and the user hears no reason."""
         if card.max_price_rupees or self._doubted or IN_TOTAL.search(words):
             return
-        prices = prices_given(words)
+        # "Can you get me one for ten rupees?" names a limit too.
+        prices = prices_given(words.replace("?", " "))
         if named := NAMED_LIMIT.search(with_digits(words)):
             prices = {rupees_to_paise(named[1])}
         one = card.job == "repair" or card.quantity == 1 or named or FOR_EACH.search(words)
