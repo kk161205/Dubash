@@ -92,7 +92,9 @@ export function Agent({ app = false, publicDemo, home, open }: Props) {
         </button>
         {!!chat.length && (
           <button className={app ? "bare" : ""} onClick={dubash.startOver} disabled={thinking}>
-            New <span className="wide">conversation</span>
+            <span>
+              New <span className="wide">conversation</span>
+            </span>
           </button>
         )}
         {window.pywebview && (
@@ -116,7 +118,7 @@ export function Agent({ app = false, publicDemo, home, open }: Props) {
               now={now}
               listening={listening}
               answer={answer}
-              bill={(file) => dubash.useBill(file, label.fromBill)}
+              bill={(file) => dubash.useBill(file, label)}
             />
           )}
           {chat.map((line, index) =>
@@ -188,7 +190,7 @@ export function Agent({ app = false, publicDemo, home, open }: Props) {
           <div className="box">
             <BillButton
               name="Use a photo of an old bill"
-              use={(file) => dubash.useBill(file, label.fromBill)}
+              use={(file) => dubash.useBill(file, label)}
               disabled={thinking}
             />
             <textarea

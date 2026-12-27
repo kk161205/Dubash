@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call, read, type Job, type Plan } from "./api";
+import type { Labels } from "./labels";
 
 type Step = { who: string; state: string; price_paise: number | null };
 /** The offer that waits for a yes or no. */
@@ -288,7 +289,7 @@ export function useDubash(app: boolean, busy: boolean) {
     send(() => read("/assistant/new", {}));
   };
   /** An old bill becomes a request for the same thing for less. */
-  const useBill = (file: File, words: string) => {
+  const useBill = (file: File, label: Labels) => {
     quiet();
     spokeLast.current = false;
     setSent(file.name);
@@ -298,9 +299,13 @@ export function useDubash(app: boolean, busy: boolean) {
       const plan = await read<Plan>("/document", form);
       const parts = [
         plan.job === "buy" && plan.quantity ? `${plan.quantity} ${plan.item}` : plan.item,
-        plan.max_price_rupees && `₹${plan.max_price_rupees}`,
+        plan.max_price_rupees &&
+          (plan.job === "buy" ? label.most : label.mostInAll).replace(
+            "#",
+            `₹${plan.max_price_rupees}`,
+          ),
       ];
-      const text = `${words}: ${parts.filter(Boolean).join(", ")}`;
+      const text = `${label.fromBill}: ${parts.filter(Boolean).join(", ")}`;
       setSent(text);
       return read<Now>("/assistant/say", { text });
     });
