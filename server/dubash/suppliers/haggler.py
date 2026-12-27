@@ -16,6 +16,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..money import format_rupees
+from ..numbers import in_english_words, in_hindi_words
 from .brain import SupplierReply
 from .cards import Behaviour
 
@@ -249,9 +250,19 @@ class HagglerBrain:
         self.prices_said.append(self.price)
         self._gave_price = True
         if self.who.price_form == "total" and self.job.quantity > 1:
-            whole = format_rupees(self.price * self.job.quantity * 100)
-            return f"₹{whole}" + (" for all of them" if language == "English" else " पूरे के")
-        return f"₹{format_rupees(self.price * 100)}"
+            whole = self.price * self.job.quantity
+            return self._spoken(whole, language) + (
+                " for all of them" if language == "English" else " पूरे के"
+            )
+        return self._spoken(self.price, language)
+
+    def _spoken(self, amount: int, language: str) -> str:
+        """People say "760", "seven sixty" or "साढ़े सात सौ". Hardly anybody says "rupees"."""
+        words = in_english_words if language == "English" else in_hindi_words
+        form = self._dice.random()
+        if form < 0.45:
+            return str(amount)
+        return words(amount) if form < 0.85 else f"₹{format_rupees(amount * 100)}"
 
     # What Dubash did
 

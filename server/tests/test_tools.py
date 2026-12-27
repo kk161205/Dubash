@@ -76,7 +76,9 @@ def test_unknown_or_finished_conversation(api, new_talk):
     ],
 )
 def test_unclear_values_are_asked_again(api, new_talk, values, asks_for):
-    last = {"original_words": "यह आख़िरी दाम है।", "final": True}
+    last = {"original_words": "₹720, यह आख़िरी दाम है।", "final": True}
+    if "price_rupees" in values:
+        last["original_words"] = "यह आख़िरी दाम है।"
     body = offer_body(new_talk("Supplier 1"), **last, **values)
     reply = api.post("/tools/record_offer", json=body)
     assert reply.json()["move"] == "ASK_MISSING"
@@ -182,7 +184,7 @@ def test_the_transcript_gives_the_real_words(transcript):
 
 def test_the_transcript_wins_over_the_agents_memory(api, db, new_talk):
     talk = new_talk("Shop")
-    last = {"original_words": "1 January तक, यह आख़िरी दाम है।", "final": True}
+    last = {"original_words": "₹720, 1 January तक, यह आख़िरी दाम है।", "final": True}
     api.post("/tools/record_offer", json=offer_body(talk, **last))
     body = offer_body(talk, confirmed=True, transcript="Bot: 720?\nUser: It is 720 rupees.")
     assert api.post("/tools/record_offer", json=body).json()["move"] == "REPEAT_BACK"

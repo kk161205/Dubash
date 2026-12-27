@@ -55,7 +55,7 @@ def needs(db, task):
     return need
 
 
-ASKED = {"final": False, "original_words": "1 January तक"}
+ASKED = {"final": False, "original_words": "जी हाँ, 1 January तक"}
 SETTLED = {"gst": "included", "delivery": "included"}
 
 

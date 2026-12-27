@@ -31,6 +31,21 @@ WRONG_NUMBER = (
 )
 
 
+ACTS_HUMAN = (
+    "(Nobody heard that. You are an AI, not a person or a buyer. You have not eaten and have no"
+    " family. Say it again in the same language, and say kindly that you are an AI.)"
+)
+# "मैं बायर हूँ" or "I am single". An AI must never let anybody think that it is a person.
+HUMAN_CLAIM = re.compile(
+    r"\bI(?:'m| am) (?:(?:not )?(?:single|married|hungry)|a (?:serious )?buyer|a person|human)\b"
+    r"|\bI (?:have |'ve )?(?:eaten|had (?:my )?(?:lunch|dinner|breakfast))\b"
+    r"|(?:खाना|नाश्ता|लंच) (?:हो गया|हो चुका|खा लिया|खा चुकी)"
+    r"|(?:मेरी )?शादी (?:नहीं )?(?:हुई|हो गई|हो चुकी)|मैं (?:अभी )?(?:अकेली|शादीशुदा|कुँवारी)"
+    r"|(?:buyer|खरीदार|ख़रीदार|बायर|ग्राहक|इंसान) (?:ही )?हूँ",
+    re.IGNORECASE,
+)
+
+
 def big_numbers(text: str) -> set[str]:
     """Numbers of 100 or more, without commas. Prices are among them."""
     plain = re.sub(r"(?<=\d),(?=\d)", "", with_digits(text))
@@ -144,14 +159,17 @@ class TextSession:
             )
             if message.content and not message.tool_calls and not corrected:
                 known = big_numbers(" ".join(str(one.get("content")) for one in self._messages))
-                if wrong := big_numbers(message.content) - known:
+                wrong = big_numbers(message.content) - known
+                if wrong or HUMAN_CLAIM.search(message.content):
                     # The model misheard a price, such as 270 for 260. It must not be said.
                     corrected, wrong_at = True, len(self._messages)
                     self._messages.append({"role": "assistant", "content": message.content})
                     self._messages.append(
                         {
                             "role": "user",
-                            "content": WRONG_NUMBER.format(numbers=", ".join(sorted(wrong))),
+                            "content": WRONG_NUMBER.format(numbers=", ".join(sorted(wrong)))
+                            if wrong
+                            else ACTS_HUMAN,
                         }
                     )
                     continue

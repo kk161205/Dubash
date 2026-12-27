@@ -1,4 +1,4 @@
-"""Reads prices that were said in words, such as "साढ़े छह सौ" or "six hundred and fifty"."""
+"""Reads prices that were said in words, such as "साढ़े छह सौ", "saade chhe sau" or "six fifty"."""
 
 import re
 
@@ -16,6 +16,25 @@ fifteen sixteen seventeen eighteen nineteen"""
 _TENS = "twenty thirty forty fifty sixty seventy eighty ninety"
 
 
+# The same words the way people type them. Those that are also English, such as "do" and "so",
+# count only in a run with "sau" or "hazaar".
+_TYPED = """ek|do|teen,tin|char,chaar|paanch,panch|chhe,chhah,chheh,che,chah|saat,sat|aath,aat|nau
+|das|gyarah,gyara|barah,bara,baarah|terah,tera|chaudah|pandrah,pandra|solah,sola|satrah|atharah,athara
+|unnis|bees,bis|ikkis|bais,baais|teis|chaubis|pachis,pachchis|chabbis|sattais|atthais|untis|tees,tis
+|ikattis|battis|taintis|chauntis|paintis|chhattis|saintis|adtis|untalis|chalis,chaalis,chalees
+|iktalis|bayalis|taintalis|chawalis|paintalis,paintalees|chhiyalis|saintalis|adtalis|unchas
+|pachas,pachaas|ikyavan|bavan|tirpan|chauvan|pachpan|chhappan|sattavan|atthavan|unsath|saath,sath
+|iksath|basath|tirsath|chausath|painsath|chhiyasath|sadsath|adsath|unhattar|sattar|ikhattar|bahattar
+|tihattar|chauhattar|pachhattar,pichhattar|chhihattar|sathattar|athhattar|unasi|assi|ikyasi|bayasi
+|tirasi|chaurasi|pachasi|chhiyasi|sattasi|atthasi|navasi|nabbe|ikyanve|banve|tiranve|chauranve
+|pachanve|chhiyanve|sattanve|atthanve|ninyanve"""
+# Marathi joins the number and the hundred: "sahashe" is 600.
+_HUNDREDS = """shambhar,शंभर,एकशे,ekshe|दोनशे,donshe|तीनशे,teenshe,tinshe|चारशे,charshe
+|पाचशे,पाचशें,pachshe,paachshe|सहाशे,sahashe,sahshe|सातशे,satshe,saatshe|आठशे,athshe,aathshe
+|नऊशे,naushe,nausheh"""
+_MARATHI = "पन्नास:50 चाळीस:40 साठ:60 ऐंशी:80 नव्वद:90 वीस:20 pannas:50 annas:50 aishi:80 navvad:90"
+
+
 def _plain(word: str) -> str:
     """One spelling for letters that can be written in two ways."""
     return word.replace("ढ़", "ढ़").replace("ड़", "ड़").replace("ज़", "ज़").lower()
@@ -27,22 +46,61 @@ UNITS = {
     for word in words.split(",")
 }
 UNITS |= {word: value for value, word in enumerate(_ENGLISH.split(), 1)}
+TYPED = {
+    word.strip(): value
+    for value, words in enumerate(_TYPED.split("|"), 1)
+    for word in words.split(",")
+}
+UNITS = TYPED | UNITS
+UNITS |= {_plain(word): int(value) for word, value in (one.split(":") for one in _MARATHI.split())}
+HUNDREDS = {
+    _plain(word.strip()): value * 100
+    for value, words in enumerate(_HUNDREDS.split("|"), 1)
+    for word in words.split(",")
+}
 TENS = {word: value * 10 for value, word in enumerate(_TENS.split(), 2)}
 SCALES = {_plain("सौ"): 100, "hundred": 100, "thousand": 1000}
+SCALES |= {"sau": 100, "hazaar": 1000, "hazar": 1000, "hajar": 1000, "hajaar": 1000}
 SCALES |= {_plain(word): 1000 for word in ("हज़ार", "हजार")}
 # These change the scale that follows: साढ़े छह सौ is 650, and डेढ़ सौ is 150.
 PARTS = {_plain("साढ़े"): 0.5, _plain("सवा"): 0.25, _plain("पौने"): -0.25}
+PARTS |= {"saadhe": 0.5, "sadhe": 0.5, "saade": 0.5, "sade": 0.5, "saarhe": 0.5, "sarhe": 0.5}
+PARTS |= {"sava": 0.25, "sawa": 0.25, "paune": -0.25, "pone": -0.25}
 WHOLE = {_plain("डेढ़"): 1.5, _plain("ढाई"): 2.5}
+WHOLE |= {"dedh": 1.5, "derh": 1.5, "dhai": 2.5, "dhaai": 2.5, "adhai": 2.5}
+ENGLISH = {word: value for value, word in enumerate(_ENGLISH.split(), 1)}
+KNOWN = UNITS.keys() | TENS.keys() | SCALES.keys() | PARTS.keys() | WHOLE.keys() | HUNDREDS.keys()
+INDIAN_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+# "saat sau saath" is 760, but "saat sau saath mein GST" is 700 together with the tax.
+WITH = re.compile(r"\s*(?:mein|me|gst|bill|delivery)\b", re.IGNORECASE)
 # "36 हज़ार" mixes digits and words.
 SHORT_FORM = re.compile(
-    r"(?<![\d,.])(\d{1,3})\s*(सौ|हज़ार|हज़ार|हजार|hundred|thousand)(?![\u0900-\u0963A-Za-z])",
+    r"(?<![\d,.])(\d{1,3}(?:\.\d{1,2})?)\s*"
+    r"(सौ|हज़ार|हज़ार|हजार|hundred|thousand|sau|hazaa?r|hajaa?r|k)(?![\u0900-\u0963A-Za-z])",
     re.IGNORECASE,
 )
 WORD = re.compile(r"[\u0900-\u0963]+|[A-Za-z]+")
 
 
+def _pair(words: list[str]) -> int | None:
+    """ "Seven sixty" and "twelve fifty-five", as people say prices in English."""
+    if not 2 <= len(words) <= 4 or any(w not in ENGLISH and w not in TENS for w in words):
+        return None
+    for cut in range(1, len(words)):
+        first, last = words[:cut], words[cut:]
+        if last[0] in TENS and all(
+            len(part) == 1 or (len(part) == 2 and part[0] in TENS and ENGLISH.get(part[1], 10) < 10)
+            for part in (first, last)
+        ):
+            hundreds = sum(TENS.get(w) or ENGLISH[w] for w in first)
+            return hundreds * 100 + sum(TENS.get(w) or ENGLISH[w] for w in last)
+    return None
+
+
 def _amount(words: list[str]) -> int | None:
     """The value of a run of number words, or None if it is not one clear amount."""
+    if (pair := _pair(words)) is not None:
+        return pair
     total, current, part = 0.0, None, 0.0
     last_scale = None
     for word in words:
@@ -52,6 +110,10 @@ def _amount(words: list[str]) -> int | None:
             if current is not None:
                 return None
             part = PARTS[word]
+        elif word in HUNDREDS:
+            if current is not None or last_scale == 100:
+                return None
+            total, last_scale = total + HUNDREDS[word], 100
         elif word in WHOLE:
             if current is not None:
                 return None
@@ -76,10 +138,57 @@ def _amount(words: list[str]) -> int | None:
     return int(total) if total == int(total) else None
 
 
+def in_hindi_words(number: int) -> str:
+    """The way a shopkeeper says it: 750 is "साढ़े सात सौ", and 1250 "साढ़े बारह सौ"."""
+    names = [words.split(",")[0].strip() for words in _HINDI.split("|")]
+    if not 0 < number < 10_000:
+        return str(number)
+    if number < 100:
+        return names[number - 1]
+    special = {150: "डेढ़ सौ", 250: "ढाई सौ", 1500: "डेढ़ हज़ार", 2500: "ढाई हज़ार"}
+    if number in special:
+        return special[number]
+    hundreds, rest = divmod(number, 100)
+    if rest == 50 and hundreds < 20 and hundreds != 10:
+        return f"साढ़े {names[hundreds - 1]} सौ"
+    if number > 3000 and number % 1000 == 500:
+        return f"साढ़े {names[number // 1000 - 1]} हज़ार"
+    parts = []
+    if hundreds >= 10 and (hundreds % 10 == 0 or hundreds > 19):
+        parts.append(f"{names[hundreds // 10 - 1]} हज़ार")
+        hundreds %= 10
+    if hundreds:
+        parts.append(f"{names[hundreds - 1]} सौ")
+    if rest:
+        parts.append(names[rest - 1])
+    return " ".join(parts)
+
+
+def in_english_words(number: int) -> str:
+    """ "Seven sixty" for 760, as people say prices."""
+    ones, tens = _ENGLISH.split(), ["", "", *_TENS.split()]
+
+    def small(value: int) -> str:
+        if value < 20:
+            return ones[value - 1]
+        return tens[value // 10] + (f" {ones[value % 10 - 1]}" if value % 10 else "")
+
+    hundreds, rest = divmod(number, 100)
+    if not 100 <= number < 10_000 or 0 < rest < 20:
+        return str(number)
+    if not rest and hundreds % 10 == 0:
+        return f"{small(hundreds // 10)} thousand"
+    return f"{small(hundreds)} {small(rest) if rest else 'hundred'}"
+
+
+def _short(found: re.Match[str]) -> str:
+    value = float(found[1]) * SCALES.get(_plain(found[2]), 1000)
+    return f"{value:.0f}"
+
+
 def with_digits(text: str) -> str:
     """Write amounts of 100 or more in digits. Anything unclear stays as it was."""
-    text = SHORT_FORM.sub(lambda m: str(int(m[1]) * SCALES[_plain(m[2])]), text)
-    known = UNITS.keys() | TENS.keys() | SCALES.keys() | PARTS.keys() | WHOLE.keys()
+    text = SHORT_FORM.sub(_short, text.translate(INDIAN_DIGITS))
     out: list[str] = []
     run: list[str] = []
     start = end = last = 0
@@ -100,7 +209,9 @@ def with_digits(text: str) -> str:
         joined = not run or not text[last : found.start()].strip(" -")
         if not joined:
             close()
-        if word in known or (word == "and" and run):
+        if word in ("saath", "sath") and WITH.match(text, found.end()):
+            close()
+        elif word in KNOWN or (word == "and" and run):
             if not run:
                 start = found.start()
             run.append(word)

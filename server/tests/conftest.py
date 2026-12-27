@@ -14,6 +14,7 @@ from dubash.clock import now, to_text
 from dubash.config import Settings
 from dubash.db import connect, create_tables, new_id
 from dubash.main import create_app
+from dubash.suppliers import market
 
 SECRET = "test-secret"
 LIMIT_PAISE = 70000
@@ -43,6 +44,12 @@ def no_network(monkeypatch):
         return real_lookup(host, *args, **options)
 
     monkeypatch.setattr(socket, "getaddrinfo", look_up)
+
+
+@pytest.fixture(autouse=True)
+def no_known_prices():
+    """Usual prices stay for a day, so one test would change the next."""
+    market._known.clear()
 
 
 @pytest.fixture(autouse=True)

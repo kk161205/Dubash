@@ -151,7 +151,9 @@ def test_the_last_price_is_asked_for_once(new_talk, say_offer):
 
 def test_without_a_yes_dubash_stops_asking(db, task, new_talk, say_offer):
     talk = new_talk("Supplier 1")
-    moves = [say_offer(talk, 680, original_words="By 1 January, hmm")["move"] for _ in range(6)]
+    moves = [
+        say_offer(talk, 680, original_words="₹680, by 1 January, hmm")["move"] for _ in range(6)
+    ]
     assert moves == ["ASK_LOWER"] * 2 + ["REPEAT_BACK"] * 3 + ["HOLD"]
     assert best_offers(db, task) == []
 
@@ -217,7 +219,7 @@ def test_no_reply_or_brief_contains_the_limit(db, new_talk, api, confirmed_offer
     for conversation in (first, second):
         seen.append(build_brief(db, conversation).as_variables())
     seen.append(say_offer(first, None))
-    seen.append(say_offer(first, 750, quantity=10))
+    seen.append(say_offer(first, 750, quantity=10, original_words="₹750, only 10 pieces"))
     seen.append(confirmed_offer(first, 690))
     seen.append(say_offer(second, 760))
     seen += [say_offer(second, 760, confirmed=True) for _ in range(5)]
@@ -295,11 +297,12 @@ def test_a_no_never_mentions_money(new_talk, confirmed_offer):
 def test_terms_that_cannot_work_are_not_repeated_back(db, new_talk, say_offer):
     talk = new_talk("Supplier 1")
     db.execute("UPDATE conversations SET session_type = 'voice'")
-    assert say_offer(talk, 720, quantity=30)["move"] == "ASK_TERMS"
+    few = {"quantity": 30, "original_words": "₹720, but I have only 30, by 1 January"}
+    assert say_offer(talk, 720, **few)["move"] == "ASK_TERMS"
     # Sarvam often calls again for the same sentence, before anyone has answered.
-    assert say_offer(talk, 720, quantity=30)["move"] == "ASK_TERMS"
+    assert say_offer(talk, 720, **few)["move"] == "ASK_TERMS"
     db.execute("UPDATE desk_moves SET created_at = '2026-12-01T00:00:00+00:00'")
-    assert say_offer(talk, 720, quantity=30)["move"] == "DECLINE"
+    assert say_offer(talk, 720, **few)["move"] == "DECLINE"
 
 
 def test_a_price_is_never_called_fine_while_terms_are_open(new_talk, say_offer):
@@ -354,7 +357,7 @@ def test_the_users_date_is_not_saved_as_the_suppliers(db, new_talk, say_offer, w
         ("₹650 for the whole job. I can come on Sunday.", "2026-12-27"),
         ("₹650 पूरे काम का, रविवार को आ जाऊँगा।", "2026-12-27"),
         ("₹650, by 28 December.", "2026-12-28"),
-        ("Yes, but by 2 January.", "2027-01-02"),
+        ("₹650, yes, but by 2 January.", "2027-01-02"),
         # 1 January is a Friday, so the agent was right.
         ("₹650, I will come on Friday.", "2027-01-01"),
         ("₹650. We are closed on Sunday, I will come after that.", "2027-01-01"),

@@ -9,6 +9,9 @@ import re
 import sqlite3
 from dataclasses import asdict, dataclass, replace
 
+from ..numbers import with_digits
+from .prices import PLUS_GST, charges
+
 # Most goods have this rate. It is used only if a shop says "plus GST" and gives no rate.
 USUAL_GST = 18
 
@@ -17,7 +20,7 @@ TOPICS = {
     # "The price is with GST" is not yet a promise of a bill.
     "bill": r"\bbill\b|\binvoice\b|\breceipt\b|\bslip\b|बिल|रसीद|पर्ची",
     "delivery": r"\bdeliver\w*|\btransport\w*|\bfreight\b|\bpick ?up\b|\bcollect\b|\bbhada\b"
-    r"|डिलीवर|डिलिवर|भाड़ा|पहुँचा|पहुंचा|ट्रांसपोर्ट|उठा|ले जाना",
+    r"|\btempo\b|डिलीवर|डिलिवर|भाड़ा|पहुँचा|पहुंचा|ट्रांसपोर्ट|टेम्पो|टेंपो|उठा|ले जाना",
     "warranty": r"\bwarrant\w*|\bguarant\w*|वारंटी|वॉरंटी|गारंटी",
     "brand": r"\bbrand\w*|\bcompany\b|\blocal\b|\bmake\b|ब्रांड|ब्रैंड|कंपनी|लोकल",
 }
@@ -189,6 +192,13 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
     """Check the agent's claims: the words must be about it, or answer Dubash's question."""
     if words is None or UNSURE.search(words):
         return Terms()
+    words = with_digits(words)
+    if heard.gst is None and PLUS_GST.search(words):
+        heard = replace(heard, gst="extra")
+    if added := charges(words):
+        # "590 plus 600 tempo", also if the agent did not send the tempo.
+        heard = replace(heard, delivery="extra", delivery_paise=round(added[0] * 100))
+        asked = asked | {"delivery"}
 
     def about(topic: str) -> bool:
         return topic in asked or bool(re.search(TOPICS[topic], words, re.IGNORECASE))

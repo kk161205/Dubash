@@ -1,0 +1,119 @@
+"""Finds the prices in a supplier's words. People rarely say "rupees": "chalo 760", "575 le lo".
+
+Every price gets a ₹, so that the other checks can rely on it. A piece count, a date, a size and
+the cost of the tempo are not prices.
+"""
+
+import re
+
+from ..numbers import with_digits
+
+RUPEES = r"(?:rupees?|rupaye|rupay|rs|रुपये|रुपए|रुपया|रूपये|रूपए|₹)"
+NUMBER = re.compile(r"(?<![\d.,])\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|(?<![\d.])\d+(?:\.\d+)?")
+MARKED = re.compile(r"(?:₹|\brs\.?)\s*$", re.IGNORECASE)
+AFTER_MARK = re.compile(rf"\s*(?:/-|{RUPEES}(?![a-z]))", re.IGNORECASE)
+NOT_A_PRICE = re.compile(
+    r"\s*-?\s*(?:%|percent|per cent|प्रतिशत|फ़ीसदी|फीसदी|pieces?|pcs?|peace|nos?\b|units?|chairs?"
+    r"|kursi\w*|bottles?|bags?|sets?|dozen|darjan|days?|din|weeks?|hafte|months?|mahin\w*|years?|saal|hours?"
+    r"|ghante|minutes?|baje|am\b|pm\b|kg|kilo|grams?|gm|ml|lit\w*|inch\w*|feet|ft|cm|mm|watt|volt"
+    r"|th\b|st\b|nd\b|rd\b|taa?rikh|shops?|suppliers?"
+    r"|jan\w*|feb\w*|mar(?:ch)?\b|apr\w*|may\b|june?|july?|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*"
+    r"|पीस|नग|कुर्सि\S*|कुर्सी|बोतल\S*|बैग\S*|दिन|हफ़्त\S*|हफ्त\S*|महीन\S*|साल|घंट\S*|मिनट|बजे|किलो|लीटर|इंच"
+    r"|तारीख|तारीख़|जनवरी|फ़रवरी|फरवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर)",
+    re.IGNORECASE,
+)
+# A day such as "4 tak" or "by 29".
+DAY_BEFORE = re.compile(
+    r"(?:\b(?:by|till|until|before|on|january|december|jan|dec)|जनवरी|दिसंबर)\s*$", re.IGNORECASE
+)
+DAY_AFTER = re.compile(r"\s*(?:tak|ko|se pehle|तक|को|से पहले)(?![\w\u0900-\u0963])", re.IGNORECASE)
+# What the shop adds for bringing it is not the price of the thing.
+CHARGE = (
+    r"(?:tempo|transport\w*|deliver\w*|freight|bhada|bhaada|auto|courier|cartage|loading|visit"
+    r"|टेम्पो|टेंपो|ट्रांसपोर्ट|डिलीवर\S*|डिलिवर\S*|भाड़ा|ऑटो|गाड़ी|विज़िट|विजिट)"
+)
+CHARGE_AFTER = re.compile(
+    rf"\s*(?:/-|{RUPEES})?\s*(?:for |ka |ki |ke |का |की |के |extra |more )?(?:the )?{CHARGE}",
+    re.IGNORECASE,
+)
+CHARGE_BEFORE = re.compile(
+    rf"{CHARGE}(?:\s+(?:charges?|cost|ka|ki|ke|is|will be|alag|extra|का|की|के|चार्ज|अलग|से|se))*"
+    r"\s*:?\s*(?:₹|\brs\.?)?\s*$",
+    re.IGNORECASE,
+)
+# A number under 100 is a price only if it is used like one.
+USED_AS_PRICE = re.compile(
+    r"\s*(?:lag\w*|padega|each|per|apiece|for (?:one|each)|ek ka|ka\b|ke\b|wala|le lo|de d\w+"
+    r"|mein|me\b|final|last|fix\w*|plus|with|लग\S*|पड़ेगा|का|के|वाला|ले लो|दे द\S*|में"
+    r"|फ़ाइनल|फाइनल|आख़िरी|आखिरी|प्लस)",
+    re.IGNORECASE,
+)
+SHORT_ANSWER_WORDS = 3
+PLUS_GST = re.compile(
+    r"(?:plus|\+|and|aur|प्लस|और)\s*(?:the\s*)?(?:\d+\s*(?:%|percent)\s*)?(?:gst|tax|जीएसटी|टैक्स)"
+    r"|(?:gst|tax|जीएसटी|टैक्स)\s*(?:is |will be |bhi |का |ka |तो |to )?(?:extra|alag|separate|upar"
+    r"|अलग|ऊपर|एक्स्ट्रा)",
+    re.IGNORECASE,
+)
+
+
+def charges(text: str) -> list[float]:
+    """What they add for transport, in rupees. `text` has its numbers in digits."""
+    return [
+        float(found[0].replace(",", ""))
+        for found in NUMBER.finditer(text)
+        if _is_charge(text, found)
+    ]
+
+
+def _is_charge(text: str, found: re.Match[str]) -> bool:
+    after = CHARGE_AFTER.match(text, found.end())
+    # "It is 760 with delivery" has the word later, and that price is a price.
+    return bool(after or CHARGE_BEFORE.search(text[: found.start()]))
+
+
+def with_rupees(words: str, quantity: int = 1) -> str:
+    """The words with every price as "₹760", and every other amount without a sign."""
+    text = with_digits(words.replace("’", "'"))
+    numbers = list(NUMBER.finditer(text))
+    marked = {
+        found.start()
+        for found in numbers
+        if MARKED.search(text[: found.start()]) or AFTER_MARK.match(text, found.end())
+    }
+    charged = {found.start() for found in numbers if _is_charge(text, found)}
+    # If one price has its sign, a bare number beside it is something else.
+    prices = marked - charged or {
+        found.start()
+        for found in numbers
+        if found.start() not in charged and _looks_like_price(text, found, quantity)
+    }
+    out, done = [], 0
+    for found in numbers:
+        before = text[done : found.start()]
+        end = found.end()
+        if found.start() in charged | prices:
+            before = MARKED.sub("", before)
+            if mark := AFTER_MARK.match(text, end):
+                end = mark.end()
+        out.append(before + ("₹" if found.start() in prices else "") + found[0])
+        done = end
+    return "".join(out) + text[done:]
+
+
+def _looks_like_price(text: str, found: re.Match[str], quantity: int) -> bool:
+    value = float(found[0].replace(",", ""))
+    if value > 10_000_000 or not value or NOT_A_PRICE.match(text, found.end()):
+        return False
+    if value <= 31 and (
+        DAY_BEFORE.search(text[: found.start()]) or DAY_AFTER.match(text, found.end())
+    ):
+        return False
+    used = USED_AS_PRICE.match(text, found.end())
+    if value < 100 or value == quantity:
+        return bool(used) or (value != quantity and len(text.split()) <= SHORT_ANSWER_WORDS)
+    return True
+
+
+def numbers_said(words: str) -> set[float]:
+    return {float(found[0].replace(",", "")) for found in NUMBER.finditer(with_digits(words))}

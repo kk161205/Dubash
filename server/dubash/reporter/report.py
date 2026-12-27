@@ -108,12 +108,18 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
                 # Dubash told this supplier that the user will decide, so say it clearly.
                 fact["result"] = ABOVE_LIMIT
         elif heard := db.execute(
-            "SELECT price_paise FROM offers WHERE conversation_id = ? AND valid = 1",
+            "SELECT price_paise, quantity, delivery_date FROM offers"
+            " WHERE conversation_id = ? AND valid = 1",
             (row["id"],),
         ).fetchone():
             # The screen shows this price too, so "gave no price" would be wrong.
             if heard["price_paise"]:
                 fact["unconfirmed"] = f"₹{with_commas(heard['price_paise'])}"
+                if (heard["quantity"] or task["quantity"]) < task["quantity"]:
+                    # The user may want to take part of the order there.
+                    fact["only"] = heard["quantity"]
+                elif (heard["delivery_date"] or "") > task["needed_by"]:
+                    fact["late"] = spoken_day(heard["delivery_date"])
         if not offer and (due := next_call(db, task_id, row["contact_id"])):
             fact[CALL_AGAIN] = spoken_time(due)
         suppliers.append(fact)
@@ -210,6 +216,18 @@ def _others(facts: dict[str, Any], language: str) -> str:
             else:
                 again = f" I will call again at {time}." if time else ""
                 lines.append(f"{name} was busy.{again}")
+        elif only := fact.get("only"):
+            lines.append(
+                f"{name} के पास सिर्फ़ {only} हैं, एक {fact['unconfirmed']} का।"
+                if hindi
+                else f"{name} has only {only}, at {fact['unconfirmed']} each."
+            )
+        elif late := fact.get("late"):
+            lines.append(
+                f"{name} ने {fact['unconfirmed']} कहा, पर {in_hindi(late)} से पहले नहीं दे सकते।"
+                if hindi
+                else f"{name} said {fact['unconfirmed']}, but can only do it by {late}."
+            )
         elif heard := fact.get("unconfirmed"):
             lines.append(
                 f"{name} ने {heard} कहा, पर उसे पक्का नहीं किया।"

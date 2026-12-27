@@ -70,6 +70,8 @@ CREATE TABLE IF NOT EXISTS conversations (
     terms_asks INTEGER NOT NULL DEFAULT 0,
     price_asks INTEGER NOT NULL DEFAULT 0,
     lowest_rival_told INTEGER,
+    -- A price that the agent heard but that code could not find in the supplier's words.
+    unclear_price_paise INTEGER,
     started_at TEXT NOT NULL,
     ended_at TEXT,
     outcome TEXT
@@ -203,6 +205,10 @@ def create_tables(path: Path) -> None:
             # What the user will not do without, and what they can offer in return.
             db.execute("ALTER TABLE tasks ADD COLUMN needs TEXT NOT NULL DEFAULT '{}'")
             db.execute("ALTER TABLE tasks ADD COLUMN can_offer TEXT NOT NULL DEFAULT '[]'")
+        if "unclear_price_paise" not in [
+            column["name"] for column in db.execute("PRAGMA table_info(conversations)")
+        ]:
+            db.execute("ALTER TABLE conversations ADD COLUMN unclear_price_paise INTEGER")
     finally:
         db.close()
 

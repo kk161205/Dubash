@@ -13,6 +13,7 @@ from ..money import format_rupees, rupees_to_paise
 from ..numbers import with_digits
 from ..planner.days import day_said
 from .jobs import BUY, Job, job_of, true_reasons
+from .prices import numbers_said, with_rupees
 from .rules import (
     MAX_REPEATS,
     Limits,
@@ -96,6 +97,12 @@ FOR_ONE = re.compile(
 
 # "One chair is 720" gives a price. "I have only one" gives a quantity.
 ONLY_ONE = re.compile(r"\b(?:only|just|sirf|bas)\b|सिर्फ़|सिर्फ|केवल|बस", re.IGNORECASE)
+
+# A count under 100 that is not in digits, such as "only thirty five" or "पैंतीस हैं".
+COUNT_IN_WORDS = re.compile(
+    r"\b(?:only|just|sirf|bas|half|aadh\w*|have|left|bach\w*|pad[ei])\b|सिर्फ़|सिर्फ|केवल|बस|आध|बच|पड़[ेी]",
+    re.IGNORECASE,
+)
 
 # Words about a day. Without them, the user's own date must not be saved as the supplier's.
 ABOUT_A_DAY = re.compile(
@@ -244,6 +251,19 @@ def best_offers(db: sqlite3.Connection, task_id: str) -> list[dict[str, Any]]:
     return sorted(good, key=rank)
 
 
+# "Nahi nahi 630, galat bol diya."
+CORRECTS = re.compile(
+    r"\W*(?:(?:no|nahi|nahin|नहीं|नही)\W+(?:no|nahi|nahin|नहीं|नही)|sorry|सॉरी|matlab|i mean|मतलब"
+    r"|galat|गलत|ग़लत)(?![\w\u0900-\u0963])",
+    re.IGNORECASE,
+)
+FIRST_NO = re.compile(
+    r"^\W*(?:(?:ji|arre|bhai|जी|अरे|भाई|sorry|सॉरी)\W+)*(?:(?:no|nahi|nahin|नहीं|नही)(?![\w\u0900-\u0963])\W*)+"
+    r"(?=₹|\W*$|(?:matlab|मतलब|sorry|सॉरी)\b)",
+    re.IGNORECASE,
+)
+
+
 def _said_yes(words: str) -> bool:
     """At least one sentence is a plain yes, and nothing in the reply takes it back."""
     if STARTS_WITH_NO.match(words) or NOT_SURE.search(words):
@@ -263,7 +283,13 @@ def _amounts(words: str) -> tuple[set[int | None], set[int | None]]:
     said, refused = set(), set()
     for clause in CLAUSES.findall(words):
         amounts = {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(clause)}
-        turned_down = SAID_NO.search(SAID_FINAL.sub("", clause)) and not FLOOR.search(clause)
+        if amounts and CORRECTS.match(clause):
+            # "650. No no, 630" takes the first price back.
+            refused |= said
+            said = set()
+        # "No, 480 is fixed" turns down Dubash's price and names its own.
+        rest = FIRST_NO.sub("", clause)
+        turned_down = SAID_NO.search(SAID_FINAL.sub("", rest)) and not FLOOR.search(clause)
         repeats = clause.endswith("?") and not SHALL_I.search(clause)
         no = repeats or turned_down
         (refused if no else said).update(amounts)
@@ -272,7 +298,7 @@ def _amounts(words: str) -> tuple[set[int | None], set[int | None]]:
 
 def prices_given(words: str) -> set[int | None]:
     """The prices in the supplier's words that it really offered."""
-    return _amounts(with_digits(words.replace("’", "'")))[0]
+    return _amounts(with_rupees(words))[0]
 
 
 def _named_last_price(words: str, price: int | None) -> bool:
@@ -310,11 +336,13 @@ def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offe
     """Check the agent's claims against the supplier's own words."""
     if words is None:
         return replace(heard, confirmed=False, final=False)
-    words = with_digits(words.replace("’", "'"))
+    words = with_rupees(words, limits.quantity)
     said, refused = _amounts(words)
-    if heard.quantity == 1 < limits.quantity and said and not ONLY_ONE.search(words):
-        # The agent took "720 for one", or a price alone, as an offer of one piece.
-        heard = replace(heard, quantity=None)
+    if heard.quantity is not None and heard.quantity < limits.quantity:
+        counted = heard.quantity in numbers_said(words) or COUNT_IN_WORDS.search(words)
+        if not counted or (heard.quantity == 1 and said and not ONLY_ONE.search(words)):
+            # The agent took "720 for one", or a price alone, as an offer of that many pieces.
+            heard = replace(heard, quantity=None)
     price, day = heard.price_paise, heard.delivery_date
     if (
         day == limits.needed_by
@@ -624,6 +652,43 @@ def _asked_now(
     return set(questions(load_terms(db, conversation["id"]), needs, job is BUY))
 
 
+def _unclear_price(
+    db: sqlite3.Connection,
+    conversation: sqlite3.Row,
+    heard: Offer,
+    words: str | None,
+    limits: Limits,
+    job: Job,
+) -> DeskReply | None:
+    """A price that code cannot find in the words is a guess, so Dubash asks before it counts."""
+    price, before = heard.price_paise, conversation["unclear_price_paise"]
+    if price is None or not words:
+        return None
+    known = {
+        row["price_paise"]
+        for row in db.execute(
+            "SELECT price_paise FROM offers WHERE conversation_id = ?", (conversation["id"],)
+        )
+    }
+    readable = _amounts(with_rupees(words, limits.quantity))
+    if price in known or any(readable) or price / 100 in numbers_said(words):
+        return None
+    if before == price or _said_yes(words):
+        return None  # They were asked about exactly this price, and it was not another one.
+    db.execute(
+        "UPDATE conversations SET unclear_price_paise = ? WHERE id = ?",
+        (price, conversation["id"]),
+    )
+    amount = format_rupees(price)
+    return DeskReply(
+        Move.ASK_MISSING,
+        f"You may have misheard the price. Ask only if they mean {amount} rupees {job.each}. When"
+        " they answer, call record_offer again with the price that they say." + STAY_OPEN,
+        None,
+        f"जी, मैं ठीक से समझ लूँ, {amount} रुपये कहा आपने?",
+    )
+
+
 def record_offer(
     db: sqlite3.Connection,
     conversation: sqlite3.Row,
@@ -634,6 +699,8 @@ def record_offer(
     """Call inside a transaction, so two suppliers cannot change the picture midway."""
     task = db.execute("SELECT * FROM tasks WHERE id = ?", (conversation["task_id"],)).fetchone()
     limits, job = load_limits(db, task["id"]), job_of(db, task["id"])
+    if unclear := _unclear_price(db, conversation, heard, original_words, limits, job):
+        return unclear
     if job is not BUY:
         heard = replace(heard, quantity=limits.quantity)
     heard = _only_what_was_said(heard, original_words, limits)
