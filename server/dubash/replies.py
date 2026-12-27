@@ -172,11 +172,13 @@ def _quote(db: sqlite3.Connection, task: sqlite3.Row, shop: sqlite3.Row) -> dict
         words.append(row["words"])
     found, count = Terms(**terms), task["quantity"]
     all_in = known["price_paise"] and found.all_in(known["price_paise"], count)
-    missing = [PROBLEMS[one][0] for one in found.problems(load_needs(db, task["id"]))]
+    hindi = task["user_language"] == "Hindi"
+    missing = [PROBLEMS[one][hindi] for one in found.problems(load_needs(db, task["id"]))]
     if known["has"] is not None and known["has"] < count:
-        missing.insert(0, f"has only {known['has']} of {count}")
+        has = known["has"]
+        missing.insert(0, (f"has only {has} of {count}", f"{count} में से सिर्फ़ {has} हैं")[hindi])
     if known["delivery_date"] and known["delivery_date"] > task["needed_by"]:
-        missing.insert(0, "is too late")
+        missing.insert(0, ("is too late", "देर से मिलेगा")[hindi])
     return {
         "shop_id": shop["id"],
         "shop": shop["name"],
