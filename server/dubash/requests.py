@@ -23,6 +23,10 @@ from .planner.plan import Offered, mentions_price
 CARDS: dict[str, str] = {"buy": "supplier", "repair": "repair"}
 
 
+# The user named no highest price. Every offer is then theirs to judge.
+NO_LIMIT_PAISE = 10**11
+
+
 class TaskRefused(Exception):
     """The text is shown to the user."""
 
@@ -46,7 +50,8 @@ class NewTask(BaseModel):
     item: str = Field(min_length=1, max_length=100)
     quantity: int = Field(gt=0, le=1_000_000)
     needed_by: date
-    max_price_rupees: str
+    # None if the user would rather see the prices first.
+    max_price_rupees: str | None
     needs: Needs = Needs()
     can_offer: list[Offered] = Field(default=[], max_length=3)
     shareable_facts: list[Annotated[str, Field(max_length=200)]] = Field(default=[], max_length=10)
@@ -68,7 +73,9 @@ def add_shops(db: sqlite3.Connection, task_id: str, shops: list[Shop]) -> None:
 def add_task(db: sqlite3.Connection, task: NewTask) -> str:
     if not (task.suppliers or task.shops):
         raise TaskRefused("Add at least one supplier.")
-    limit = rupees_to_paise(task.max_price_rupees)
+    limit = NO_LIMIT_PAISE
+    if task.max_price_rupees is not None:
+        limit = rupees_to_paise(task.max_price_rupees)
     if limit is None:
         raise TaskRefused("The highest price is not a clear amount.")
     shared = [task.item, task.user_name, *task.shareable_facts]

@@ -79,7 +79,8 @@ export function TaskView({ id, busy, run, leave, canCall }: Props) {
   if (task.game)
     return <Game task={task} game={task.game} busy={busy} run={run} lost={lost} leave={leave} />;
   // Only a game hides it.
-  const limit = task.max_price_paise!;
+  // Without a highest price, no price is above it.
+  const limit = task.max_price_paise ?? Infinity;
 
   const act = (path: string, body: object = {}) =>
     run(async () => {
@@ -110,7 +111,9 @@ export function TaskView({ id, busy, run, leave, canCall }: Props) {
         <h2 aria-live="polite">{HEADINGS[task.state] ?? task.state}</h2>
         <p>
           {repair ? `${task.item}, visit` : `${task.quantity} ${task.item}`} by{" "}
-          {day(task.needed_by)}, at most {rupees(limit)} {repair ? "in all" : "each"}
+          {day(task.needed_by)}
+          {task.max_price_paise !== null &&
+            `, at most ${rupees(limit)} ${repair ? "in all" : "each"}`}
         </p>
         {lost && <p role="alert">{lost}</p>}
       </header>

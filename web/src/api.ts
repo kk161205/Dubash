@@ -49,6 +49,21 @@ export type Offer = {
   delivery_date: string | null;
   confirmed: number;
   final: number;
+  // What it includes, only for a first call. "missing" says which needs it does not meet.
+  terms?: Terms;
+  all_in_paise?: number;
+  all_in_total_paise?: number;
+  missing?: string[];
+};
+export type Terms = {
+  gst: "included" | "extra" | null;
+  gst_percent: number | null;
+  bill: boolean | null;
+  delivery: "included" | "extra" | "none" | null;
+  delivery_paise: number | null;
+  delivery_percent: number | null;
+  warranty_months: number | null;
+  brand: string | null;
 };
 export type Conversation = {
   id: string;
@@ -76,6 +91,16 @@ export type Shop = {
   phone: string;
   area: string | null;
   source: string;
+  // The directory that forwards the number, such as IndiaMART.
+  through: string | null;
+  // Opens WhatsApp with the enquiry filled in. Null for a landline.
+  whatsapp: string | null;
+};
+export type Order = {
+  title: string;
+  practice: boolean;
+  lines: { name: string; value: string }[];
+  text: string;
 };
 export type Task = {
   id: string;
@@ -87,7 +112,10 @@ export type Task = {
   item: string;
   quantity: number;
   needed_by: string;
-  // Hidden while someone plays the shopkeeper.
+  must_have: string[];
+  // A message for real shops, which the user sends. It never holds the highest price.
+  enquiry: string;
+  // Hidden while someone plays the shopkeeper, and null if the user named none.
   max_price_paise: number | null;
   game: { cost_paise: number } | null;
   user_language: UserLanguage;

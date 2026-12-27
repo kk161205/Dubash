@@ -18,7 +18,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from .chat import NotUnderstood, Reply, talk
+from .chat import NAMES_LANGUAGE, NotUnderstood, Reply, talk
 from .clock import india_today, now
 from .config import Settings
 from .consent import says_yes
@@ -28,17 +28,19 @@ from .db import connect, transaction
 from .desk.approvals import ApprovalRefused
 from .desk.brief import NOBODY
 from .desk.follow_ups import next_call
-from .desk.offers import best_offers
+from .desk.offers import best_offers, prices_given
 from .desk.terms import Needs, load_terms
 from .finder.suppliers import find_suppliers
 from .finder.web import SearchFailed
 from .languages import LANGUAGES, language_of_request
-from .money import with_commas
+from .money import format_rupees, with_commas
 from .planner.plan import PlanFailed, TaskCard, make_plan
-from .requests import NewTask, Shop, Supplier, TaskRefused, add_shops, add_task
+from .reporter.report import in_hindi
+from .requests import NO_LIMIT_PAISE, NewTask, Shop, Supplier, TaskRefused, add_shops, add_task
 
 logger = logging.getLogger(__name__)
 
+HOW_MANY = re.compile(r"\bhow many\b|\bquantity\b|कितने चाहिए|कितनी चाहिए|कितने पीस", re.IGNORECASE)
 PRACTICE = {
     "buy": ("Sharma Store", "City Traders", "Gupta Traders", "Verma Stores"),
     "repair": ("Raju Repairs", "HomeFix", "Khan Services", "Verma Works"),
@@ -55,6 +57,14 @@ MOST_LINES = 200
 MOST_LIKES = 12
 MOST_JOBS = 8
 FACTS = ("name", "place", "language")
+# After this many questions about the price, Dubash asks the suppliers without one.
+MOST_PRICE_ASKS = 2
+NO_IDEA = re.compile(
+    r"\b(?:don.?t know|no idea|not sure|no (?:limit|budget)|any price|you (?:tell|decide)|cheapest"
+    r"|whatever|pata nahi|nahi pata|aap (?:hi )?(?:bata|batao|dekh)\w*|jo (?:sahi|theek) \w+)\b"
+    r"|पता नहीं|नहीं पता|मालूम नहीं|जो (?:सही|ठीक)|आप (?:ही )?(?:बता|देख)|कोई सीमा नहीं|सबसे सस्ता",
+    re.IGNORECASE,
+)
 # A longer no, such as "no, ask them for less", may want something else than an end.
 PLAIN_NO_WORDS = 3
 
@@ -102,6 +112,34 @@ def _same(old: TaskCard, card: TaskCard) -> bool:
     return (before <= after or after <= before) and all(
         getattr(old, name) == getattr(card, name)
         for name in ("quantity", "needed_by", "max_price_rupees", "needs", "can_offer")
+    )
+
+
+def _starting(card: TaskCard, task: NewTask) -> tuple[str, str]:
+    """What Dubash understood, so that a mistake can be put right at once."""
+    repair, day = card.job == "repair", f"{task.needed_by.day} {task.needed_by:%B}"
+    most, needs = card.max_price_rupees, card.needs
+    wanted = card.item if repair else f"{task.quantity} {card.item}"
+    english = [f"{wanted}, by {day}"]
+    hindi = [f"{wanted}, {in_hindi(day)} तक"]
+    if most:
+        english.append(f"at most ₹{most} {'in all' if repair else 'each'}")
+        hindi.append(f"{'पूरे काम के' if repair else 'एक के'} ज़्यादा से ज़्यादा ₹{most}")
+    if must := needs.in_words():
+        english.append(f"with {' and '.join(must)}")
+        words = ["जीएसटी बिल"] if needs.bill else []
+        if needs.warranty_months:
+            words.append(f"{needs.warranty_months} महीने की वारंटी")
+        if needs.brand:
+            words.append(f"{needs.brand} ब्रांड")
+        if needs.delivery:
+            words.append("डिलीवरी")
+        hindi.append(f"{' और '.join(words)} के साथ")
+    free = ("", "") if most else (" You did not name a limit, so I will look for the lowest.",
+                                  " आपने सीमा नहीं बताई, इसलिए मैं सबसे कम दाम ढूँढूँगी।")  # fmt: skip
+    return (
+        f"I am on it: {', '.join(english)}.{free[0]} I will tell you when I have a result.",
+        f"ठीक है, मैं काम पर लग गई हूँ: {', '.join(hindi)}।{free[1]} नतीजा मिलते ही बताऊँगी।",
     )
 
 
@@ -154,6 +192,7 @@ class Assistant:
     _card: TaskCard | None = None
     # What the last question asked for.
     _lacking: list[str] = field(default_factory=list)
+    _price_asks: int = 0
     # The user asked for an earlier job again, so Dubash says what that means.
     _again: bool = False
     # A job that a restart stopped. A yes starts it again.
@@ -240,7 +279,10 @@ class Assistant:
         return reply
 
     def _reply(self, reply: Reply) -> None:
-        self.remember(language=reply.language)
+        asked = next((one["text"] for one in reversed(self._chat) if one["who"] == "you"), "")
+        if NAMES_LANGUAGE.search(asked) or "language" not in self.about():
+            # Only their own words change the language, and not a reply that slipped into another.
+            self.remember(language=reply.language)
         self._speak(reply.reply, reply.language, listen=not reply.goodbye)
 
     def _listen(self, words: str) -> None:
@@ -362,7 +404,7 @@ class Assistant:
     def _forget_request(self) -> None:
         self.state, self.task, self._offer = "idle", None, None
         self._said, self._asked, self._shops, self._again = [], 0, None, False
-        self._lacking, self._card = [], None
+        self._lacking, self._card, self._price_asks = [], None, 0
 
     # A new request
 
@@ -421,12 +463,13 @@ class Assistant:
             # Say what changed, and not also "I am on it".
             self._chat.pop()
             limit = card.max_price_rupees
+            changed = limit and limit != old.max_price_rupees
             self._say(
                 f"All right, at most ₹{limit}. I am asking the suppliers again."
-                if limit != old.max_price_rupees
+                if changed
                 else "All right, I am asking the suppliers again with that change.",
                 f"ठीक है, ज़्यादा से ज़्यादा ₹{limit}। मैं सप्लायरों से फिर पूछ रही हूँ।"
-                if limit != old.max_price_rupees
+                if changed
                 else "ठीक है, इस बदलाव के साथ मैं सप्लायरों से फिर पूछ रही हूँ।",
             )
         return True
@@ -447,6 +490,7 @@ class Assistant:
         self._said.append(f"User: {words}")
         try:
             card = make_plan(self.llm, "\n".join(self._said), india_today())
+            self._price_from(words, card)
         except (PlanFailed, SpendingRefused) as problem:
             self._said.pop()
             self._say(str(problem), "मैं समझ नहीं पाई। कृपया फिर से कहिए।")
@@ -461,6 +505,21 @@ class Assistant:
             return
         self._go_on(card, reply)
 
+    def _price_from(self, words: str, card: TaskCard) -> None:
+        """ "800 tak" answers the question about the price, also if the model did not see it."""
+        if card.max_price_rupees is not None or not {"price", "job price"} & set(self._lacking):
+            return
+        prices = {
+            price
+            for price in prices_given(words)
+            # "30" may well answer "how many".
+            if price and ("quantity" not in self._lacking or price >= 10_000)
+        }
+        if len(prices) == 1:
+            card.max_price_rupees = format_rupees(prices.pop())
+        elif NO_IDEA.search(words):
+            self._price_asks = MOST_PRICE_ASKS
+
     def _go_on(self, card: TaskCard, reply: Reply | None) -> None:
         """Asks for what is missing, or starts."""
         if len(self._said) == 1:
@@ -474,9 +533,12 @@ class Assistant:
             card.place = about.get("place")
         missing = self._missing(card)
         self._card = card
-        if reply and (missing == ["item"] or (missing and missing == self._lacking)):
+        # The model once asked "how many?" about a repair.
+        wrong = reply and card.job == "repair" and HOW_MANY.search(reply.reply)
+        if reply and not wrong and (missing == ["item"] or (missing and missing == self._lacking)):
             # Asking the same thing again in the same words sounds like a machine.
             self._said.append(f"Dubash asked: {reply.reply}")
+            self._price_asks += bool({"price", "job price"} & set(missing))
             self.state = "asking"
             self._reply(reply)
         elif missing:
@@ -493,7 +555,7 @@ class Assistant:
                 missing.append("quantity")
             else:
                 card.quantity = 1
-        if card.max_price_rupees is None:
+        if card.max_price_rupees is None and self._price_asks < MOST_PRICE_ASKS:
             missing.append("job price" if card.job == "repair" else "price")
         if not card.place and self.search and not self._asked:
             missing.append("place")
@@ -501,6 +563,7 @@ class Assistant:
 
     def _ask(self, missing: list[str], card: TaskCard) -> None:
         self._asked += 1
+        self._price_asks += bool({"price", "job price"} & set(missing))
         self._lacking = missing
         self.state = "asking"
         english = ", and ".join(QUESTIONS[name][0] for name in missing)
@@ -532,7 +595,7 @@ class Assistant:
             item=card.item,
             quantity=card.quantity or 1,
             needed_by=needed_by,
-            max_price_rupees=card.max_price_rupees.replace(",", ""),
+            max_price_rupees=card.max_price_rupees and card.max_price_rupees.replace(",", ""),
             needs=card.needs,
             can_offer=card.can_offer,
             shareable_facts=card.shareable_facts,
@@ -560,17 +623,16 @@ class Assistant:
         if self._again:
             each = ("for the job", "पूरे काम के") if card.job == "repair" else ("each", "एक के")
             wanted = card.item if card.job == "repair" else f"{task.quantity} {card.item}"
+            most = card.max_price_rupees
             self._say(
-                f"The same as last time: {wanted}, at most ₹{card.max_price_rupees} {each[0]}."
+                f"The same as last time: {wanted}{most and f', at most ₹{most} {each[0]}' or ''}."
                 " I am on it.",
-                f"पिछली बार की तरह: {wanted}, {each[1]} ज़्यादा से ज़्यादा ₹{card.max_price_rupees}।"
+                f"पिछली बार की तरह: {wanted}"
+                f"{most and f', {each[1]} ज़्यादा से ज़्यादा ₹{most}' or ''}।"
                 " मैं काम पर लग गई हूँ।",
             )
             return
-        self._say(
-            "I am on it. I will tell you when I have a result.",
-            "ठीक है, मैं काम पर लग गई हूँ। नतीजा मिलते ही बताऊँगी।",
-        )
+        self._say(*_starting(card, task))
 
     def _find(self, task: str, card: TaskCard) -> None:
         """Real shops, for the user to see. A failure must not stop the bargaining."""
@@ -620,8 +682,8 @@ class Assistant:
             elif state == "Agreed":
                 self._keep_job("agreed, in practice with an AI supplier")
                 self._say(
-                    "It is done. The deal is confirmed." + self._practice[0],
-                    "हो गया। सौदा पक्का है।" + self._practice[1],
+                    "It is done. The deal is confirmed." + self._practice[0] + self._next_step[0],
+                    "हो गया। सौदा पक्का है।" + self._practice[1] + self._next_step[1],
                 )
                 self.state = "done"
             elif state == "Talking":
@@ -692,6 +754,19 @@ class Assistant:
         return (
             " This was practice with AI suppliers, so nothing real is ordered.",
             " यह AI सप्लायरों के साथ अभ्यास था, इसलिए असल में कुछ ऑर्डर नहीं हुआ है।",
+        )
+
+    @property
+    def _next_step(self) -> tuple[str, str]:
+        """An agreed practice price buys nothing, so this says how to buy it for real."""
+        if not self._shops:
+            return "", ""
+        one = self._shops == 1
+        return (
+            f" To really buy it, I found {self._shops} real {'shop' if one else 'shops'}, and a"
+            " message for them is ready. You can check it and send it yourself.",
+            f" असल में लेने के लिए मुझे {self._shops} असली {'दुकान मिली है' if one else 'दुकानें मिली हैं'},"
+            " और उनके लिए संदेश तैयार है। आप उसे देखकर ख़ुद भेज सकते हैं।",
         )
 
     def _shops_in_words(self) -> list[str]:
@@ -839,11 +914,13 @@ class Assistant:
             task = db.execute("SELECT * FROM tasks WHERE id = ?", (self.task,)).fetchone()
         finally:
             db.close()
-        lines = [
-            f"The job: {task['quantity']} x {task['item']}, by {task['needed_by']}, for at most"
-            f" ₹{with_commas(task['max_price_paise'])}"
-            f" {'for the whole job' if task['job'] == 'repair' else 'each'}."
-        ]
+        most = (
+            "They named no highest price"
+            if task["max_price_paise"] == NO_LIMIT_PAISE
+            else f"For at most ₹{with_commas(task['max_price_paise'])}"
+            f" {'for the whole job' if task['job'] == 'repair' else 'each'}"
+        )
+        lines = [f"The job: {task['quantity']} x {task['item']}, by {task['needed_by']}. {most}."]
         if usual := task["usual_price_paise"]:
             lines.append(
                 f"Your own rough guess of the usual price is ₹{with_commas(usual)}"

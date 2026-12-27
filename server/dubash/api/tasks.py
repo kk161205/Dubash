@@ -2,6 +2,7 @@
 
 import secrets
 import sqlite3
+from dataclasses import asdict
 from datetime import timedelta
 from itertools import groupby
 from typing import Annotated, Any, Literal
@@ -18,15 +19,17 @@ from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused
 from ..desk.jobs import Kind
 from ..desk.offers import best_offers, is_real, prices_given, rivals_told
+from ..desk.terms import PROBLEMS, load_needs, load_terms
 from ..documents import DocumentProblem
 from ..finder.suppliers import find_suppliers
 from ..finder.web import SearchFailed
 from ..languages import LANGUAGES
 from ..memory import find_or_add
+from ..order import enquiry, order_of, through, whatsapp
 from ..planner.files import MAX_BYTES, FileProblem, read_suppliers
 from ..planner.plan import PlanFailed, TaskCard, make_plan
 from ..reporter.report import closest_offer
-from ..requests import NewTask, TaskRefused, add_task
+from ..requests import NO_LIMIT_PAISE, NewTask, TaskRefused, add_task
 from ..speech import MAX_LISTEN_SECONDS
 from ..suppliers.person import PERSON, ROUNDS, Round
 from .deps import Config, Database, local_only, manager, share_of
@@ -235,6 +238,33 @@ def cancel(task_id: str, manager: Manager) -> dict[str, bool]:
     return {"ok": True}
 
 
+@router.get("/tasks/{task_id}/order")
+def show_order(task_id: str, db: Database) -> dict[str, Any]:
+    if (order := order_of(db, task_id)) is None:
+        raise HTTPException(404, "There is no order yet.")
+    return order
+
+
+def with_terms(
+    db: sqlite3.Connection, conversation: sqlite3.Row, offer: dict[str, Any]
+) -> dict[str, Any]:
+    """The offer with what it includes and what one piece costs in the end."""
+    if conversation["kind"] != "quote" or not offer["price_paise"]:
+        return offer
+    terms = load_terms(db, conversation["id"])
+    count = db.execute(
+        "SELECT quantity FROM tasks WHERE id = ?", (conversation["task_id"],)
+    ).fetchone()["quantity"]
+    all_in = terms.all_in(offer["price_paise"], count)
+    problems = terms.problems(load_needs(db, conversation["task_id"]))
+    return offer | {
+        "terms": asdict(terms),
+        "all_in_paise": all_in,
+        "all_in_total_paise": all_in * count,
+        "missing": [PROBLEMS[one][0] for one in problems],
+    }
+
+
 @router.get("/tasks/{task_id}")
 def show_task(task_id: str, db: Database, manager: Manager) -> dict[str, Any]:
     task = found(db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone())
@@ -257,6 +287,7 @@ def show_task(task_id: str, db: Database, manager: Manager) -> dict[str, Any]:
     report = db.execute(
         "SELECT text, language FROM reports WHERE task_id = ?", (task_id,)
     ).fetchone()
+    message = enquiry(db, task_id)
     game = game_of(db, task)
     playing = game is not None and task["state"] == "Talking"
     return {
@@ -267,18 +298,27 @@ def show_task(task_id: str, db: Database, manager: Manager) -> dict[str, Any]:
         "item": task["item"],
         "quantity": task["quantity"],
         "needed_by": task["needed_by"],
-        "max_price_paise": None if playing else task["max_price_paise"],
+        "max_price_paise": None
+        if playing or task["max_price_paise"] == NO_LIMIT_PAISE
+        else task["max_price_paise"],
         "user_language": task["user_language"],
         "conversations": conversations,
         "follow_ups": [dict(row) for row in follow_ups],
+        "must_have": load_needs(db, task_id).in_words(),
         "shops": [
-            dict(row)
+            {
+                **row,
+                "through": through(row["source"], row["phone"]),
+                "whatsapp": whatsapp(row["phone"], message),
+            }
             for row in db.execute(
                 "SELECT id, name, phone, area, source FROM shops WHERE task_id = ?"
                 " ORDER BY position",
                 (task_id,),
             )
         ],
+        # For the user to send to the shops above. Dubash sends nothing.
+        "enquiry": message,
         "real": is_real(db, task_id),
         "good_offers": good,
         "closest_offer": closest["id"] if closest else None,
@@ -367,7 +407,7 @@ def show_conversation(
         "waits_for_you": manager.waits_for_person(row["id"]),
         "problem": manager.problems.get(row["id"]),
         "turns": said,
-        "offer": dict(offer) if offer else None,
+        "offer": with_terms(db, row, dict(offer)) if offer else None,
         # An offer can change in its day alone, so a price that stays is told once.
         "prices": [price for price, _ in groupby(prices)],
         "moves": [dict(move) for move in moves],

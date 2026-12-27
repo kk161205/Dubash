@@ -16,9 +16,9 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..money import format_rupees
-from ..numbers import in_english_words, in_hindi_words
 from .brain import SupplierReply
 from .cards import Behaviour
+from .spoken import in_english_words, in_hindi_words
 
 logger = logging.getLogger(__name__)
 

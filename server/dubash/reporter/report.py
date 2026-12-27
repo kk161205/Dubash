@@ -127,7 +127,6 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
     facts: dict[str, Any] = {
         "job": task["job"],
         "wanted": f"{need} by {spoken_day(task['needed_by'])}",
-        "user's limit": f"₹{with_commas(task['max_price_paise'])} {JOBS[task['job']].each}",
         "suppliers": suppliers,
         "best offer": None,
     }

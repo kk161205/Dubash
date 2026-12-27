@@ -12,7 +12,7 @@ from .jobs import JOBS
 from .terms import Needs, load_terms
 
 # Dubash speaks for this person if it does not know a name.
-NOBODY = "एक ग्राहक"
+NOBODY = "अपने ग्राहक"
 
 
 class LimitInText(Exception):
@@ -116,7 +116,8 @@ def build_brief(db: sqlite3.Connection, conversation_id: str) -> AgentBrief:
         (conversation_id,),
     ).fetchone():
         shared.append(
-            "You called them earlier and they asked you to call again now. Say so when you begin"
+            "You called them earlier, they had no time, and they asked you to call again. Begin"
+            " with that in a few natural words, such as आपने थोड़ी देर बाद फ़ोन करने को कहा था"
         )
     facts = "; ".join(shared)
     for text in (row["item"], facts, row["name"], row["user_name"]):

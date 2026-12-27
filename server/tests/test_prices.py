@@ -7,7 +7,8 @@ import pytest
 from dubash.conversations.text import HUMAN_CLAIM
 from dubash.desk.offers import prices_given
 from dubash.desk.prices import with_rupees
-from dubash.numbers import in_english_words, in_hindi_words, with_digits
+from dubash.numbers import with_digits
+from dubash.suppliers.spoken import in_english_words, in_hindi_words
 
 
 def found(words: str) -> list[float]:
