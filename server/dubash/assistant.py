@@ -435,6 +435,13 @@ class Assistant:
         limit = prices_given(words.replace("?", " ")) or NAMED_LIMIT.search(with_digits(words))
         return bool(limit and WANTS.search(words))
 
+    def _only_answers(self, words: str) -> bool:
+        """ "900 for one" alone was once planned as a geyser, which is an example in the prompt."""
+        if WANTS.search(words) or len(words.split()) > 7:
+            return False
+        limit = prices_given(words) or NAMED_LIMIT.search(with_digits(words))
+        return bool(limit or numbers_said(words) or A_DAY_SAID.search(words))
+
     def _answers(self, words: str, reply: Reply) -> bool:
         """ "Kal subah" and "800" answer an open question, whatever the model calls them."""
         if self.state != "asking" or "?" in words or reply.goodbye or self.task:
@@ -590,6 +597,8 @@ class Assistant:
             return None
         if says_yes(words):
             return None  # "Yes, go ahead" names nothing new.
+        if self.state == "asking" and self._only_answers(words):
+            return None
         self.count("plan")
         try:
             card = make_plan(self.llm, f"User: {words}", india_today())
@@ -811,6 +820,10 @@ class Assistant:
         usual = known.paise
         self._usual = usual if known.sure else None
         sense = judge(limit, usual, count, known.cheapest, known.sure)
+        if sense is Sense.LOOKS_LIKE_TOTAL and any(
+            FOR_EACH.search(line) for line in self._said if line.startswith("User: ")
+        ):
+            sense = Sense.HIGH  # They said "each".
         before, self._doubted = self._doubted, None
         if sense not in (Sense.HOPELESS, Sense.VERY_LOW, Sense.LOOKS_LIKE_TOTAL, Sense.UNSURE):
             return False

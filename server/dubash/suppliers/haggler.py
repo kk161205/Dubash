@@ -15,6 +15,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ..desk.terms import TOPICS
 from ..money import format_rupees
 from .brain import SupplierReply
 from .cards import Behaviour
@@ -468,6 +469,7 @@ class HagglerBrain:
         facts = self._facts(heard)
         if heard.asks_day:
             facts.append(f"I can deliver all {self.job.quantity} by {day}.")
+        self._told_now = " ".join(facts)
         if not action and not facts:
             action = "Answer what Dubash said, in character." + (
                 " If it needs your price, it is {price}." if heard.asks_price else ""
@@ -481,6 +483,7 @@ class HagglerBrain:
     # The words
 
     def reply_to(self, words: str) -> SupplierReply:
+        self._told_now = ""
         heard = self._read(words)
         action = self._decide(heard)
         self._turns += 1
@@ -513,6 +516,9 @@ class HagglerBrain:
             {"role": "user", "content": f"{talk}\nDubash: {words}\nYou:"},
         ]
         allowed = set(re.findall(r"\d[\d,]{2,}", action)) | {str(self.job.quantity)}
+        if self._gave_price:
+            # Naming its own price again is true, and people do it.
+            allowed |= {str(self.price), format_rupees(self.price * 100)}
         for _ in range(3):
             self.calls += 1
             answer = self._llm.answer(
@@ -530,6 +536,18 @@ class HagglerBrain:
             # The model likes "₹{price}", and the price already has its sign.
             say = re.sub(r"₹\s*\{price\}|\{price\}\s*(?:rupees|रुपये|रुपए)", "{price}", say)
             made_up = [one for one in AMOUNT.findall(say) if one not in allowed]
+            # A person knows their own warranty. The model once made up six months.
+            untold = [
+                topic
+                for topic in ("warranty", "gst", "delivery")
+                if re.search(TOPICS[topic], say, re.IGNORECASE)
+                and not re.search(TOPICS[topic] + r"|\bdeliver", action, re.IGNORECASE)
+            ]
+            if untold:
+                messages[1]["content"] += (
+                    f"\n(You wrote: {say}. Say nothing about {' or '.join(untold)} in this reply.)"
+                )
+                continue
             if say and not made_up and ("{price}" in say) == price:
                 return say
             messages[1]["content"] += (
@@ -538,4 +556,5 @@ class HagglerBrain:
             )
         if price:
             return "It is {price}." if language == "English" else "{price} लगेगा।"
-        return self._dice.choice(STOCK_LINES[language])
+        # An honest answer in plain words is better than a line that ignores the question.
+        return self._told_now or self._dice.choice(STOCK_LINES[language])

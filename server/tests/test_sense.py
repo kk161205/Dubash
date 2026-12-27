@@ -292,3 +292,21 @@ def test_a_size_stays_with_the_item():
     assert card.item == "10 gram gold coin"
     llm = Fixed({**PHONE, "item": "gold coin", "shareable_facts": ["Weight 10 g"]})
     assert make_plan(llm, "a 10 gram gold coin", date(2026, 12, 28)).item == "gold coin"
+
+
+def test_each_is_not_a_total(dubash, web):
+    dubash.plans = [{**WHOLE, "quantity": 25, "max_price_rupees": 9000, "shareable_facts": []}]
+    dubash.hear("25 chairs in Jaipur by 5 January, at most 9000 rupees each")
+    assert dubash.state == "working"
+    wait(dubash, web)
+
+
+def test_an_answer_is_not_a_new_job(phones, web):
+    """From a live try: "900 for one" about stools became a geyser."""
+    phones.plans = [{**PHONE, "max_price_rupees": 10}]
+    phones.hear("an iPhone in Jaipur for 10 rupees")
+    phones.plans = [{**PHONE, "max_price_rupees": 75000}]
+    reply_with(web, says("All right.", "job"))
+    phones.hear("75000 for one")
+    assert phones.state == "working" and any("10 rupees" in line for line in phones._said)
+    wait(phones, web)
