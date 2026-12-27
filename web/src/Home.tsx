@@ -7,7 +7,7 @@ import { Voice } from "./Voice";
 /** The whole job at a glance, for a visitor who will not scroll. */
 const STEPS = [
   ["Say what you want to buy or repair", "बोलिए, क्या खरीदना या ठीक कराना है"],
-  ["Dubash bargains with several suppliers", "दुभाष कई सप्लायरों से मोल-भाव करता है"],
+  ["Dubash bargains with several suppliers", "दुभाष कई सप्लायरों से मोल-भाव करती है"],
   ["You hear the best offer, and say yes or no", "सबसे अच्छा दाम सुनिए, फिर हाँ या ना कहिए"],
 ];
 

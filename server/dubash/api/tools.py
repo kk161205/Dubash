@@ -275,7 +275,7 @@ def record(body: RecordOffer, db: Database) -> Reply:
                 reply["say"] = answer_first(reply["say"], words, user)
             if reply["move"] == Move.DECLINE and "will decide" in reply["say"]:
                 buyer = "अपने ग्राहक" if name == NOBODY else f"{name} जी"
-                line = f"आपके समय के लिए धन्यवाद। मैं {buyer} को बता दूँगा, फ़ैसला उनका रहेगा। नमस्ते।"
+                line = f"आपके समय के लिए धन्यवाद। मैं {buyer} को बता दूँगी, फ़ैसला उनका रहेगा। नमस्ते।"
             else:
                 line = HINDI_LINES.get(reply["move"])
             if "very last price" in reply["say"]:

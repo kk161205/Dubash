@@ -53,6 +53,8 @@ class SarvamTranslate:
                 source_language_code="en-IN",
                 target_language_code=LANGUAGES[language].code,
                 model=TRANSLATE_MODEL,
+                # Dubash speaks with a woman's voice.
+                speaker_gender="Female",
                 numerals_format="international",
             )
         translated = reply.translated_text

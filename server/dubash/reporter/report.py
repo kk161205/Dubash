@@ -192,7 +192,7 @@ def _others(facts: dict[str, Any], language: str) -> str:
                     f"{name} ने {price} का दाम दिया, {in_hindi(fact['delivery'])} {until}{extra}।"
                 )
             elif fact["result"] == OUTCOMES["busy"]:
-                again = f" मैं {in_hindi(time)} फिर बात करूँगा।" if time else ""
+                again = f" मैं {in_hindi(time)} फिर बात करूँगी।" if time else ""
                 lines.append(f"{name} के पास समय नहीं था।{again}")
             elif heard := fact.get("unconfirmed"):
                 lines.append(f"{name} ने {heard} कहा, पर उसे पक्का नहीं किया।")

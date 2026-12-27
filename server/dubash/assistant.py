@@ -152,7 +152,7 @@ class Assistant:
                 self._say(str(problem), str(problem))
                 return
             self.state = "confirming"
-            self._say("All right, I am confirming it now.", "ठीक है, मैं अभी पक्का करता हूँ।")
+            self._say("All right, I am confirming it now.", "ठीक है, मैं अभी पक्का करती हूँ।")
         else:
             self._cancel()
             self._say("All right. Nothing was ordered.", "ठीक है। कुछ भी ऑर्डर नहीं हुआ है।")
@@ -167,7 +167,7 @@ class Assistant:
         else:
             self._say(
                 "I am still working on it. I will tell you when I have a result.",
-                "मैं अभी काम कर रहा हूँ। नतीजा मिलते ही बताऊँगा।",
+                "मैं अभी काम कर रही हूँ। नतीजा मिलते ही बताऊँगी।",
             )
 
     def _cancel(self) -> None:
@@ -197,7 +197,7 @@ class Assistant:
             card = make_plan(self.llm, "\n".join(self._said), india_today())
         except (PlanFailed, SpendingRefused) as problem:
             self._said.pop()
-            self._say(str(problem), "मैं समझ नहीं पाया। कृपया फिर से कहिए।")
+            self._say(str(problem), "मैं समझ नहीं पाई। कृपया फिर से कहिए।")
             return
         if len(self._said) == 1:
             self.remember(language=card.user_language)
@@ -270,7 +270,7 @@ class Assistant:
             self._searching.start()
         self._say(
             "I am on it. I will tell you when I have a result.",
-            "ठीक है, मैं काम पर लग गया हूँ। नतीजा मिलते ही बताऊँगा।",
+            "ठीक है, मैं काम पर लग गई हूँ। नतीजा मिलते ही बताऊँगी।",
         )
 
     def _find(self, task: str, card: TaskCard) -> None:
@@ -329,7 +329,7 @@ class Assistant:
                     self.state = "working"
                     self._say(
                         "A supplier who was busy has time now. One moment, I am asking the price.",
-                        "जो सप्लायर व्यस्त थे, उनके पास अब समय है। एक पल, मैं उनसे दाम पूछ रहा हूँ।",
+                        "जो सप्लायर व्यस्त थे, उनके पास अब समय है। एक पल, मैं उनसे दाम पूछ रही हूँ।",
                     )
             elif state in ("AwaitingDealApproval", "NoGoodOffer") and report:
                 new = report["created_at"] != self._report_at
@@ -365,7 +365,7 @@ class Assistant:
             f"The others have answered. {' and '.join(names)} asked me to call again, so I am"
             " doing that in a moment. Then you get the result.",
             f"बाकी सबने जवाब दे दिया है। {' और '.join(names)} ने दोबारा बात करने को कहा है, इसलिए मैं"
-            " बस एक पल में फिर पूछता हूँ। उसके बाद नतीजा बताऊँगा।",
+            " बस एक पल में फिर पूछती हूँ। उसके बाद नतीजा बताऊँगी।",
         )
 
     def _result(self) -> tuple[str, str, str | None, datetime] | None:

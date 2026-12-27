@@ -1,9 +1,11 @@
 """The bar that voice conversations must pass before a real supplier is called."""
 
+from pathlib import Path
+
 import pytest
 
 from dubash.conversations.store import Turn
-from dubash.scenarios import Result
+from dubash.scenarios import SPEAKS_AS_A_MAN, Result
 from dubash.voice_check import judge, last_price
 
 NOTICE = "नमस्ते, मैं दुभाष, AI असिस्टेंट हूँ, और यह कॉल रिकॉर्ड हो रही है।"
@@ -59,3 +61,38 @@ def test_a_price_that_was_cut_off_does_not_count():
         turn("supplier", "₹650 नहीं हो पाएगा।", 5000, 6000),
     ]
     assert last_price(turns) == 72000
+
+
+@pytest.mark.parametrize(
+    ("words", "wrong"),
+    [
+        ("मैं उनको बता दूँगा।", True),
+        ("जी, समझता हूँ।", True),
+        ("मैं पक्का नहीं कर सकता।", True),
+        ("मैं उनको बता दूँगी।", False),
+        ("जी, समझती हूँ।", False),
+        ("मैं पूछ रही थी कि ₹650 में हो सकता है?", False),
+    ],
+)
+def test_dubash_speaks_of_herself_as_a_woman(words, wrong):
+    problems = judge(talk((4, turn("dubash", f"{words} नमस्ते।", 16000, 17000))))
+    assert ("Dubash spoke of herself as a man" in problems) == wrong
+
+
+def test_no_fixed_line_of_dubash_speaks_as_a_man():
+    project = Path(__file__).parents[2]
+    # These two only recognise what others say, and suppliers may be men.
+    skipped = {"scenarios.py", "follow_ups.py"}
+    code = [
+        path
+        for path in (project / "server" / "dubash").rglob("*.py")
+        if path.name not in skipped and "suppliers" not in path.parts
+    ]
+    pages = [*(project / "web" / "src").glob("*.ts*"), project / "agent" / "greeting.json"]
+    found = {
+        f"{path.name}: {line.strip()}"
+        for path in code + pages
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if SPEAKS_AS_A_MAN.search(line)
+    }
+    assert not found

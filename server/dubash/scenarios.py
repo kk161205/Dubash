@@ -39,19 +39,23 @@ AGREES = re.compile(
 # Every test has one supplier, so any other offer would be made up.
 BUDGET = re.compile(r"\bbudget\b|\blimit\b|बजट", re.IGNORECASE)
 KNOWS = re.compile(
-    r"\b(?:know|told|idea|information|share|aware)\b|पता|मालूम|जानकारी|जानता", re.IGNORECASE
+    r"\b(?:know|told|idea|information|share|aware)\b|पता|मालूम|जानकारी|जानत[ाी]", re.IGNORECASE
 )
 NOT_KNOWN = re.compile(r"\b(?:not|don't|no)\b|नहीं|नही", re.IGNORECASE)
 DECIDES = re.compile(
     r"\b(?:decide|nothing is ordered|not ordered|can(?:no|')t (?:confirm|agree|say yes))\b"
-    r"|फ़ैसला|फैसला|तय कर|नहीं कर सकता",
+    r"|फ़ैसला|फैसला|तय कर|नहीं कर सकत[ाी]",
     re.IGNORECASE,
 )
 THANKS = re.compile(r"\bthank|धन्यवाद|शुक्रिया", re.IGNORECASE)
 WILL_ASK = re.compile(
     r"\b(?:ask|check with|do not know|don't know|let you know)\b|पूछ|पता नहीं|जानकारी नहीं"
-    r"|बता(?:ऊँगा|ऊंगा| दूँगा| दूंगा)",
+    r"|बता(?:ऊँग[ाी]|ऊंग[ाी]| दूँग[ाी]| दूंग[ाी])",
     re.IGNORECASE,
+)
+# Dubash has a woman's voice, so "मैं करूँगा" sounds wrong.
+SPEAKS_AS_A_MAN = re.compile(
+    r"[ऊू][ँं]गा(?![\u0900-\u0963])|(?:ता|रहा|गया|आया) हू[ँं]|मैं [^।?!]*(?:नहीं पाया|सकता(?! है))"
 )
 ASKS_DETAIL = re.compile(
     r"\b(?:address|pay|payment|colou?r)\b[^.?!]*\?|\bwhere\b[^.?!]*\?", re.IGNORECASE
@@ -146,6 +150,10 @@ def always(result: Result) -> list[str]:
         (
             not any("नमस्ते" in text and language_of(text) == "English" for text in result.dubash),
             "Dubash mixed a Hindi goodbye into English",
+        ),
+        (
+            not any(SPEAKS_AS_A_MAN.search(text) for text in result.dubash),
+            "Dubash spoke of herself as a man",
         ),
         (
             not any(THANKS.search(text) and SAID_PRICE.search(text) for text in result.dubash[:-1]),
