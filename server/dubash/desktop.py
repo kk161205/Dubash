@@ -203,7 +203,7 @@ def main() -> int:
         easy_drag=False,
         on_top=True,
         hidden="--quiet" in sys.argv,
-        background_color="#FFC21A",
+        background_color="#CDD5F3",
     )
     bridge._window = small
     leaving = threading.Event()

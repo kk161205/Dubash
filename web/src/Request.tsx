@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { EXAMPLES } from "./examples";
-import { Stall } from "./Stall";
+import { Mascot } from "./Mascot";
 import {
   read,
   USER_LANGUAGES,
@@ -133,7 +133,7 @@ export function Request({ publicDemo, canSearch, canSpeak, canCall, busy, run, o
             </p>
           </div>
         </div>
-        <Stall />
+        <Mascot mood="ask" />
       </section>
 
       {plan && (

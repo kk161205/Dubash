@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { read, rupees, type Credits, type Status } from "./api";
-import { Home } from "./Home";
+import { goTo, Home } from "./Home";
+import { Logo } from "./Mascot";
 import { Request } from "./Request";
 import { TaskView } from "./TaskView";
 
@@ -43,12 +44,23 @@ export function App() {
       <header className="top">
         {task ? (
           <button className="brand" onClick={() => open(first)}>
-            Dubash
+            <Logo /> Dubash
           </button>
         ) : (
-          <strong className="brand">Dubash</strong>
+          <strong className="brand">
+            <Logo /> Dubash
+          </strong>
         )}
         <span lang="hi">दो भाषा</span>
+        {!task && (
+          <nav>
+            <button onClick={() => goTo("how")}>How it works</button>
+            <button onClick={() => goTo("app")}>Windows app</button>
+            <button className="main" onClick={() => goTo("speak")}>
+              Try it
+            </button>
+          </nav>
+        )}
       </header>
       {problem && (
         <p className="notice" role="alert">
@@ -92,6 +104,7 @@ export function App() {
       )}
       <footer>
         <span>Dubash is an AI. It agrees to nothing until you say yes.</span>
+        <a href="https://github.com/kk161205/dubash">Code on GitHub</a>
         {busy && <strong role="status">Working…</strong>}
         {credits && !status?.public_demo && (
           <span>

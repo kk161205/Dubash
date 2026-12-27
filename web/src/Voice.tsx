@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call, read, rupees } from "./api";
 import { EXAMPLES } from "./examples";
+import { Mascot, Microphone, type Mood as Pose } from "./Mascot";
 
 type Step = { who: string; state: string; price_paise: number | null };
 type Now = {
@@ -241,7 +242,7 @@ export function Voice({ inPage, work, seeWork }: Props) {
         URL.revokeObjectURL(sound);
         if (moodNow.current !== "speaking") return;
         feel("quiet");
-        // Only if it was heard to the end. A tap on the orb cuts it off and listens by itself.
+        // Only if it was heard to the end. A tap on Dubash cuts it off and listens by itself.
         // Without a microphone, the person answers on the screen.
         if (asks && audio.ended && !noMicrophone.current) start();
       } catch {
@@ -268,6 +269,16 @@ export function Voice({ inPage, work, seeWork }: Props) {
 
   const busy = now?.state === "working" || now?.state === "confirming";
   const look = mood === "quiet" && busy ? "working" : mood;
+  const pose: Pose =
+    look === "asking" || look === "listening"
+      ? "listen"
+      : look === "thinking" || look === "working" || look === "speaking"
+        ? "talk"
+        : now?.state === "deciding" || now?.state === "asking"
+          ? "ask"
+          : now?.state === "done"
+            ? "done"
+            : "rest";
   const label = now?.about.language === "Hindi" ? HINDI : ENGLISH;
   const words =
     look === "asking" || look === "listening" || look === "thinking"
@@ -279,6 +290,7 @@ export function Voice({ inPage, work, seeWork }: Props) {
 
   return (
     <section
+      id="speak"
       className={inPage ? "voice in-page" : "voice"}
       data-look={look}
       data-steps={!!now?.steps.length}
@@ -305,10 +317,7 @@ export function Voice({ inPage, work, seeWork }: Props) {
       ) : (
         <>
           <button className="orb" ref={orb} onClick={start} aria-label="Speak to Dubash">
-            <i />
-            <i />
-            <i />
-            {inPage && <Microphone />}
+            <Mascot mood={pose} />
           </button>
           <div className="line">
             {heard && look !== "listening" && (
@@ -326,7 +335,10 @@ export function Voice({ inPage, work, seeWork }: Props) {
             {inPage && look === "quiet" && now?.state === "idle" && !now.say.text && (
               <>
                 <button className="main speak" onClick={start}>
-                  Tap and speak <span lang="hi">दबाइए और बोलिए</span>
+                  <Microphone />
+                  <span>
+                    Tap and speak <span lang="hi">दबाइए और बोलिए</span>
+                  </span>
                 </button>
                 <p className="heard">
                   Say what, how many, your area and your highest price. For example:
@@ -399,21 +411,23 @@ export function Voice({ inPage, work, seeWork }: Props) {
               maxLength={2000}
               onChange={(event) => setTyped(event.target.value)}
             />
-            {typed.trim() && <button className="main">Send</button>}
+            {typed.trim() ? (
+              <button className="main">Send</button>
+            ) : (
+              <button
+                type="button"
+                className={look === "listening" ? "main round" : "round"}
+                onClick={start}
+                aria-label={look === "listening" ? "Stop listening" : "Speak to Dubash"}
+              >
+                <Microphone />
+              </button>
+            )}
           </form>
         </>
       )}
       <audio ref={player} />
     </section>
-  );
-}
-
-function Microphone() {
-  return (
-    <svg className="microphone" viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="9" y="3" width="6" height="11" rx="3" />
-      <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" />
-    </svg>
   );
 }
 

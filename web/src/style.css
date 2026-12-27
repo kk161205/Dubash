@@ -1,15 +1,17 @@
-/* Marigold, rani pink and deep violet: the colours of a painted Indian shop front. */
+/* Blue and brick red on white, the colours of the letter D that is the face of Dubash. */
 :root {
   color-scheme: light;
   --page: #ffffff;
-  --sun: #ffc21a;
-  --pale: #fff4d1;
-  --ink: #2b1150;
-  --quiet: #64547c;
-  --line: #ddd3e8;
-  --pink: #d41253;
+  --blue: #2c429c;
+  --soft: #cdd5f3;
+  --pale: #e9ecf9;
+  --ink: #17173b;
+  --quiet: #55587a;
+  --line: #cdd5f3;
+  --brick: #c2412d;
   --edge: max(5vw, 1rem, calc((100vw - 77rem) / 2));
-  font: 1.0625rem/1.55 Mukta, "Noto Sans", "Nirmala UI", system-ui, sans-serif;
+  --letters: "Anek Latin Variable", "Anek Devanagari Variable", "Noto Sans", "Nirmala UI", system-ui, sans-serif;
+  font: 1.0625rem/1.5 var(--letters);
   background: var(--page);
   color: var(--ink);
 }
@@ -39,19 +41,19 @@ h1,
 h2,
 h3,
 .brand,
-.price-big,
-.stall text {
-  font-family: "Baloo 2", Mukta, "Nirmala UI", sans-serif;
-  line-height: 1.08;
+.price-big {
+  font-family: var(--letters);
+  line-height: 1.06;
+  letter-spacing: -0.015em;
   text-wrap: balance;
 }
 h1 {
   font-size: clamp(2.2rem, 5vw, 3.5rem);
-  font-weight: 800;
+  font-weight: 700;
 }
 h2 {
   font-size: clamp(1.7rem, 3.4vw, 2.4rem);
-  font-weight: 800;
+  font-weight: 700;
 }
 h3 {
   font-size: 1.25rem;
@@ -68,11 +70,12 @@ small {
 }
 .notice {
   padding-block: 0.8rem;
-  background: #ffe1e8;
+  background: #fbe3de;
 }
 
 /* Buttons and fields */
 button,
+.button,
 .file,
 input,
 select,
@@ -94,6 +97,7 @@ textarea {
   resize: vertical;
 }
 button,
+.button,
 .file {
   display: inline-flex;
   align-items: center;
@@ -112,22 +116,25 @@ button:disabled {
 }
 :focus-visible,
 .file:focus-within {
-  outline: 3px solid var(--pink);
+  outline: 3px solid var(--brick);
   outline-offset: 2px;
 }
 .main {
-  background: var(--pink);
-  border-color: var(--pink);
+  background: var(--brick);
+  border-color: var(--brick);
   color: #fff;
   padding-inline: 1.4rem;
 }
-.main:hover:enabled {
-  background: #ab0a40;
-  border-color: #ab0a40;
+.button {
+  text-decoration: none;
+}
+.main:hover:not(:disabled) {
+  background: #96301f;
+  border-color: #96301f;
 }
 .recording {
-  background: #ffe1e8;
-  border-color: var(--pink);
+  background: #fbe3de;
+  border-color: var(--brick);
 }
 .file {
   position: relative;
@@ -152,60 +159,61 @@ button:disabled {
 
 /* Top of every page */
 .top {
-  background: var(--sun);
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 0.6rem;
-  padding-block: 1.1rem 0.4rem;
+  padding-block: 0.8rem;
 }
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
   font-size: 1.75rem;
-  font-weight: 800;
+  font-weight: 750;
 }
-.top span {
-  font-weight: 600;
+.logo {
+  width: 2.5rem;
+}
+.top > span {
+  font-weight: 500;
+}
+.top nav {
+  margin-left: auto;
+  display: flex;
+  gap: 0.5rem;
+}
+.top nav button:not(.main) {
+  border-color: transparent;
+}
+.top nav button:not(.main):hover {
+  background: var(--pale);
 }
 
-/* First page */
+/* First page of the step-by-step plan */
 .hero {
-  background: var(--sun);
   display: grid;
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
   gap: 1rem clamp(1.5rem, 4vw, 4rem);
-  align-items: end;
-  padding-block: clamp(1rem, 2.5vw, 2.5rem) 0;
+  align-items: center;
+  padding-block: clamp(1rem, 2.5vw, 2.5rem) clamp(2rem, 4vw, 3.5rem);
 }
-.hero h1 {
+.hero:not(.home) {
+  background: var(--soft);
+}
+.hero:not(.home) h1 {
   grid-column: 1 / -1;
 }
-.hero > div {
+.hero > div:not(.scene) {
   display: grid;
   gap: 1.1rem;
-  padding-bottom: clamp(1.5rem, 3.5vw, 3rem);
 }
 .hero > div > p {
   max-width: 36rem;
-  font-size: 1.125rem;
+  font-size: 1.1875rem;
 }
-.stall {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-.stall text {
-  font-weight: 800;
-}
-.stall .sign {
-  font-size: 34px;
-  fill: #2b1150;
-}
-.stall .was {
-  font-size: 54px;
-  fill: #2b1150;
-}
-.stall .now {
-  font-size: 72px;
-  fill: #ffc21a;
+.hero > .mascot {
+  max-width: 24rem;
+  margin-inline: auto;
 }
 .ask {
   display: grid;
@@ -213,7 +221,6 @@ button:disabled {
   background: #fff;
   border-radius: 1.25rem;
   padding: clamp(1rem, 2vw, 1.5rem);
-  box-shadow: 0 0.5rem 0 #e5a500;
 }
 .ask > label {
   font-weight: 700;
@@ -242,43 +249,20 @@ button:disabled {
 .how h3 {
   margin-bottom: 0.3rem;
 }
-.play {
-  margin-top: auto;
-  background: var(--pink);
-  color: #fff;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1.25rem 3rem;
-  padding-block: clamp(1.75rem, 3.5vw, 3rem);
-}
-.play div {
-  max-width: 44rem;
-  display: grid;
-  gap: 0.5rem;
-}
-.play button {
-  background: var(--sun);
-  border-color: var(--sun);
-  color: var(--ink);
-  font-size: 1.1875rem;
-  padding: 0.6rem 1.6rem;
-}
-.play :focus-visible {
-  outline-color: #fff;
-}
 footer {
   background: var(--ink);
-  color: #e9def7;
+  color: #e3e8fb;
   padding-block: 1.1rem;
   font-size: 0.9375rem;
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem 2rem;
 }
-main:not(:has(.play)) footer {
+main > footer {
   margin-top: auto;
+}
+footer a {
+  color: inherit;
 }
 
 /* Checking the plan */
@@ -305,7 +289,7 @@ main:not(:has(.play)) footer {
   font-weight: 400;
 }
 .fields .private {
-  background: var(--sun);
+  background: var(--soft);
   border-radius: 1rem;
   padding: 0.8rem;
 }
@@ -395,7 +379,7 @@ main:not(:has(.play)) footer {
 
 /* A running or finished task */
 .state {
-  background: var(--sun);
+  background: var(--soft);
   padding-block: 1rem 1.75rem;
   display: grid;
   gap: 0.4rem;
@@ -417,7 +401,7 @@ main:not(:has(.play)) footer {
 .agreed strong,
 .price-big {
   font-size: clamp(2.6rem, 6vw, 4rem);
-  font-weight: 800;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 .report {
@@ -447,7 +431,7 @@ main:not(:has(.play)) footer {
   border-radius: 1.25rem;
 }
 .offers li > strong {
-  font: 800 1.6rem/1 "Baloo 2", Mukta, sans-serif;
+  font: 700 1.6rem/1 var(--letters);
   font-variant-numeric: tabular-nums;
 }
 .offers .best {
@@ -458,10 +442,10 @@ main:not(:has(.play)) footer {
 }
 .offers .best > strong {
   font-size: clamp(2.6rem, 6vw, 4rem);
-  color: var(--sun);
+  color: var(--soft);
 }
 .offers .best small {
-  color: #e2d5f3;
+  color: #cdd5f3;
 }
 .offers span {
   font-weight: 700;
@@ -488,7 +472,7 @@ main:not(:has(.play)) footer {
   margin: 0.75rem 1rem;
 }
 .talk.live {
-  border-color: var(--pink);
+  border-color: var(--brick);
 }
 .talk header {
   display: grid;
@@ -502,13 +486,13 @@ main:not(:has(.play)) footer {
 .talk header strong {
   grid-column: 2;
   grid-row: 1 / span 2;
-  font: 800 1.75rem/1 "Baloo 2", Mukta, sans-serif;
+  font: 700 1.75rem/1 var(--letters);
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
 .talk header small {
   display: block;
-  font: 400 0.875rem/1.3 Mukta, sans-serif;
+  font: 400 0.875rem/1.3 var(--letters);
 }
 .live .quiet::before {
   content: "";
@@ -517,10 +501,10 @@ main:not(:has(.play)) footer {
   height: 0.6rem;
   margin-right: 0.4rem;
   border-radius: 50%;
-  background: var(--pink);
+  background: var(--brick);
 }
 .rival {
-  color: var(--pink);
+  color: var(--brick);
   font-weight: 600;
   font-size: 0.9375rem;
 }
@@ -541,7 +525,7 @@ main:not(:has(.play)) footer {
 }
 .words .supplier {
   justify-self: start;
-  background: #f1ebf7;
+  background: var(--pale);
   border-bottom-left-radius: 0.25rem;
 }
 .words .dubash {
@@ -553,7 +537,7 @@ main:not(:has(.play)) footer {
 .words .switch {
   justify-self: center;
   padding: 0.1rem 0.8rem;
-  background: var(--sun);
+  background: var(--soft);
   font-size: 0.875rem;
   font-weight: 700;
 }
@@ -585,12 +569,8 @@ audio {
   .hero {
     grid-template-columns: minmax(0, 1fr);
   }
-  .hero > div {
-    padding-bottom: 0.5rem;
-  }
-  .stall {
-    max-width: 30rem;
-    margin-inline: auto;
+  .hero:not(.home) > .mascot {
+    display: none;
   }
   .how,
   .found,

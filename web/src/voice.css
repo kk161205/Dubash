@@ -3,17 +3,18 @@
   --level: 0;
   height: 100vh;
   min-height: 0;
-  background: linear-gradient(#ffd45c, var(--sun) 45%, #ffb01a);
+  background: var(--soft);
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
   grid-auto-rows: auto;
   overflow: hidden;
 }
 .voice.in-page {
-  height: 37rem;
+  height: 38rem;
   background: #fff;
+  color: var(--ink);
   border-radius: 1.5rem;
-  margin-bottom: clamp(1.5rem, 3.5vw, 3rem);
+  scroll-margin-block: 1rem;
 }
 .voice > * {
   padding-inline: 1.1rem;
@@ -38,51 +39,22 @@
 .voice header button:hover {
   background: #ffffff80;
 }
+/* Dubash herself. A tap on her starts listening too. */
 .orb {
-  position: relative;
-  width: 9.5rem;
-  height: 9.5rem;
-  margin: 0.9rem auto;
+  width: 12rem;
+  margin: 0.4rem auto 0.6rem;
   padding: 0;
   border: 0;
   background: none;
-  border-radius: 50%;
+  border-radius: 2rem;
 }
-.voice[data-steps="true"] .orb {
-  width: 6.5rem;
-  height: 6.5rem;
-  margin-block: 0.5rem;
-}
-.orb i {
-  position: absolute;
-  inset: 0;
-  border-radius: 47% 53% 56% 44% / 52% 45% 55% 48%;
-  animation: turn 14s linear infinite;
+.orb .body {
+  scale: calc(1 + var(--level) * 0.12);
   transition: scale 90ms linear;
 }
-.orb i:nth-child(1) {
-  background: #ffffffa6;
-  scale: calc(0.96 + var(--level) * 0.5);
-}
-.orb i:nth-child(2) {
-  background: var(--pink);
-  scale: calc(0.8 + var(--level) * 0.3);
-  animation-duration: 9s;
-  animation-direction: reverse;
-}
-.orb i:nth-child(3) {
-  background: var(--ink);
-  scale: calc(0.52 + var(--level) * 0.16);
-  animation-duration: 6s;
-}
-.voice[data-look="working"] .orb i,
-.voice[data-look="thinking"] .orb i {
-  animation-duration: 2.6s;
-}
-.voice[data-look="speaking"] .orb i:nth-child(2) {
-  animation:
-    turn 5s linear infinite reverse,
-    speak 0.62s ease-in-out infinite alternate;
+.voice[data-steps="true"] .orb {
+  width: 7.5rem;
+  margin-block: 0.2rem 0.4rem;
 }
 .voice .line {
   text-align: center;
@@ -126,14 +98,11 @@
 }
 .steps li[data-state="live"] {
   background: #fff;
-  box-shadow: inset 0.3rem 0 0 var(--pink);
+  box-shadow: inset 0.3rem 0 0 var(--brick);
 }
 .steps small {
   font-size: 0.9rem;
   color: var(--quiet);
-}
-.in-page .orb i:nth-child(1) {
-  background: var(--sun);
 }
 .in-page .steps li,
 .in-page .steps li[data-state="live"],
@@ -165,23 +134,125 @@
   gap: 0.9rem;
   padding-block: 1rem;
 }
-@keyframes turn {
-  to {
-    rotate: 1turn;
+
+/* The letter D. Only its arms, eyes and mouth move. */
+.mascot {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.mascot.logo {
+  width: 2.5rem;
+}
+.mascot .legs,
+.mascot .arm {
+  fill: none;
+  stroke: #1f3079;
+  stroke-width: 26;
+  stroke-linecap: round;
+}
+.mascot .legs {
+  stroke-width: 30;
+}
+.mascot .eyes,
+.mascot .mouth {
+  fill: var(--ink);
+}
+.mascot .stroke {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 9;
+  stroke-linecap: round;
+}
+.mascot .body {
+  transform-origin: 200px 320px;
+  transition: rotate 250ms ease-out;
+}
+.mascot[data-mood="listen"] .body {
+  rotate: 6deg;
+}
+.mascot[data-mood="ask"] .body {
+  rotate: -6deg;
+}
+.mascot .eyes {
+  transform-origin: 208px 178px;
+  animation: blink 4.6s infinite;
+}
+.mascot[data-mood="talk"] .mouth {
+  transform-origin: 208px 216px;
+  animation: speak 0.32s ease-in-out infinite alternate;
+}
+.mascot[data-mood="talk"] .arm {
+  animation: wave 0.9s ease-in-out infinite alternate;
+}
+.mascot .left {
+  transform-origin: 98px 222px;
+}
+.mascot .right {
+  transform-origin: 318px 222px;
+  animation-direction: alternate-reverse !important;
+}
+@keyframes blink {
+  0%,
+  95%,
+  100% {
+    scale: 1;
+  }
+  97.5% {
+    scale: 1 0.1;
   }
 }
 @keyframes speak {
   to {
-    scale: 0.96;
+    scale: 1 0.35;
+  }
+}
+@keyframes wave {
+  from {
+    rotate: -5deg;
+  }
+  to {
+    rotate: 7deg;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .orb i {
+  .mascot * {
     animation: none !important;
+    transition: none !important;
   }
 }
+.microphone {
+  flex: none;
+  width: 1.7rem;
+  height: 1.7rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.speak {
+  gap: 0.8rem;
+  padding: 0.7rem 1.6rem 0.7rem 1.3rem;
+  font-size: 1.35rem;
+  line-height: 1.2;
+  text-align: left;
+}
+.speak [lang="hi"] {
+  display: block;
+  font-size: 1.1rem;
+  font-weight: 500;
+}
+.voice .speak {
+  justify-self: center;
+}
+.voice .round {
+  flex: none;
+  width: 2.9rem;
+  padding: 0;
+  border-radius: 50%;
+}
 
-/* Around it on the website */
+/* The website around her */
 button.brand {
   background: none;
   border: 0;
@@ -189,21 +260,233 @@ button.brand {
   min-height: 0;
 }
 .home {
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
 }
-.home {
-  grid-template-rows: auto 1fr;
+.home > div:not(.scene) {
+  justify-items: start;
 }
-.home h1 {
-  grid-column: 1;
+.home p.note,
+.note {
+  font-size: 1rem;
+  max-width: 36rem;
 }
-.home > div {
-  align-self: end;
-  padding-bottom: 0;
+.scene {
+  background: var(--soft);
+  border-radius: 1.75rem;
+  padding: 1.4rem;
+  display: grid;
+  gap: 0.8rem;
 }
-.home .voice {
-  align-self: start;
-  grid-area: 1 / 2 / 3 / 3;
+.scene .mascot {
+  width: min(20rem, 72%);
+  margin-inline: auto;
+}
+.sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+.sides p {
+  position: relative;
+  background: #fff;
+  border-radius: 1.1rem;
+  padding: 0.7rem 0.9rem;
+  text-align: center;
+  font-size: 1.05rem;
+}
+.sides p::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 25%;
+  width: 1.3rem;
+  height: 1.1rem;
+  background: #fff;
+  clip-path: polygon(0 0, 100% 0, 80% 100%);
+}
+.sides p:last-child::after {
+  right: auto;
+  left: 25%;
+  scale: -1 1;
+}
+.sides strong {
+  display: block;
+  font-size: 1.35rem;
+}
+.sides s {
+  font-weight: 500;
+  text-decoration-color: var(--brick);
+  text-decoration-thickness: 0.15em;
+}
+.sides b {
+  color: var(--brick);
+  font-size: 1.6rem;
+}
+.job,
+.try {
+  background: var(--blue);
+  color: #fff;
+  padding-block: clamp(2.5rem, 5vw, 5rem);
+}
+.job ol {
+  list-style: none;
+  margin: clamp(1.75rem, 3vw, 3rem) 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1.5rem;
+}
+.job li {
+  position: relative;
+  border-top: 4px solid #8fa0e6;
+  padding-top: 1.2rem;
+  display: grid;
+  align-content: start;
+  gap: 0.5rem;
+}
+.job li::before {
+  content: "";
+  position: absolute;
+  top: -12px;
+  left: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  background: var(--blue);
+  border: 5px solid #fff;
+}
+.job h3 span {
+  display: block;
+  font-size: 1.05rem;
+  font-weight: 500;
+  margin-top: 0.25rem;
+}
+.job .tool {
+  font-size: 0.95rem;
+  color: #c6cff5;
+}
+.proof {
+  background: var(--pale);
+}
+.proof,
+.try,
+.install {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 2rem clamp(1.75rem, 5vw, 4.5rem);
+  align-items: center;
+  padding-block: clamp(2.5rem, 5vw, 5rem);
+}
+.proof > div:first-child,
+.try > div,
+.install > div:first-child {
+  display: grid;
+  gap: 1.1rem;
+  justify-items: start;
+}
+.prices {
+  display: grid;
+  gap: 1.5rem;
+}
+.prices > div {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  gap: 1rem;
+  align-items: center;
+}
+.prices > div p {
+  font-size: 0.95rem;
+}
+.prices strong {
+  display: block;
+  font-size: 1.75rem;
+  line-height: 1.1;
+}
+.prices i {
+  position: relative;
+  height: 0.75rem;
+  border-radius: 1rem;
+  background: linear-gradient(var(--at-colour, var(--blue)) 0 0) no-repeat 0 / var(--at) var(--soft);
+}
+.prices i::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: var(--at);
+  width: 1.5rem;
+  height: 1.5rem;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: var(--at-colour, var(--blue));
+}
+.prices > div:nth-child(3) {
+  --at-colour: var(--brick);
+}
+.scale {
+  display: flex;
+  justify-content: space-between;
+  padding-left: 7rem;
+  font-size: 0.95rem;
+}
+.try > div ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.try > div ul button {
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.install ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  counter-reset: step;
+  display: grid;
+  gap: 1.2rem;
+}
+.install li {
+  counter-increment: step;
+  position: relative;
+  padding-left: 3.75rem;
+}
+.install li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  background: var(--blue);
+  color: #fff;
+  font-weight: 700;
+  font-size: 1.25rem;
+  display: grid;
+  place-items: center;
+}
+.install a:not(.button) {
+  color: var(--blue);
+}
+.install .scene {
+  padding: clamp(1.25rem, 3vw, 3rem) clamp(1.25rem, 3vw, 3rem) 0;
+}
+.window {
+  width: min(100%, 21rem);
+  margin-inline: auto;
+  background: #fff;
+  border-radius: 1rem 1rem 0 0;
+  padding: 1.1rem 1.25rem 2rem;
+  text-align: center;
+}
+.window p {
+  display: flex;
+  justify-content: space-between;
 }
 .work {
   padding-inline: 0 !important;
@@ -211,121 +494,48 @@ button.brand {
 .work > * {
   padding-inline: var(--edge);
 }
-.lives {
-  display: grid;
-  grid-template-columns: 1.4fr 1fr;
-  gap: 2rem clamp(2rem, 5vw, 5rem);
-  padding-block: 0 clamp(2rem, 4vw, 3.5rem);
-}
-.lives div {
-  display: grid;
-  gap: 0.7rem;
-  align-content: start;
-  justify-items: start;
-}
-@media (max-width: 56rem) {
-  .home,
-  .lives {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .home .voice {
-    grid-area: auto;
-  }
-  .home .stall {
-    display: none;
-  }
-}
 /* The whole result must be readable next to the two answers. */
 .voice:has(.answers) .orb {
-  width: 4.5rem;
-  height: 4.5rem;
+  width: 5.5rem;
 }
 .voice:has(.answers) .heard {
   display: none;
 }
-
-/* A first visitor must see at once that this is where to speak, and what happens next. */
-.microphone {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  width: 30%;
-  fill: #fff;
-  stroke: #fff;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-}
-.microphone path {
-  fill: none;
-}
-.voice .speak {
-  justify-self: center;
-  font-size: 1.2rem;
-  padding: 0.7rem 1.3rem;
-  white-space: nowrap;
-}
-.voice .speak span {
-  font-weight: 400;
-  margin-inline-start: 0.4rem;
-}
-.three {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  counter-reset: step;
-  display: grid;
-  gap: 0.9rem;
-}
-.three li {
-  counter-increment: step;
-  display: grid;
-  grid-template-columns: 2.6rem 1fr;
-  column-gap: 0.9rem;
-  align-items: center;
-  font-size: 1.2rem;
-  line-height: 1.35;
-}
-.three li::before {
-  content: counter(step);
-  grid-row: 1 / 3;
-  width: 2.6rem;
-  height: 2.6rem;
-  border-radius: 50%;
-  background: var(--ink);
-  color: var(--sun);
-  font-weight: 800;
-  font-size: 1.35rem;
-  display: grid;
-  place-items: center;
-}
-.three span {
-  font-size: 1.05rem;
-}
-.home .stall {
-  max-width: 24rem;
-}
 @media (max-width: 56rem) {
-  /* On a phone the place to speak comes first. */
-  .home .voice {
-    order: 1;
-    margin-bottom: 0.5rem;
+  .home,
+  .proof,
+  .try,
+  .install,
+  .job ol {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .home > div {
-    order: 2;
-    padding-bottom: 1.5rem;
+  .job ol {
+    gap: 0;
+  }
+  .job li {
+    border-top: 0;
+    border-left: 4px solid #8fa0e6;
+    margin-left: 0.5rem;
+    padding: 0 0 1.6rem 1.6rem;
+  }
+  .job li::before {
+    top: 0;
+    left: -12px;
+  }
+  .top nav button:not(.main) {
+    display: none;
   }
 }
 @media (max-width: 34rem) {
   .voice.in-page {
-    height: 39rem;
+    height: auto;
+    min-height: 39rem;
+    grid-template-rows: auto auto minmax(max-content, 1fr);
   }
-  .in-page .orb {
-    width: 7rem;
-    height: 7rem;
-    margin-block: 0.4rem;
+  .home .speak {
+    width: 100%;
   }
-  .voice .speak {
-    font-size: 1.05rem;
-    padding-inline: 0.9rem;
+  .orb {
+    width: 10rem;
   }
 }
