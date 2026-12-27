@@ -32,7 +32,7 @@ A_DAY = {
     "plan": 15,
     "chat": 80,
     "speech": 40,
-    "talk": 5,
+    "talk": 8,
     "deal": 6,
     "report": 6,
     "game": 5,

@@ -152,7 +152,9 @@ class Assistant:
     _chat: list[dict[str, Any]] = field(default_factory=list)
     _asked: int = 0
     _offer: str | None = None
-    _limit: str | None = None
+    _card: TaskCard | None = None
+    # What the last question asked for.
+    _lacking: list[str] = field(default_factory=list)
     # The user asked for an earlier job again, so Dubash says what that means.
     _again: bool = False
     _report_at: str | None = None
@@ -237,7 +239,7 @@ class Assistant:
             self._request(words)
             return
         reply = self._talk(words)
-        if reply and not reply.wants_job:
+        if reply and reply.kind == "talk":
             self._reply(reply)
             return
         if reply and reply.again is not None:
@@ -257,9 +259,7 @@ class Assistant:
             reply = self._talk(words)
             if reply and reply.decision == "no":
                 answer = False
-            elif reply and reply.wants_job:
-                self._cancel(keep_request=True)
-                self._request(words, reply)
+            elif reply and reply.kind != "talk" and self._change(words):
                 return
             elif reply:
                 self._reply(reply)
@@ -291,7 +291,9 @@ class Assistant:
             # There is an offer already, and only a call back is still to come.
             self._tell_result()
         elif reply := self._talk(words):
-            self._reply(reply)
+            changed = reply.kind != "talk" and self.state == "working" and self._change(words)
+            if not changed:
+                self._reply(reply)
         else:
             self._say(
                 "I am still working on it. I will tell you when I have a result.",
@@ -312,8 +314,55 @@ class Assistant:
     def _forget_request(self) -> None:
         self.state, self.task, self._offer = "idle", None, None
         self._said, self._asked, self._shops, self._again = [], 0, None, False
+        self._lacking = []
 
     # A new request
+
+    def _change(self, words: str) -> bool:
+        """Starts the job again with another limit, number, day or kind of thing."""
+        old = self._card
+        if not old:
+            return False
+        self.count("plan")
+        try:
+            card = make_plan(self.llm, "\n".join([*self._said, f"User: {words}"]), india_today())
+        except (PlanFailed, SpendingRefused):
+            return False
+        before, after = (
+            set((old.item or "").lower().split()),
+            set((card.item or "").lower().split()),
+        )
+        if not before & after:
+            self._say(
+                "Let us finish this one first. Then I will do the next.",
+                "पहले यह काम पूरा कर लेते हैं। फिर अगला करूँगी।",
+            )
+            return True
+        same_thing = before <= after or after <= before
+        if same_thing and all(
+            getattr(old, name) == getattr(card, name)
+            for name in ("quantity", "needed_by", "max_price_rupees")
+        ):
+            return False
+        card.place = card.place or old.place
+        if self._missing(card):
+            return False
+        self._cancel(keep_request=True)
+        self._said.append(f"User: {words}")
+        self._start(card, self.about().get("name"))
+        if self.state == "working":
+            # Say what changed, and not also "I am on it".
+            self._chat.pop()
+            limit = card.max_price_rupees
+            self._say(
+                f"All right, at most ₹{limit}. I am asking the suppliers again."
+                if limit != old.max_price_rupees
+                else "All right, I am asking the suppliers again with that change.",
+                f"ठीक है, ज़्यादा से ज़्यादा ₹{limit}। मैं सप्लायरों से फिर पूछ रही हूँ।"
+                if limit != old.max_price_rupees
+                else "ठीक है, इस बदलाव के साथ मैं सप्लायरों से फिर पूछ रही हूँ।",
+            )
+        return True
 
     def _request(self, words: str, reply: Reply | None = None) -> None:
         if self.state == "done":
@@ -340,8 +389,8 @@ class Assistant:
         else:
             card.place = about.get("place")
         missing = self._missing(card)
-        if missing == ["item"] and reply:
-            # The model has asked for it in its own words.
+        if reply and (missing == ["item"] or (missing and missing == self._lacking)):
+            # Asking the same thing again in the same words sounds like a machine.
             self._said.append(f"Dubash asked: {reply.reply}")
             self.state = "asking"
             self._reply(reply)
@@ -367,6 +416,7 @@ class Assistant:
 
     def _ask(self, missing: list[str], card: TaskCard) -> None:
         self._asked += 1
+        self._lacking = missing
         self.state = "asking"
         english = " and ".join(QUESTIONS[name][0] for name in missing)
         hindi = ", और ".join(QUESTIONS[name][1] for name in missing)
@@ -404,7 +454,7 @@ class Assistant:
             self._say(str(problem), str(problem))
             return
         self.state, self._report_at, self._said_waiting = "working", None, False
-        self._limit = card.max_price_rupees
+        self._card = card
         self._said.append("Dubash started to look for offers.")
         if card.place and self.search:
             self._searching = threading.Thread(
@@ -659,9 +709,11 @@ class Assistant:
     def _situation(self) -> str:
         """What is going on, for the model that chats. It never reaches the bargaining AI."""
         if not self.task:
+            lacking = " and ".join(QUESTIONS[name][0] for name in self._lacking)
             return {
-                "asking": "You asked for a detail that is still missing for a job. If you answer"
-                " something else first, you may remind them of it in a few words.",
+                "asking": "They want a job done, and you still need to know"
+                f" {lacking or 'what they need'}. After you have answered their question, remind"
+                " them of that in a few words.",
                 "done": "The last job has just ended.",
             }.get(self.state, "No job is going on.")
         db = connect(self.database)
@@ -690,7 +742,8 @@ class Assistant:
                 " minute. You do one job at a time. If they ask for another, say that it comes"
                 " after this one.",
                 "asking": "No offer was within their limit. They may raise it or let it go.",
-                "deciding": "You have told them the best offer, and wait for a clear yes or no."
+                "deciding": "You have told them the best offer. You are waiting for THEIR yes or"
+                " no, not for a supplier."
                 " Nothing is agreed yet. You have already bargained as far as you could. If they"
                 " want other terms, they can say so, and you ask everybody again.",
                 "confirming": "They said yes, and you are confirming it with the supplier now.",
@@ -774,7 +827,7 @@ class Assistant:
             "quantity": task["quantity"],
             "job": task["job"],
             "place": self.about().get("place", ""),
-            "limit": self._limit or "",
+            "limit": (self._card.max_price_rupees if self._card else "") or "",
             "best": with_commas(offer["price_paise"]) if offer else "",
             "supplier": offer["name"] if offer else "",
             "day": india_today().isoformat(),
