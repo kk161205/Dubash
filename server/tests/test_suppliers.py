@@ -303,13 +303,12 @@ def test_practice_prices_fit_any_task():
 
 
 def test_the_usual_price_is_found_without_the_limit():
-    llm = FakeLLM(json.dumps({"known": True, "low": 130000, "high": 140000}))
+    llm = FakeLLM(json.dumps({"like": "it", "low": 130000, "high": 140000}))
     assert usual_price(llm, "buy", "iPhone 17 Pro", 1, ["256 GB"]) == 135_000_00
     pricing = fit_to_task(load_card("supplier_1"), 135_000_00, 1, 7).pricing
     assert pricing.floor > 120_000_00
-    for answer in ('{"known": false, "low": 1, "high": 1}', '{"low": 0}'):
-        with pytest.raises(PriceUnknown):
-            usual_price(FakeLLM(answer, answer), "buy", "hello", 1, [])
+    with pytest.raises(PriceUnknown):
+        usual_price(FakeLLM('{"low": 0}', "no idea"), "buy", "hello", 1, [])
 
 
 def test_a_repairer_talks_about_a_job_not_pieces():
