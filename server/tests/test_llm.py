@@ -46,15 +46,16 @@ def test_thinking_is_sent_the_way_sarvam_accepts_it(settings: Settings, effort: 
 
 def test_a_busy_sarvam_is_asked_again(settings: Settings, monkeypatch) -> None:
     create_tables(settings.database_path)
-    waits = []
+    waits, calls = [], []
     monkeypatch.setattr("dubash.llm.time.sleep", waits.append)
 
     def completions(**_):
-        if len(waits) < 2:
+        calls.append(1)
+        if len(calls) < 3:
             raise ApiError(status_code=429)
         return CreateChatCompletionResponse.model_validate(ANSWER)
 
     client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
     guard = CreditGuard(settings.database_path, settings)
     assert SarvamLLM(client, guard).answer([{"role": "user", "content": "Hello"}]) == "Yes"
-    assert waits == [2, 5]
+    assert len(waits) >= 2 and max(waits) < 5

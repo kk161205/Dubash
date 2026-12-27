@@ -37,6 +37,14 @@ DAY_BEFORE = re.compile(
     r"(?:\b(?:by|till|until|before|on|january|december|jan|dec)|जनवरी|दिसंबर)\s*$", re.IGNORECASE
 )
 DAY_AFTER = re.compile(r"\s*(?:tak|ko|se pehle|तक|को|से पहले)(?![\w\u0900-\u0963])", re.IGNORECASE)
+MONTH = (
+    r"(?:\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+    r"|जनवरी|फ़रवरी|फरवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर)"
+)
+DATE_AFTER = re.compile(
+    rf"\s*(?:st|nd|rd|th)?\s*(?:of\s+)?(?:{MONTH}|\btaa?rikh|तारीख)", re.IGNORECASE
+)
+DATE_BEFORE = re.compile(rf"{MONTH}\s*$", re.IGNORECASE)
 # What the shop adds for bringing it is not the price of the thing.
 CHARGE = (
     r"(?:tempo|transport\w*|deliver\w*|freight|bhada|bhaada|auto|courier|cartage|loading|visit"
@@ -129,3 +137,20 @@ def _looks_like_price(text: str, found: re.Match[str], quantity: int) -> bool:
 
 def numbers_said(words: str) -> set[float]:
     return {float(found[0].replace(",", "")) for found in NUMBER.finditer(with_digits(words))}
+
+
+def _is_date(text: str, found: re.Match[str]) -> bool:
+    return bool(DATE_AFTER.match(text, found.end()) or DATE_BEFORE.search(text[: found.start()]))
+
+
+def how_many(words: str, read: int) -> int | None:
+    """The model took the 5 of "20 bottles by 5 January" for the number of bottles."""
+    text = with_rupees(words)
+    found = [one for one in NUMBER.finditer(text) if not text[: one.start()].endswith("₹")]
+    if not any(one[0] == str(read) and _is_date(text, one) for one in found):
+        return read
+    others = {one[0] for one in found if not _is_date(text, one)}
+    if str(read) in others:
+        return read
+    whole = [int(number) for number in others if number.isdigit() and int(number)]
+    return whole[0] if len(whole) == 1 else None

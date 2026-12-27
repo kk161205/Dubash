@@ -6,7 +6,7 @@ import pytest
 
 from dubash.conversations.text import HUMAN_CLAIM
 from dubash.desk.offers import prices_given
-from dubash.desk.prices import with_rupees
+from dubash.desk.prices import how_many, with_rupees
 from dubash.numbers import with_digits
 from dubash.suppliers.spoken import in_english_words, in_hindi_words
 
@@ -115,3 +115,17 @@ def test_the_tempo_and_the_tax_count(db, new_talk, say_offer):
 )
 def test_dubash_never_acts_as_a_person(words, human):
     assert bool(HUMAN_CLAIM.search(words)) is human
+
+
+@pytest.mark.parametrize(
+    ("words", "read", "count"),
+    [
+        ("मुझे जयपुर में 5 जनवरी तक 20 स्टील की बोतलें चाहिए\nUser: पता नहीं", 5, 20),
+        ("20 steel bottles by 5 January, at most 400 rupees each", 5, 20),
+        ("5 bottles by 5 January", 5, 5),
+        ("steel bottles by January 5", 5, None),
+        ("a dozen bottles by 5 January", 12, 12),
+    ],
+)
+def test_the_day_of_a_date_is_not_how_many(words, read, count):
+    assert how_many(words, read) == count

@@ -15,6 +15,7 @@ from ..api.tools import run_tool
 from ..config import PROGRAM, Settings
 from ..db import connect
 from ..desk.brief import NOBODY, AgentBrief, ConfirmBrief, build_brief, build_confirm_brief
+from ..desk.offers import SENTENCES
 from ..numbers import with_digits
 from ..suppliers.brain import SupplierBrain
 from .store import Turn, language_of, outcome_of, save_conversation
@@ -25,6 +26,8 @@ OPENING_WORDS = 3
 MAX_TOOL_ROUNDS = 5
 # Average speaking speed, used to give the turns believable times.
 MS_PER_CHARACTER = 70
+# The desk's last moves, and how the talk ends.
+GOODBYES = {"HOLD": "offer", "DECLINE": "no_offer"}
 WRONG_NUMBER = (
     "(Nobody heard that. Nobody has said {numbers}. Say it again in the same language, with the"
     " right number.)"
@@ -45,6 +48,18 @@ ORDERS_NOTHING = (
     "(Nobody heard that. Nothing is being ordered. You are only asking for the price. Say it again"
     " in the same language, without saying that you order.)"
 )
+AGREES = re.compile(
+    r"\b(?:it'?s a deal|deal done|we agree|i agree|order is confirmed|i confirm the order"
+    r"|we'?ll take it|i'?ll take it"
+    r"|(?:rupees|price|rate)(?: is| sounds| seems)(?: very| quite)? (?:fine|good|fair|okay|ok))\b"
+    r"|(?:बात|डील) पक्की|(?:पर|रुपये|रुपए|भाव|दाम|रेट)(?: तो| भी)? (?:ठीक|सही|अच्छ[ाे]) (?:है|हैं)"
+    r"(?!\s*ना?\s*\?)|सौदा पक्का|ऑर्डर पक्का|ऑर्डर कन्फर्म कर",
+    re.IGNORECASE,
+)
+AGREES_NOTHING = (
+    "(Nobody heard that. You called a price fine or agreed to something. Only the buyer decides."
+    " Say it again in the same language, without any opinion on the price.)"
+)
 # "मैं बायर हूँ" or "I am single". An AI must never let anybody think that it is a person.
 HUMAN_CLAIM = re.compile(
     r"\bI(?:'m| am) (?:(?:not )?(?:single|married|hungry)|a (?:serious )?buyer|a person|human)\b"
@@ -60,6 +75,14 @@ def big_numbers(text: str) -> set[str]:
     """Numbers of 100 or more, without commas. Prices are among them."""
     plain = re.sub(r"(?<=\d),(?=\d)", "", with_digits(text))
     return {number for number in re.findall(r"\d+", plain) if int(number) >= 100}
+
+
+def calls_it_fine(text: str) -> bool:
+    """ "695 रुपये ठीक हैं" sounds like a yes. A question about it does not."""
+    return any(
+        AGREES.search(sentence) and not sentence.endswith("?")
+        for sentence in SENTENCES.findall(text)
+    )
 
 
 class Talker(Protocol):
@@ -172,7 +195,8 @@ class TextSession:
                 wrong = big_numbers(message.content) - known
                 human = HUMAN_CLAIM.search(message.content)
                 orders = not self._confirming and ORDERS.search(message.content)
-                if wrong or human or orders:
+                agrees = not self._confirming and calls_it_fine(message.content)
+                if wrong or human or orders or agrees:
                     # The model misheard a price, such as 270 for 260. It must not be said.
                     corrected, wrong_at = True, len(self._messages)
                     self._messages.append({"role": "assistant", "content": message.content})
@@ -183,7 +207,9 @@ class TextSession:
                             if wrong
                             else ACTS_HUMAN
                             if human
-                            else ORDERS_NOTHING,
+                            else ORDERS_NOTHING
+                            if orders
+                            else AGREES_NOTHING,
                         }
                     )
                     continue
@@ -214,14 +240,22 @@ class TextSession:
                     ],
                 }
             )
+            ready = move = None
             for call in message.tool_calls:
                 result = self._use_tool(call.function.name, call.function.arguments)
+                ready, move = result.pop("ready", None), result.get("move")
                 self._messages.append(
                     {"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)}
                 )
             if ending and message.content and outcome_of(self._settings, self._id):
                 spoken.append(message.content.strip())
                 break  # The goodbye has been said.
+            if ready and len(message.tool_calls) == 1:
+                if move in GOODBYES:
+                    self._use_tool("finish_conversation", json.dumps({"outcome": GOODBYES[move]}))
+                self._messages.append({"role": "assistant", "content": ready})
+                spoken.append(ready)
+                break
         return " ".join(spoken) or "..."
 
     def _use_tool(self, name: str, arguments: str) -> dict[str, Any]:

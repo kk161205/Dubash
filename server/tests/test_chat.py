@@ -3,6 +3,7 @@
 # ruff: noqa: F811 (`web` and `dubash` are fixtures)
 
 import json
+import threading
 from datetime import date
 
 import pytest
@@ -104,7 +105,10 @@ def test_other_terms_ask_everybody_again(chatty, web, db):
     wait(chatty, web)
 
 
-def test_a_job_restarts_only_if_something_changed(chatty, web):
+def test_a_job_restarts_only_if_something_changed(chatty, web, monkeypatch):
+    # The suppliers must still be talking while the user says all this.
+    chat, go_on = web.llm.chat, threading.Event()
+    monkeypatch.setattr(web.llm, "chat", lambda *a, **o: go_on.wait(10) and chat(*a, **o))
     chatty.hear("chairs, 700 at most")
     first = chatty.task
     chatty.replies = [{**JOB, "kind": "details", "reply": "Yes, that is fair."}]
@@ -118,6 +122,7 @@ def test_a_job_restarts_only_if_something_changed(chatty, web):
     chatty.plans = [{**WHOLE, "quantity": 20}]
     chatty.hear("Make it 20")
     assert chatty.task != first and "with that change" in chatty.line.text
+    go_on.set()
     wait(chatty, web)
 
 

@@ -1,5 +1,7 @@
 """The only place that calls Sarvam 105B."""
 
+import random
+import threading
 import time
 from collections.abc import Sequence
 from typing import Any, Literal
@@ -14,8 +16,35 @@ PLANNING_MODEL = "sarvam-105b"
 CONVERSATION_MODEL = "sarvam-105b-conversations"
 
 
-# Sarvam limits requests by the minute. A refused request is free, so waiting is safe.
-RATE_LIMIT_WAITS = (2, 5, 15, 30)
+# Sarvam allows 60 requests a minute for the whole account, and the allowance fills up again
+# second by second. A refused request is free, so waiting is safe.
+RATE_LIMIT_TRIES = 12
+SECONDS_BETWEEN = 1.05
+# After a refusal, requests leave one at a time for this long. Long waits would leave talks silent.
+QUEUE_SECONDS = 20.0
+
+
+class RateQueue:
+    """Talks that run together share one allowance, so after a refusal they take turns."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._next = 0.0
+        self._until = 0.0
+
+    def refused(self) -> None:
+        with self._lock:
+            self._until = time.monotonic() + QUEUE_SECONDS
+
+    def wait(self) -> None:
+        with self._lock:
+            moment = time.monotonic()
+            if moment > self._until:
+                return
+            turn = max(moment, self._next)
+            self._next = turn + SECONDS_BETWEEN + random.uniform(0, 0.1)  # noqa: S311
+        if turn > moment:
+            time.sleep(turn - moment)
 
 
 class EmptyAnswer(Exception):
@@ -26,6 +55,7 @@ class SarvamLLM:
     def __init__(self, client: SarvamAI, guard: CreditGuard) -> None:
         self._client = client
         self._guard = guard
+        self._queue = RateQueue()
 
     def answer(self, messages: Sequence[dict[str, Any]], **options: Any) -> str:
         """The model's text. See `chat` for the options."""
@@ -38,14 +68,16 @@ class SarvamLLM:
         self, messages: Sequence[dict[str, Any]], **options: Any
     ) -> ChatCompletionResponseMessage:
         """One answer. If Sarvam is too busy (429), wait and ask again."""
-        for wait in RATE_LIMIT_WAITS:
+        for tries_left in reversed(range(RATE_LIMIT_TRIES)):
+            self._queue.wait()
             try:
                 return self._chat(messages, **options)
             except ApiError as error:
-                if error.status_code != 429:
+                if error.status_code != 429 or not tries_left:
                     raise
-            time.sleep(wait)
-        return self._chat(messages, **options)
+            self._queue.refused()
+            time.sleep(1 + (RATE_LIMIT_TRIES - tries_left) / 2)
+        raise AssertionError("not reached")
 
     def _chat(
         self,

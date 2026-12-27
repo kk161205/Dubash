@@ -8,6 +8,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, Field, ValidationError
 
 from ..desk.jobs import Kind
+from ..desk.prices import how_many
 from ..desk.terms import Needs
 from ..languages import LANGUAGES, UserLanguage, language_of_request
 from ..money import format_rupees, rupees_to_paise
@@ -215,7 +216,7 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         "item": (read.item or "").strip()[:100] or None,
         "quantity": 1
         if read.job == "repair"
-        else read.quantity
+        else how_many(words, read.quantity)
         if read.quantity and read.quantity > 0
         else None,
         "needed_by": needed_by,
