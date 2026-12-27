@@ -10,7 +10,7 @@ from sarvamai.types import CreateChatCompletionResponse
 from dubash.config import Settings
 from dubash.credits import CreditGuard
 from dubash.db import create_tables
-from dubash.llm import SarvamLLM
+from dubash.llm import RateQueue, SarvamLLM
 
 ANSWER = {
     "id": "1",
@@ -59,3 +59,17 @@ def test_a_busy_sarvam_is_asked_again(settings: Settings, monkeypatch) -> None:
     guard = CreditGuard(settings.database_path, settings)
     assert SarvamLLM(client, guard).answer([{"role": "user", "content": "Hello"}]) == "Yes"
     assert len(waits) >= 2 and max(waits) < 5
+
+
+def test_talks_let_a_waiting_person_go_first(monkeypatch):
+    slept = []
+    queue = RateQueue()
+    clock = iter(range(0, 1000, 3))
+    monkeypatch.setattr("dubash.llm.time.sleep", slept.append)
+    monkeypatch.setattr("dubash.llm.time.monotonic", lambda: next(clock))
+    with queue.person():
+        queue.wait()
+    assert slept  # It held back, but not for ever.
+    slept.clear()
+    queue.wait()
+    assert not slept

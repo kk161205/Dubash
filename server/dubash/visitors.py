@@ -48,7 +48,7 @@ EVERYONE = "everyone"
 SAME_ADDRESS = 4
 MAX_VISITORS = 120
 # Each job holds four talks. Sarvam limits requests by the minute, and more would slow all down.
-MAX_TASKS_AT_ONCE = 5
+MAX_TASKS_AT_ONCE = 3
 FORGET_AFTER_SECONDS = 2 * 60 * 60
 # When every place is taken, somebody who left a while ago makes room.
 MAKE_ROOM_AFTER_SECONDS = 2 * 60

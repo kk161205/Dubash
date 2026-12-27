@@ -3,7 +3,9 @@
 import random
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from typing import Any, Literal
 
 from sarvamai import SarvamAI
@@ -24,6 +26,22 @@ SECONDS_BETWEEN = 1.05
 QUEUE_SECONDS = 20.0
 
 
+# A person who typed something must not wait behind the talks for longer than needed.
+MOST_PATIENCE_SECONDS = 8.0
+# Set in the threads of talks, which can wait. Everything else has a person waiting for it.
+_in_a_talk: ContextVar[bool] = ContextVar("in_a_talk", default=False)
+
+
+@contextmanager
+def talking() -> Iterator[None]:
+    """Requests in here let the requests of people who are waiting go first."""
+    token = _in_a_talk.set(True)
+    try:
+        yield
+    finally:
+        _in_a_talk.reset(token)
+
+
 class RateQueue:
     """Talks that run together share one allowance, so after a refusal they take turns."""
 
@@ -31,12 +49,28 @@ class RateQueue:
         self._lock = threading.Lock()
         self._next = 0.0
         self._until = 0.0
+        self._people = 0
+
+    @contextmanager
+    def person(self) -> Iterator[None]:
+        """Somebody was refused and waits. Until then the talks hold back."""
+        with self._lock:
+            self._people += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._people -= 1
 
     def refused(self) -> None:
         with self._lock:
             self._until = time.monotonic() + QUEUE_SECONDS
 
     def wait(self) -> None:
+        """For talks only."""
+        start = time.monotonic()
+        while self._people and time.monotonic() - start < MOST_PATIENCE_SECONDS:
+            time.sleep(0.25)
         with self._lock:
             moment = time.monotonic()
             if moment > self._until:
@@ -68,16 +102,30 @@ class SarvamLLM:
         self, messages: Sequence[dict[str, Any]], **options: Any
     ) -> ChatCompletionResponseMessage:
         """One answer. If Sarvam is too busy (429), wait and ask again."""
-        for tries_left in reversed(range(RATE_LIMIT_TRIES)):
-            self._queue.wait()
-            try:
-                return self._chat(messages, **options)
-            except ApiError as error:
-                if error.status_code != 429 or not tries_left:
-                    raise
-            self._queue.refused()
-            time.sleep(1 + (RATE_LIMIT_TRIES - tries_left) / 2)
+        try:
+            return self._try(messages, **options)
+        except ApiError as error:
+            if error.status_code != 429:
+                raise
+        self._queue.refused()
+        with nullcontext() if _in_a_talk.get() else self._queue.person():
+            for tries_left in reversed(range(RATE_LIMIT_TRIES)):
+                wait = 1 + (RATE_LIMIT_TRIES - tries_left) / 2 if _in_a_talk.get() else 1
+                time.sleep(wait)
+                try:
+                    return self._try(messages, **options)
+                except ApiError as error:
+                    if error.status_code != 429 or not tries_left:
+                        raise
+                self._queue.refused()
         raise AssertionError("not reached")
+
+    def _try(
+        self, messages: Sequence[dict[str, Any]], **options: Any
+    ) -> ChatCompletionResponseMessage:
+        if _in_a_talk.get():
+            self._queue.wait()
+        return self._chat(messages, **options)
 
     def _chat(
         self,

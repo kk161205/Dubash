@@ -16,6 +16,7 @@ from ..config import PROGRAM, Settings
 from ..db import connect
 from ..desk.brief import NOBODY, AgentBrief, ConfirmBrief, build_brief, build_confirm_brief
 from ..desk.offers import SENTENCES
+from ..llm import talking
 from ..numbers import with_digits
 from ..suppliers.brain import SupplierBrain
 from .store import Turn, language_of, outcome_of, save_conversation
@@ -136,6 +137,10 @@ class TextSession:
         self.turns: list[Turn] = []
 
     def run(self) -> None:
+        with talking():
+            self._run()
+
+    def _run(self) -> None:
         db = connect(self._settings.database_path)
         try:
             build = build_confirm_brief if self._confirming else build_brief
