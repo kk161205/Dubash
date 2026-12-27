@@ -189,6 +189,11 @@ def create_tables(path: Path) -> None:
         if "job" not in [column["name"] for column in db.execute("PRAGMA table_info(tasks)")]:
             # A database from before 26 December. Every task was for buying something.
             db.execute("ALTER TABLE tasks ADD COLUMN job TEXT NOT NULL DEFAULT 'buy'")
+        if "usual_price_paise" not in [
+            column["name"] for column in db.execute("PRAGMA table_info(tasks)")
+        ]:
+            # What such a thing usually costs. Only the practice suppliers' prices use it.
+            db.execute("ALTER TABLE tasks ADD COLUMN usual_price_paise INTEGER")
     finally:
         db.close()
 

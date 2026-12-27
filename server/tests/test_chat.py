@@ -212,10 +212,10 @@ def test_every_language_can_be_spoken():
     assert all(LANGUAGES[name].voice for name in LANGUAGES)
 
 
-def test_prices_differ_from_job_to_job_but_not_within_one():
-    markets = {market_of(f"task_{number}") for number in range(20)}
-    assert len(markets) == 20 and all(0.94 <= one <= 1.02 for one in markets)
-    assert market_of("task_1") == market_of("task_1")
+def test_prices_differ_from_day_to_day_but_not_within_one():
+    markets = {market_of("chairs", date(2026, 12, day)) for day in range(1, 21)}
+    assert len(markets) == 20 and all(0.94 <= one <= 1.06 for one in markets)
+    assert market_of("Chairs", date(2026, 12, 1)) == market_of("chairs", date(2026, 12, 1))
 
 
 def test_a_short_answer_in_another_script_changes_the_language(chatty, web):

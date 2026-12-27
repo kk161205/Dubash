@@ -1,6 +1,7 @@
 """Runs a task's conversations, up to four at once, and moves the task along."""
 
 import asyncio
+import json
 import logging
 import sqlite3
 import threading
@@ -22,6 +23,7 @@ from ..reporter.report import WRITTEN_BY_CODE, gather_facts, write_report
 from ..speech import SarvamSpeech
 from ..suppliers.brain import SupplierBrain
 from ..suppliers.cards import RoleCard, fit_to_task, load_card, market_of
+from ..suppliers.market import PriceUnknown, usual_price
 from ..suppliers.person import PERSON, PersonBrain, PersonLeft
 from ..translate import SarvamTranslate
 from ..voice_agents.real_call import CallRefused, RealCall, approve_call, check_allowed
@@ -151,6 +153,7 @@ class ConversationManager:
 
     def start_quotes(self, task_id: str, session_type: str) -> None:
         self._check_ready(session_type)
+        self._find_usual_price(task_id)
         db = connect(self._settings.database_path)
         try:
             with transaction(db):
@@ -520,11 +523,40 @@ class ConversationManager:
             self._sessions.pop(conversation, None)
             self._people.pop(conversation, None)
 
+    def _find_usual_price(self, task_id: str) -> int:
+        db = connect(self._settings.database_path)
+        try:
+            task = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            if task is None:
+                raise NotPossible("There is no such task.")
+            if task["usual_price_paise"]:
+                return task["usual_price_paise"]
+            try:
+                usual = usual_price(
+                    self._llm,
+                    task["job"],
+                    task["item"],
+                    task["quantity"],
+                    json.loads(task["shareable_facts"]),
+                )
+            except SpendingRefused as refused:
+                raise NotPossible(str(refused)) from None
+            except Exception as problem:
+                if not isinstance(problem, PriceUnknown):
+                    logger.exception("The usual price could not be found")
+                raise NotPossible(
+                    "I could not work out what this usually costs. Please describe it more exactly."
+                ) from None
+            db.execute("UPDATE tasks SET usual_price_paise = ? WHERE id = ?", (usual, task_id))
+            return usual
+        finally:
+            db.close()
+
     def _fitted(self, card: RoleCard, conversation: str) -> RoleCard:
         db = connect(self._settings.database_path)
         try:
             task = db.execute(
-                "SELECT tasks.id, max_price_paise, quantity, needed_by FROM tasks"
+                "SELECT tasks.id, item, quantity, needed_by FROM tasks"
                 " JOIN conversations ON conversations.task_id = tasks.id"
                 " WHERE conversations.id = ?",
                 (conversation,),
@@ -533,7 +565,11 @@ class ConversationManager:
             db.close()
         days_left = (date.fromisoformat(task["needed_by"]) - self._today()).days
         return fit_to_task(
-            card, task["max_price_paise"], task["quantity"], days_left, market_of(task["id"])
+            card,
+            self._find_usual_price(task["id"]),
+            task["quantity"],
+            days_left,
+            market_of(task["item"], self._today()),
         )
 
     def _interrupted(self, conversation: str) -> None:

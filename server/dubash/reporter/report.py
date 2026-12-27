@@ -12,7 +12,7 @@ from ..clock import spoken_time
 from ..desk.follow_ups import next_call
 from ..desk.jobs import JOBS
 from ..desk.offers import best_offers, load_limits
-from ..money import with_commas
+from ..money import rupees_to_paise, with_commas
 
 WRITTEN_BY_CODE = ("Hindi", "English")
 CALL_AGAIN = "I will call them again on my own at"
@@ -177,11 +177,22 @@ def _others(facts: dict[str, Any], language: str) -> str:
             if language == "Hindi"
             else f"The other {priced - 1} offers are not better."
         )
+    asked = [fact for fact in facts["suppliers"] if "price" in fact]
+    all_above = len(asked) > 1 and all(fact["result"] == ABOVE_LIMIT for fact in asked)
+    if all_above:
+        # The user has to choose a new limit, and for that only the lowest price matters.
+        lowest = min(asked, key=lambda fact: rupees_to_paise(fact["price"].split()[0]) or 0)
+        price = lowest["price"].split()[0]
+        lines.append(
+            f"सबसे कम दाम {price} था, {lowest['name']} से।"
+            if language == "Hindi"
+            else f"The lowest price was {price}, from {lowest['name']}."
+        )
     for fact in facts["suppliers"]:
         name, price, time = fact["name"], fact.get("price"), fact.get(CALL_AGAIN)
         if best and name == best["name"]:
             continue
-        if price and together:
+        if price and (together or all_above):
             continue
         price = price and price.split()[0]
         above = fact["result"] == ABOVE_LIMIT

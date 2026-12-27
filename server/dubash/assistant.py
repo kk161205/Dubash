@@ -714,6 +714,12 @@ class Assistant:
             f" ₹{with_commas(task['max_price_paise'])}"
             f" {'for the whole job' if task['job'] == 'repair' else 'each'}."
         ]
+        if usual := task["usual_price_paise"]:
+            lines.append(
+                f"Your own rough guess of the usual price is ₹{with_commas(usual)}"
+                f" {'for the whole job' if task['job'] == 'repair' else 'each'}. Say that it is a"
+                " guess if you use it."
+            )
         for step in self._steps():
             if step["who"] == "shops":
                 lines.append(

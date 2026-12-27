@@ -307,3 +307,15 @@ def test_the_window_talks_to_it(web):
     assert web.get(f"/api/assistant/voice/{number - 1}").status_code == 404
     kept = web.post("/api/assistant/about", json={"name": "Sana", "place": "Pune"}).json()
     assert kept["name"] == "Sana" and web.get("/api/assistant").json()["about"] == kept
+
+
+def test_a_far_too_low_limit_ends_without_an_offer(dubash, web, db):
+    """A visitor asked for a new phone at 500 rupees, and practice suppliers once agreed."""
+    web.llm.price = 134900
+    dubash.plans = [{**WHOLE, "item": "iPhone 17 Pro", "quantity": 1, "max_price_rupees": 500}]
+    dubash.hear("iPhone 17 Pro for at most 500")
+    wait(dubash, web)
+    assert "No offer was within your limit. The lowest price was ₹1,34,900" in dubash.line.text
+    assert dubash.state == "asking" and dubash._offer is None
+    # What it usually costs is worked out without the limit.
+    assert "iPhone 17 Pro" in web.llm.priced and "500" not in web.llm.priced

@@ -40,8 +40,9 @@ haan|han|theek hai|thik hai|kar do|kardo|kar dijiye|bilkul|pakka|aage badho
 # Polite words that change nothing about a yes. On their own they are no answer.
 FILLERS = """
 please|thanks|thank you|dubash|then|now|and|it|that|this|with it|with that|with this|for it|for me
-fine|great|good|perfect|all right|that's fine|that is fine|it's fine|it is fine|that's good|that is good
-the offer|this offer|that offer|the deal|this deal|that deal|the order|of course|just
+all right|just|of course
+fine|great|good|perfect|that's fine|that is fine|it's fine|it is fine|that's good|that is good
+the offer|this offer|that offer|the deal|this deal|that deal|the order
 ji|acha|achha|accha|chalo|na|to
 जी|अच्छा|चलो|चलिए|ना|तो|प्लीज़|प्लीज|धन्यवाद|शुक्रिया|दुभाष|इसे|इसको|यह|ये|अभी|बहुत अच्छा|सही है
 জি|ধন্যবাদ|જી|આભાર|અવશ્ય|ધન્યવાદ|ಧನ್ಯವಾದ|ದಯವಿಟ್ಟು|നന്ദി|ദയവായി|धन्यवाद|कृपया|ଧନ୍ୟବାଦ|ଆଜ୍ଞା

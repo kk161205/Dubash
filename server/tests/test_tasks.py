@@ -57,6 +57,9 @@ class Scripted:
         system = messages[0]["content"]
         if system.startswith("Read a request"):
             return json.dumps(READ)
+        if system.startswith("You know what things cost"):
+            self.priced = messages[1]["content"]
+            return json.dumps({"known": True, "low": 650, "high": 750})
         return json.dumps({"say": "हाँ, सही है। यह आख़िरी दाम है।", "goodbye": False})
 
     def chat(self, messages, **options):

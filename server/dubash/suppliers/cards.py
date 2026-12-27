@@ -109,31 +109,30 @@ class RoleCard(Strict):
         return self
 
 
-# The prices on the cards suit a buyer who pays at most this much.
-CARD_LIMIT = 70000
+# The prices on the cards suit a thing that usually costs this much.
+CARD_PRICE = 70000
 CARD_QUANTITY = 50
 
 
-def market_of(task_id: str) -> float:
-    """Prices are not the same every day. One job has one market, so its suppliers still fit."""
-    return Random(task_id).uniform(0.94, 1.02)  # noqa: S311
+def market_of(item: str, today: date) -> float:
+    """Prices change from day to day, but not when the user asks again with a higher limit."""
+    return Random(f"{item.lower()} {today}").uniform(0.94, 1.06)  # noqa: S311
 
 
 def fit_to_task(
-    card: RoleCard, limit_paise: int, quantity: int, days_left: int, market: float = 1
+    card: RoleCard, usual_paise: int, quantity: int, days_left: int, market: float = 1
 ) -> RoleCard:
     """Practice suppliers must make sense for any task, such as 5 laptops or 500 pens.
 
-    Only code uses the user's limit here, to set sensible prices. The supplier's model
-    sees neither the limit nor the task, and Dubash never learns how the prices were set.
+    The user's limit plays no part. If it is too low, nobody can offer that price.
     """
     if card.pricing is None or card.delivery is None:
         return card
     # People say whole rupees, except for very cheap things.
-    unit = max(100 if limit_paise >= 2000 else 10, 5 * 10 ** (len(str(limit_paise)) - 3))
+    unit = max(100 if usual_paise >= 2000 else 10, 5 * 10 ** (len(str(usual_paise)) - 3))
 
     def scale(paise: int | None) -> int | None:
-        return paise and max(unit, round(paise * market * limit_paise / CARD_LIMIT / unit) * unit)
+        return paise and max(unit, round(paise * market * usual_paise / CARD_PRICE / unit) * unit)
 
     pricing = card.pricing.model_copy(
         update={
