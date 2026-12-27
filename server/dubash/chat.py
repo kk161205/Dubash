@@ -188,9 +188,17 @@ CLAIMS_WORK = re.compile(
 )
 
 
+ASKS_AGAIN = re.compile(
+    r"\bI(?:'ll| will|'m going to| can)? (?:ask|call|check with|contact|go back to)"
+    r"\b[^.?!]*\b(?:again|once more)\b"
+    r"|(?:उनसे|दुकान\S*|सप्लायर\S*)[^।?!]*(?:दोबारा|फिर से|फिर)[^।?!]*(?:पूछ|बात कर)\S*",
+    re.IGNORECASE,
+)
+
+
 def claims_work(text: str) -> bool:
     """ "I compared the suppliers", when nobody was called."""
-    return any(
+    return bool(ASKS_AGAIN.search(text)) or any(
         CLAIMS_WORK.search(sentence)
         and not re.search(r"\?|\b(?:not|nobody|yet|will|shall)\b|n't\b|नहीं|किसी", sentence, re.I)
         for sentence in re.split(r"(?<=[.!?।])\s+", text)
@@ -277,7 +285,8 @@ def talk(
         elif not offers and not may_claim_deal and claims_work(text):
             wrong = (
                 "Nobody was called and there is no offer. Do not say that you spoke to, compared"
-                " or found anything."
+                " or found anything, or that you will ask anybody again. Say what you need to know"
+                " before you can call."
             )
         elif claims_unknown_terms(text, offers):
             wrong = (

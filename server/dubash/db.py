@@ -223,6 +223,11 @@ def create_tables(path: Path) -> None:
             column["name"] for column in db.execute("PRAGMA table_info(conversations)")
         ]:
             db.execute("ALTER TABLE conversations ADD COLUMN unclear_price_paise INTEGER")
+        if "impatient_after" not in [
+            column["name"] for column in db.execute("PRAGMA table_info(conversations)")
+        ]:
+            # How often they were asked for less when they lost patience.
+            db.execute("ALTER TABLE conversations ADD COLUMN impatient_after INTEGER")
     finally:
         db.close()
 

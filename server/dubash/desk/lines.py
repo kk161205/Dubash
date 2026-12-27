@@ -21,16 +21,16 @@ HINDI_MONTHS = dict(
 
 # How the price is asked for. The numbers of earlier requests choose one, so it does not repeat.
 LOWER_ENGLISH = (
-    "could you do {price} rupees {each}?",
-    "would {price} rupees {each} be possible?",
-    "can we make it {price} rupees {each}?",
+    "could you do {price} rupees{each}?",
+    "would {price} rupees{each} be possible?",
+    "can we make it {price} rupees{each}?",
 )
 LOWER_HINDI = (
     "{price} रुपये में हो पाएगा?",
     "{price} रुपये तक आ पाएँगे?",
     "क्या {price} रुपये लग सकते हैं?",
 )
-RIVAL_ENGLISH = "I do have another offer at {price} rupees {each}. Could you do better than that?"
+RIVAL_ENGLISH = "I do have another offer at {price} rupees{each}. Could you do better than that?"
 
 
 def day_in_hindi(day: date) -> str:
@@ -41,8 +41,15 @@ def _starts(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-def lower(price: int, reason: Reason | None, asked: int, job: Job) -> tuple[str, str]:
-    amount, each = format_rupees(price), "each" if job is BUY else "for the whole job"
+def _each(job: Job, count: int) -> str:
+    """ "2,800 rupees each" sounds odd if only one is needed."""
+    return " for the whole job" if job is not BUY else " each" if count > 1 else ""
+
+
+def lower(
+    price: int, reason: Reason | None, asked: int, job: Job, count: int = 2
+) -> tuple[str, str]:
+    amount, each = format_rupees(price), _each(job, count)
     english = LOWER_ENGLISH[asked % 3].format(price=amount, each=each)
     hindi = LOWER_HINDI[asked % 3].format(price=amount)
     return (
@@ -57,9 +64,8 @@ def last_price(reason: Reason | None, job: Job) -> str:
     return _starts(f"{reason.english}, {english}" if reason else english)
 
 
-def rival(price: int, job: Job) -> str:
-    each = "each" if job is BUY else "for the whole job"
-    return RIVAL_ENGLISH.format(price=format_rupees(price), each=each)
+def rival(price: int, job: Job, count: int = 2) -> str:
+    return RIVAL_ENGLISH.format(price=format_rupees(price), each=_each(job, count))
 
 
 def missing(price: bool, count: int | None, day: bool, job: Job) -> tuple[str, str]:
@@ -97,7 +103,9 @@ def repeat(
     """`order` is the English repeat, as the desk has always written it."""
     amount = format_rupees(price)
     parts = (
-        [f"एक का {amount} रुपये", f"पूरे {count} का ऑर्डर", f"{day_in_hindi(day)} तक डिलीवरी"]
+        [f"{amount} रुपये", "एक पीस का ऑर्डर", f"{day_in_hindi(day)} तक डिलीवरी"]
+        if job is BUY and count == 1
+        else [f"एक का {amount} रुपये", f"पूरे {count} का ऑर्डर", f"{day_in_hindi(day)} तक डिलीवरी"]
         if job is BUY
         else [f"पूरे काम के {amount} रुपये", f"{day_in_hindi(day)} को आना"]
     )
@@ -114,6 +122,8 @@ def terms_in_hindi(terms: Terms) -> list[str]:
         parts.append(
             "जीएसटी के साथ"
             if terms.gst == "included"
+            else "बिना जीएसटी"
+            if terms.gst == "none"
             else f"{terms.gst_percent or USUAL_GST:g}% जीएसटी अलग से"
         )
     # "By 1 January, delivery" already says that they deliver.

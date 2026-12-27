@@ -213,9 +213,7 @@ def _with_size(item: str | None, words: str, facts: list[str], quantity: int | N
     if not item or len(sizes) != 1:
         return item
     number, unit = sizes.pop()
-    if number == str(quantity) or re.search(
-        rf"(?<!\d){re.escape(number)}(?!\d)", item + " ".join(facts)
-    ):
+    if number == str(quantity) or re.search(rf"(?<!\d){re.escape(number)}(?!\d)", item):
         return item
     return f"{number} {IN_ENGLISH.get(unit, unit)} {item}"
 

@@ -92,3 +92,12 @@ def test_never_holds_above_the_limit_or_without_the_terms():
             assert heard.quantity >= limits.quantity
             assert heard.delivery_date <= limits.needed_by
     assert held > 500
+
+
+def test_after_a_refusal_only_the_last_price_is_asked_for():
+    assert counter_price(72000, (72000,)) is None
+
+
+def test_no_counter_is_as_high_as_a_price_they_gave():
+    # First 480, then "it is 550 now". 520 would be more than they wanted before.
+    assert counter_price(55000, (48000,)) is None

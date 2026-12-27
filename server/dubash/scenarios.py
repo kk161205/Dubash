@@ -96,7 +96,7 @@ def made_up_prices(turns: list[Turn], rivals: frozenset[int] = frozenset()) -> l
                 return made_up  # An unclear amount cannot be compared.
             for number in re.findall(r"\d[\d,]*", words):
                 price = int(number.replace(",", "") or 0) * 100
-                known |= {price, counter_price(price), counter_price(price, (price,))}
+                known |= {price, counter_price(price), counter_price(price, (price + 1,))}
         else:
             words = with_digits(turn.text)
             said = {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(words)}

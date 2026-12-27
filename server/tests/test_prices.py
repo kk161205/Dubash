@@ -5,7 +5,7 @@ import re
 import pytest
 
 from dubash.conversations.text import HUMAN_CLAIM
-from dubash.desk.offers import prices_given
+from dubash.desk.offers import loses_patience, prices_given
 from dubash.desk.prices import charges, how_many, with_rupees
 from dubash.numbers import with_digits
 from dubash.suppliers.spoken import in_english_words, in_hindi_words
@@ -147,3 +147,45 @@ def test_pieces_and_days_are_no_charge(words, extra):
 def test_thousands_with_a_rest():
     assert prices_given("2 हज़ार 50 लगेगा") == {205000}
     assert with_digits("2 thousand 50 pieces") == "2000 50 pieces"
+
+
+@pytest.mark.parametrize(
+    ("words", "price"),
+    [
+        ("sister price is good only, others sell 550", None),
+        ("market mein 550 hai, main 480 dunga", 48000),
+        ("The market price is 550 but I will give it for 480", 48000),
+        ("मुझे खुद 500 का पड़ता है, 560 दे दूँगा", 56000),
+        ("pehle 600 tha, ab 560 hai", 56000),
+        ("मैंने 480 बोला था", 48000),
+        ("I already told you, 480", 48000),
+        ("दूसरी दुकान 600 लेती है", None),
+        ("चारशे साठ शेवटचे", 46000),
+    ],
+)
+def test_only_the_shops_own_price_counts(words, price):
+    """From a live try: "others sell 550" was saved, after an offer of 480."""
+    assert prices_given(words) == ({price} if price else set())
+
+
+def test_another_shops_price_changes_nothing(new_talk, say_offer):
+    talk = new_talk("Supplier 1")
+    say_offer(talk, 480, original_words="480 for one")
+    reply = say_offer(talk, 550, original_words="sister price is good only, others sell 550")
+    assert "520" not in reply["say"] and "500" not in reply["say"]
+
+
+@pytest.mark.parametrize(
+    "words", ["जल्दी बताओ, लोग खड़े हैं।", "Lena hai toh bolo", "I already told you"]
+)
+def test_a_shop_in_a_hurry_is_asked_once_more(new_talk, say_offer, words):
+    talk = new_talk("Supplier 1")
+    first = say_offer(talk, 545, original_words=f"545 for one. {words}")
+    assert first["move"] == "ASK_LOWER" and "very last price" in first["say"]
+    then = say_offer(talk, 545, original_words="No, 545")
+    assert then["move"] != "ASK_LOWER"
+
+
+def test_quick_delivery_is_no_hurry():
+    assert not loses_patience("जल्दी डिलीवरी कर दूँगा")
+    assert not loses_patience("I will send it quickly")

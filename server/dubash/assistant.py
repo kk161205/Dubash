@@ -105,6 +105,12 @@ THING_FOR = re.compile(
     r"(?:for|under|below|within|at)\s(?:₹|rs\.?|[a-z\d,]+)[^?.!]{0,30}[?.!]?",
     re.IGNORECASE,
 )
+# "900 se zyada nahi" and "not above 900".
+NOT_MORE = re.compile(
+    r"(?:₹|rs\.?)?\s*((?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d+)?)\s*(?:rupees|rupaye|rs|रुपये|रुपए)?\s*"
+    r"(?:(?:se|से)\s+(?:zy?aa?da|jy?aa?da|upar|ऊपर|ज़्यादा|ज्यादा|अधिक)\s+(?:nahi\w*|na|mat|नहीं|ना|मत))",
+    re.IGNORECASE,
+)
 FOR_EACH = re.compile(
     r"\b(?:each|per|apiece|for one|har ek|ek (?:ka|ke|ki))\b|प्रति|हर एक|एक (?:का|के|की)",
     re.IGNORECASE,
@@ -438,7 +444,7 @@ class Assistant:
         """ "I need a gold coin, max 5000" is a job, whatever the model calls it."""
         if self.state not in ("idle", "done") or reply.goodbye or HOW_MUCH.search(words):
             return False
-        limit = prices_given(words.replace("?", " ")) or NAMED_LIMIT.search(with_digits(words))
+        limit = prices_given(words.replace("?", " ")) or self._named_limit(words)
         if limit and self.state == "idle" and THING_FOR.fullmatch(words.strip()):
             return True
         return bool(limit and WANTS.search(words))
@@ -447,7 +453,7 @@ class Assistant:
         """ "900 for one" alone was once planned as a geyser, which is an example in the prompt."""
         if WANTS.search(words) or len(words.split()) > 7:
             return False
-        limit = prices_given(words) or NAMED_LIMIT.search(with_digits(words))
+        limit = prices_given(words) or self._named_limit(words)
         return bool(limit or numbers_said(words) or A_DAY_SAID.search(words))
 
     def _answers(self, words: str, reply: Reply) -> bool:
@@ -728,13 +734,17 @@ class Assistant:
         card.quantity = card.quantity or old.quantity
         card.max_price_rupees = card.max_price_rupees or old.max_price_rupees
 
+    def _named_limit(self, words: str) -> re.Match[str] | None:
+        text = with_digits(words)
+        return NOT_MORE.search(text) or NAMED_LIMIT.search(text)
+
     def _limit_said(self, words: str, card: TaskCard) -> None:
         """The model leaves out a price that makes no sense, and the user hears no reason."""
         if card.max_price_rupees or self._doubted or IN_TOTAL.search(words):
             return
         # "Can you get me one for ten rupees?" names a limit too.
         prices = prices_given(words.replace("?", " "))
-        if named := NAMED_LIMIT.search(with_digits(words)):
+        if named := self._named_limit(words):
             prices = {rupees_to_paise(named[1])}
         one = card.job == "repair" or card.quantity == 1 or named or FOR_EACH.search(words)
         if one and len(prices) == 1 and (price := prices.pop()):
@@ -767,6 +777,8 @@ class Assistant:
             # "30" may well answer "how many".
             if price and ("quantity" not in self._lacking or price >= 10_000)
         }
+        if named := self._named_limit(words):
+            prices = {rupees_to_paise(named[1])}
         if len(prices) == 1:
             card.max_price_rupees = format_rupees(prices.pop())
         elif NO_IDEA.search(words):

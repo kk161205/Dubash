@@ -291,7 +291,7 @@ def test_a_size_stays_with_the_item():
     card = make_plan(llm, "Need a 10 gram gold coin in Pune, max 5000", date(2026, 12, 28))
     assert card.item == "10 gram gold coin"
     llm = Fixed({**PHONE, "item": "gold coin", "shareable_facts": ["Weight 10 g"]})
-    assert make_plan(llm, "a 10 gram gold coin", date(2026, 12, 28)).item == "gold coin"
+    assert make_plan(llm, "a 10 gram gold coin", date(2026, 12, 28)).item == "10 gram gold coin"
 
 
 def test_each_is_not_a_total(dubash, web):
@@ -324,3 +324,14 @@ def test_a_story_with_a_price_is_only_talk(phones, web):
     reply_with(web, says("That was a good price.", "talk"))
     phones.hear("I sold my old phone for 500 rupees")
     assert phones.state == "idle" and phones.task is None
+
+
+def test_a_limit_said_as_not_more(dubash, web):
+    """From a live try: the answer "900 se zyada nahi" was asked for again."""
+    dubash.plans = [{**WHOLE, "max_price_rupees": None, "shareable_facts": []}]
+    dubash.hear("मुझे जयपुर में 5 January तक 25 कुर्सियाँ चाहिए")
+    assert dubash.state == "asking"
+    dubash.hear("900 se zyada nahi")
+    assert dubash.state != "asking" or "900" in dubash.line.text
+    if dubash.task:
+        wait(dubash, web)

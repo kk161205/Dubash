@@ -75,6 +75,9 @@ class Talk:
     asked_at: tuple[int, ...] = ()
     # How often Dubash has asked about GST, delivery and the needs.
     detail_asks: int = 0
+    # They are in a hurry or annoyed, and how often Dubash asked for less since it heard that.
+    impatient: bool = False
+    asks_since_impatient: int = 0
 
 
 def counter_price(price_paise: int, asked_at: tuple[int, ...] = ()) -> int | None:
@@ -92,9 +95,13 @@ def counter_price(price_paise: int, asked_at: tuple[int, ...] = ()) -> int | Non
             # They agreed to the price that Dubash named, so naming a lower one would be unfair.
             # Their own last price may still be lower.
             return None
+        if price_paise >= asked_at[-1]:
+            # They refused. One more named price wins little and makes more of them hang up.
+            return None
     step = 1000 if price_paise >= 20000 else 100
     counter = (price_paise * COUNTER_SHARES[asks] + step * 50) // (step * 100) * step
-    return counter if 0 < counter < price_paise else None
+    # Never name a price as high as one that they already gave in this talk.
+    return counter if 0 < counter < min(price_paise, *asked_at, price_paise) else None
 
 
 def still_bargaining(talk: Talk, offer: Offer) -> bool:
@@ -103,6 +110,9 @@ def still_bargaining(talk: Talk, offer: Offer) -> bool:
     if talk.asked_at and counter_price(talk.asked_at[-1], talk.asked_at[:-1]) is None:
         # They were already asked for their last price.
         return False
+    if talk.impatient:
+        # One kind question for the last price. More would make them hang up.
+        return not talk.asks_since_impatient
     return talk.price_asks < MAX_PRICE_ASKS and talk.asks_at_this_price < MAX_ASKS_AT_ONE_PRICE
 
 
@@ -128,6 +138,7 @@ def next_move(limits: Limits, talk: Talk, offer: Offer, rival_paise: int | None)
         rival_paise is not None
         and rival_paise < offer.price_paise
         and (talk.lowest_rival_told is None or rival_paise < talk.lowest_rival_told)
+        and not talk.impatient
     ):
         return Move.MENTION_RIVAL
     if still_bargaining(talk, offer):

@@ -97,5 +97,12 @@ def true_reasons(job: Job, quantity: int, can_offer: list[str]) -> list[Reason]:
     return reasons
 
 
+def together(reasons: list[Reason]) -> Reason:
+    if len(reasons) == 1:
+        return reasons[0]
+    parts = [one.hindi.removeprefix("जी, ").removesuffix(", तो") for one in reasons]
+    return Reason(" and ".join(one.english for one in reasons), f"जी, {', और '.join(parts)}, तो")
+
+
 def job_of(db: sqlite3.Connection, task_id: str) -> Job:
     return JOBS[db.execute("SELECT job FROM tasks WHERE id = ?", (task_id,)).fetchone()["job"]]

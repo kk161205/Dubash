@@ -267,3 +267,21 @@ def test_a_size_does_not_grow_with_the_count():
     assert count_of(1, "750 W mixer") == "one 750 W mixer"
     assert count_of(8, "20 litre cans") == "8 pieces of 20 litre cans"
     assert count_of(50, "chairs") == "50 chairs"
+
+
+@pytest.mark.parametrize(
+    ("words", "gst", "bill", "delivery"),
+    [
+        ("GST nahi lagta, slip milegi", "none", False, None),
+        ("GST bill nahi milega, parchi de denge", None, False, None),
+        ("No GST bill, only a plain slip.", None, False, None),
+        ("सगळं धरून", "included", None, "included"),
+        ("sab mila ke", "included", None, "included"),
+        ("GST alag se nahi, included hai", "included", None, None),
+    ],
+)
+def test_what_a_slip_and_everything_mean(words, gst, bill, delivery):
+    """From a live try: a slip was saved as a GST bill."""
+    claimed = Terms(gst=gst and "included", bill=True if bill is False else None)
+    found = only_what_was_said(claimed, words, {"gst", "bill", "delivery"})
+    assert (found.gst, found.bill, found.delivery) == (gst, bill, delivery)

@@ -24,6 +24,34 @@ TOPICS = {
     "warranty": r"\bwarrant\w*|\bguarant\w*|वारंटी|वॉरंटी|गारंटी",
     "brand": r"\bbrand\w*|\bcompany\b|\blocal\b|\bmake\b|ब्रांड|ब्रैंड|कंपनी|लोकल",
 }
+# "GST nahi lagta, slip milegi": no tax is added, and there is no bill for it either.
+NO_GST = re.compile(
+    r"\b(?:no|without|bina) gst\b(?! bill)|\bgst (?:nahi\w*|not|na)\b"
+    r"|(?:बिना|बगैर) जीएसटी(?! बिल)|(?:जीएसटी|gst) नहीं"
+    r"|\b(?:don.?t|do not|not) (?:charge|take|add|have) (?:any )?gst\b",
+    re.IGNORECASE,
+)
+NOT_ON_TOP = re.compile(
+    r"\b(?:extra|separate\w*|alag|upar|includ\w*|shamil|on top)\b|अलग|ऊपर|शामिल|एक्स्ट्रा",
+    re.IGNORECASE,
+)
+ONLY_A_SLIP = re.compile(
+    r"\b(?:slip|parchi|kach+a (?:bill|slip)|plain (?:bill|receipt))\b|पर्ची|स्लिप|कच्च[ाी]"
+    r"|\b(?:no|without|not? give(?: a)?)(?: \w+)? (?:gst )?bill\b"
+    r"|\bbill (?:nahi\w*)\b|बिल नहीं|bill नहीं",
+    re.IGNORECASE,
+)
+SLIP_NOT_ONLY = re.compile(
+    r"\bnot (?:a |just )?(?:a )?slip\b|पक्का बिल|\bpakka bill\b", re.IGNORECASE
+)
+# "Everything included" answers both the tax and the delivery.
+ALL_INCLUDED = re.compile(
+    r"\b(?:all|everything)(?: is| are)? includ\w*|\ball[- ]inclusive\b|\bincluding everything\b"
+    r"|\bsab (?:kuch )?(?:shamil|mila ?ke?|mila ?kar|include\w*|jod ?ke?|jodkar)\b"
+    r"|सब ?(?:कुछ )?(?:शामिल|मिलाकर|मिला के|जोड़कर|जोड़ के|include)"
+    r"|(?:सगळं|सगळे|सर्व) ?(?:धरून|मिळून|समाविष्ट|पकडून)",
+    re.IGNORECASE,
+)
 # "It should be fine" is not an answer.
 UNSURE = re.compile(
     r"\b(?:maybe|perhaps|probably|not sure|don.?t know|should be|have to (?:check|ask)|i think"
@@ -80,7 +108,7 @@ class Needs:
 
 @dataclass(frozen=True)
 class Terms:
-    # "included" or "extra", and None if nobody said.
+    # "included", "extra", or "none" if the shop takes no GST at all. None if nobody said.
     gst: str | None = None
     gst_percent: float | None = None
     bill: bool | None = None
@@ -153,7 +181,12 @@ class Terms:
         warranty = "not said"
         if self.warranty_months is not None:
             warranty = f"{self.warranty_months} months" if self.warranty_months else "none"
-        gst = {None: "not said", "included": "included in the price", "extra": "costs extra"}
+        gst = {
+            None: "not said",
+            "included": "included in the price",
+            "extra": "costs extra",
+            "none": "not charged",
+        }
         bill = {None: "not said", True: "yes", False: "no"}
         return (
             f"GST: {gst[self.gst]}. GST bill: {bill[self.bill]}."
@@ -167,6 +200,8 @@ class Terms:
             parts.append(
                 "with GST"
                 if self.gst == "included"
+                else "without GST"
+                if self.gst == "none"
                 else f"plus {self.gst_percent or USUAL_GST:g}% GST"
             )
         if self.delivery == "included":
@@ -214,6 +249,19 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
     if words is None or UNSURE.search(words):
         return Terms()
     words = with_digits(words)
+    if ALL_INCLUDED.search(words) and "?" not in words:
+        heard = replace(heard, gst="included", delivery="included")
+        asked = asked | {"gst", "delivery"}
+    no_gst = any(
+        NO_GST.search(clause) and not NOT_ON_TOP.search(clause)
+        for clause in re.split(r"[,.।!?]", words)
+    )
+    if no_gst:
+        heard = replace(heard, gst="none", gst_percent=None, bill=False)
+        asked = asked | {"gst", "bill"}
+    elif ONLY_A_SLIP.search(words) and not SLIP_NOT_ONLY.search(words):
+        heard = replace(heard, bill=False)
+        asked = asked | {"bill"}
     if heard.gst is None and PLUS_GST.search(words):
         heard = replace(heard, gst="extra")
     if added := charges(words):

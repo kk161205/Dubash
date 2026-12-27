@@ -13,7 +13,7 @@ from ..money import format_rupees, rupees_to_paise
 from ..numbers import with_digits
 from ..planner.days import day_named, day_said, weekday_named
 from . import lines
-from .jobs import BUY, Job, count_of, job_of, true_reasons
+from .jobs import BUY, Job, count_of, job_of, together, true_reasons
 from .prices import numbers_said, with_rupees
 from .rules import (
     MAX_REPEATS,
@@ -91,6 +91,42 @@ OTHER_OFFER = re.compile(
     r"\b(?:another|other|better) (?:offer|supplier|shop|quote)|"
     r"(?:दूसर\S*|और) (?:सप्लायर|दुकान|जगह|ऑफ़र|ऑफर|offer|supplier)|किसी और से|someone else",
     re.IGNORECASE,
+)
+# "Others sell for 550", "the market price is 550" and "I pay 400 myself" are not offers.
+NOT_THEIRS = re.compile(
+    r"\b(?:others?|other (?:shops?|people)|elsewhere|everyone|everybody|competitors?|online|amazon"
+    r"|flipkart|mrp|market|bazaa?r|nearby shops?|next door"
+    r"|costs? (?:me|us)|(?:i|we) (?:pay|paid|buy|bought)|my (?:own )?(?:cost|purchase)"
+    r"|doosr[ae]|dusr[ae]|dusron|baaki|baki (?:log|dukan\w*)|sab log|mujhe (?:khud )?padta)\b"
+    r"|दूसरे (?:लोग|दुकान|सब)|दूसर(?:ों|ी दुकान)|दूसरे\b|औरों|बाकी (?:लोग|दुकान|सब)|सब लोग|बाज़ार|बाजार|मार्केट"
+    r"|ऑनलाइन|एमआरपी|मेरी (?:ख़रीद|खरीद|लागत)|(?:मुझे|हमें) (?:ख़ुद |खुद |ही )*(?:\S+ )?"
+    r"(?:₹\S+ )?(?:में |का )?पड़|इतर|बाकीचे",
+    re.IGNORECASE,
+)
+IN_THE_PAST = re.compile(
+    r"\b(?:was|were|used to|had been|earlier|previously|last (?:week|month|year|time|season)"
+    r"|yesterday|tha|thi|pehle|pichhl[ei])\b|(?:था|थी|थे|पहले|पिछल[ेी])(?![\u0900-\u0963])",
+    re.IGNORECASE,
+)
+REPEATS_ITSELF = re.compile(r"\b(?:said|told|bola|kaha)\b|बोला|कहा|बताया", re.IGNORECASE)
+# "The market is 550 but I will give it for 480": the shop's own part starts here.
+OWN_PART = re.compile(
+    r"\s(?=(?:but|so|lekin|par|magar|main|mai|hum|i|we|isliye)\b|लेकिन|मगर|पर |मैं |हम |इसलिए|आपको )",
+    re.IGNORECASE,
+)
+# They are in a hurry, or tired of the bargain.
+LOSES_PATIENCE = re.compile(
+    r"\b(?:hurry|quick(?:ly)?|be fast|wast(?:e|ing)|no time|(?:customers?|people) (?:are )?waiting"
+    r"|(?:already|just) (?:told|said)|i (?:told|said)|again and again|how many times|leave it"
+    r"|(?:price|rate) (?:is )?fix(?:ed)?|fixed (?:price|rate)|jaldi|lena h(?:ai|o) toh?|bol diya"
+    r"|bata diya|keh diya|baa?r baa?r|bheed|line lagi|(?:time|samay) nahi\w*)\b"
+    r"|जल्दी|(?:टाइम|समय|वक़्त|वक्त|time) नहीं|लेना (?:है|हो) तो|(?:बोल|बता|कह) दिया|बार[- ]बार"
+    r"|(?:लोग|ग्राहक|कस्टमर) (?:खड़|बैठ|आ रह|इंतज़ार)|भीड़|लाइन लगी|फिर भी|रेट फ़?िक्स|फिक्स रेट"
+    r"|दिमाग़|दिमाग|परेशान",
+    re.IGNORECASE,
+)
+SENDS_IT = re.compile(
+    r"\b(?:deliver\w*|send|sent|reach|bhej\w*|pahunch\w*)\b|डिलीवर|भेज|पहुँच|पहुंच", re.IGNORECASE
 )
 FOR_ALL = re.compile(
     r"\b(?:total|altogether|in all|kul)\b|कुल|टोटल|\bfor all\b"
@@ -298,8 +334,11 @@ def _said_yes(words: str) -> bool:
 def _amounts(words: str) -> tuple[set[int | None], set[int | None]]:
     """The prices the supplier gave, and the ones it turned down or only repeated."""
     said, refused = set(), set()
-    for clause in CLAUSES.findall(words):
+    for clause, own in _own_parts(words):
         amounts = {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(clause)}
+        if not own:
+            refused |= amounts
+            continue
         if amounts and CORRECTS.match(clause):
             # "650. No no, 630" takes the first price back.
             refused |= said
@@ -311,6 +350,25 @@ def _amounts(words: str) -> tuple[set[int | None], set[int | None]]:
         no = repeats or turned_down
         (refused if no else said).update(amounts)
     return said, refused
+
+
+def _own_parts(words: str) -> list[tuple[str, bool]]:
+    """Each clause, and whether it can hold the shop's own price."""
+    parts = []
+    for clause in CLAUSES.findall(words):
+        # "I said 480" and "I paid 400" both speak of the shop, and only one is its price.
+        pieces = OWN_PART.split(clause) if NOT_THEIRS.search(clause) else [clause]
+        for piece in pieces:
+            past = IN_THE_PAST.search(piece) and not REPEATS_ITSELF.search(piece)
+            parts.append((piece, not NOT_THEIRS.search(piece) and not past))
+    return parts
+
+
+def loses_patience(words: str) -> bool:
+    return any(
+        LOSES_PATIENCE.search(clause) and not SENDS_IT.search(clause)
+        for clause in CLAUSES.findall(words)
+    )
 
 
 def prices_given(words: str) -> set[int | None]:
@@ -513,14 +571,21 @@ def _terms(offer: Offer) -> tuple[int | None, int | None, date | None]:
 
 
 def _ask_lower(
-    limits: Limits, offer: Offer, asked_at: tuple[int, ...], job: Job, can_offer: list[str]
+    limits: Limits,
+    offer: Offer,
+    asked_at: tuple[int, ...],
+    job: Job,
+    can_offer: list[str],
+    impatient: bool = False,
 ) -> tuple[str, str, str]:
     """Each request has a new reason, and only a true one. Then the whole Hindi and English line."""
     reasons = true_reasons(job, limits.quantity, can_offer)
-    reason = reasons[len(asked_at)] if len(asked_at) < len(reasons) else None
+    counter = None if impatient else counter_price(offer.price_paise, asked_at)
+    left = reasons[len(asked_at) :]
+    # This is the last question about the price, so everything that is still unsaid comes now.
+    reason = together(left[:2]) if counter is None and left else left[0] if left else None
     because = f", {reason.english}" if reason else ""
     hindi = f"{reason.hindi} " if reason else "जी, "
-    counter = counter_price(offer.price_paise, asked_at)
     calm = " Do not thank them for the price, repeat it back or accept it."
     if counter is None:
         return (
@@ -537,7 +602,7 @@ def _ask_lower(
     )
     return (
         f"{start} if {price} is possible{because}. Do not say that their price is high." + calm,
-        *reversed(lines.lower(counter, reason, len(asked_at), job)),
+        *reversed(lines.lower(counter, reason, len(asked_at), job, limits.quantity)),
     )
 
 
@@ -662,6 +727,8 @@ def _talk_so_far(
         lowest_rival_told=conversation["lowest_rival_told"],
         asks_at_this_price=sum(ask["price_paise"] == offer.price_paise for ask in asks),
         asked_at=tuple(lower),
+        impatient=conversation["impatient_after"] is not None,
+        asks_since_impatient=conversation["price_asks"] - (conversation["impatient_after"] or 0),
     )
     return talk, same_round
 
@@ -784,6 +851,14 @@ def record_offer(
     limits, job = load_limits(db, task["id"]), job_of(db, task["id"])
     if heard.price_paise is not None and _from_nowhere(db, conversation, heard, original_words):
         heard = replace(heard, price_paise=None)
+    if conversation["impatient_after"] is None and loses_patience(original_words or ""):
+        db.execute(
+            "UPDATE conversations SET impatient_after = price_asks WHERE id = ?",
+            (conversation["id"],),
+        )
+        conversation = db.execute(
+            "SELECT * FROM conversations WHERE id = ?", (conversation["id"],)
+        ).fetchone()
     if unclear := _unclear_price(db, conversation, heard, original_words, limits, job):
         return unclear
     if job is not BUY:
@@ -812,12 +887,14 @@ def record_offer(
         told = rival if move is Move.MENTION_RIVAL else None
         if move is Move.ASK_LOWER:
             can_offer = json.loads(task["can_offer"])
-            say, hindi, english = _ask_lower(limits, offer, asked_at, job, can_offer)
+            say, hindi, english = _ask_lower(
+                limits, offer, asked_at, job, can_offer, talk.impatient
+            )
             return DeskReply(move, say, None, hindi, english)
         hindi = english = None
         if move is Move.MENTION_RIVAL:
             hindi = job.rival_in_hindi.format(price=format_rupees(rival))
-            english = lines.rival(rival, job)
+            english = lines.rival(rival, job, limits.quantity)
         elif move is Move.ASK_MISSING:
             count = limits.quantity if offer.quantity is None else None
             english, hindi = lines.missing(

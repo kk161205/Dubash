@@ -58,9 +58,10 @@ def big_numbers(text: str) -> set[str]:
 
 REACTION = (
     "What you say next, before the question that follows by itself. In the language that they just"
-    " spoke, 3 to 14 words. If they asked something, answer it here. Otherwise react to what they"
-    " just said, the way a regular buyer does, and never with the same words twice. No number, no"
-    " question, no thanks, no opinion on the price and no promise."
+    " spoke, 3 to 14 words. If they asked something, answer it here. Your customer decides"
+    " after comparing the offers, and you know nothing else about them. Otherwise react to what"
+    " they just said, the way a regular buyer does, and never with the same words twice. No number,"
+    " no question, no thanks, no opinion on the price and no promise."
 )
 
 
