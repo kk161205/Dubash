@@ -5,6 +5,7 @@ import json
 import pytest
 
 from dubash.chat import claims_unknown_terms
+from dubash.desk.jobs import count_of
 from dubash.desk.offers import best_offers
 from dubash.desk.terms import Needs, Terms, load_terms, only_what_was_said
 from dubash.reporter.report import gather_facts, write_report
@@ -243,3 +244,26 @@ def test_a_day_comes_from_the_suppliers_words(db, new_talk, say_offer):
     assert db.execute(query).fetchone()[0] == "2027-01-01"
     say_offer(talk, 530, original_words="₹530 लगेगा", delivery_date="2026-12-29", **sent)
     assert db.execute(query).fetchone()[0] == "2027-01-01"
+
+
+def test_faults_from_the_practice_jobs(db, new_talk, say_offer):
+    talk = new_talk("Bedsheets", terms=False)
+    sent = {"confirmed": False, "final": False, "quantity": 50}
+    query = "SELECT price_paise, quantity FROM offers WHERE valid = 1"
+    words = "Rate fixed hai, five twenty. 31 December tak sab 50 deliver kar dunga."
+    say_offer(talk, 520, original_words=words, **sent)
+    assert load_terms(db, talk).delivery_paise is None
+    # "Yes, tell me" answers nothing about GST.
+    say_offer(talk, 520, original_words="Yes, tell me.", gst="included", gst_bill="yes", **sent)
+    assert load_terms(db, talk).gst is None and load_terms(db, talk).bill is None
+    # Nobody named 2,500, and a price for all is not the price of one.
+    say_offer(talk, 2500, original_words="वारंटी एक साल है। लेना है तो बोलो", **sent)
+    assert db.execute(query).fetchone()["price_paise"] == 52000
+    say_offer(talk, 1050, original_words="My price is 6300.", **sent)
+    assert db.execute(query).fetchone()["price_paise"] == 630000
+
+
+def test_a_size_does_not_grow_with_the_count():
+    assert count_of(1, "750 W mixer") == "one 750 W mixer"
+    assert count_of(8, "20 litre cans") == "8 pieces of 20 litre cans"
+    assert count_of(50, "chairs") == "50 chairs"

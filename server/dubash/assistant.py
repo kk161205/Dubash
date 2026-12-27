@@ -29,6 +29,7 @@ from .db import connect, transaction
 from .desk.approvals import ApprovalRefused
 from .desk.brief import NOBODY
 from .desk.follow_ups import next_call
+from .desk.jobs import count_of
 from .desk.offers import best_offers, prices_given
 from .desk.prices import numbers_said
 from .desk.sense import Sense, judge, meant_thousands, roughly
@@ -217,10 +218,10 @@ def _starting(card: TaskCard, task: NewTask, usual: int | None) -> tuple[str, st
     repair, day = card.job == "repair", f"{task.needed_by.day} {task.needed_by:%B}"
     most, needs = card.max_price_rupees, card.needs
     most = most and with_commas(rupees_to_paise(most))
-    wanted = card.item if repair else f"{task.quantity} {card.item}"
+    wanted = card.item if repair else count_of(task.quantity, card.item)
     english = [f"{wanted}, by {day}"]
     spoken = card.item_spoken or card.item
-    hindi = [f"{spoken if repair else f'{task.quantity} {spoken}'}, {in_hindi(day)} तक"]
+    hindi = [f"{spoken if repair else count_of(task.quantity, spoken)}, {in_hindi(day)} तक"]
     if most:
         english.append(f"at most ₹{most} {'in all' if repair else 'each'}")
         hindi.append(f"{'पूरे काम के' if repair else 'एक के'} ज़्यादा से ज़्यादा ₹{most}")
@@ -970,7 +971,7 @@ class Assistant:
             self._searching.start()
         if self._again:
             each = ("for the job", "पूरे काम के") if card.job == "repair" else ("each", "एक के")
-            wanted = card.item if card.job == "repair" else f"{task.quantity} {card.item}"
+            wanted = card.item if card.job == "repair" else count_of(task.quantity, card.item)
             most = card.max_price_rupees
             self._say(
                 f"The same as last time: {wanted}{most and f', at most ₹{most} {each[0]}' or ''}."

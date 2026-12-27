@@ -54,6 +54,9 @@ CHARGE_AFTER = re.compile(
     rf"\s*(?:/-|{RUPEES})?\s*(?:for |ka |ki |ke |का |की |के |extra |more )?(?:the )?{CHARGE}",
     re.IGNORECASE,
 )
+ALL_OF_THEM = re.compile(
+    r"(?:\b(?:all|sab|sabhi|saare|poore|pure)|सभी|सब|सारे|पूरे)\s*$", re.IGNORECASE
+)
 CHARGE_BEFORE = re.compile(
     rf"{CHARGE}(?:\s+(?:charges?|cost|ka|ki|ke|is|will be|alag|extra|का|की|के|चार्ज|अलग|से|se))*"
     r"\s*:?\s*(?:₹|\brs\.?)?\s*$",
@@ -85,6 +88,11 @@ def charges(text: str) -> list[float]:
 
 
 def _is_charge(text: str, found: re.Match[str]) -> bool:
+    marked = MARKED.search(text[: found.start()]) or AFTER_MARK.match(text, found.end())
+    if not marked and ALL_OF_THEM.search(text[: found.start()]):
+        return False  # "Sab 20 deliver kar dunga" is about 20 pieces.
+    if NOT_A_PRICE.match(text, found.end()):
+        return False  # "Delivery of 20 bags" and "delivery 2 January" add no cost.
     after = CHARGE_AFTER.match(text, found.end())
     # "It is 760 with delivery" has the word later, and that price is a price.
     return bool(after or CHARGE_BEFORE.search(text[: found.start()]))

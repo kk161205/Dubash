@@ -6,7 +6,7 @@ import pytest
 
 from dubash.conversations.text import HUMAN_CLAIM
 from dubash.desk.offers import prices_given
-from dubash.desk.prices import how_many, with_rupees
+from dubash.desk.prices import charges, how_many, with_rupees
 from dubash.numbers import with_digits
 from dubash.suppliers.spoken import in_english_words, in_hindi_words
 
@@ -129,3 +129,21 @@ def test_dubash_never_acts_as_a_person(words, human):
 )
 def test_the_day_of_a_date_is_not_how_many(words, read, count):
     assert how_many(words, read) == count
+
+
+@pytest.mark.parametrize(
+    ("words", "extra"),
+    [
+        ("डिलीवरी 20 बैग की शनिवार को", []),
+        ("20 पीस की डिलीवरी 2 January तक हो जाएगी", []),
+        ("₹510, delivery 200 extra", [200]),
+    ],
+)
+def test_pieces_and_days_are_no_charge(words, extra):
+    """From a practice job: "₹20 extra for delivery" was read back, and nobody had said it."""
+    assert charges(with_digits(words)) == extra
+
+
+def test_thousands_with_a_rest():
+    assert prices_given("2 हज़ार 50 लगेगा") == {205000}
+    assert with_digits("2 thousand 50 pieces") == "2000 50 pieces"

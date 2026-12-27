@@ -11,6 +11,13 @@ from typing import Literal
 Kind = Literal["buy", "repair"]
 
 
+def count_of(quantity: int, item: str) -> str:
+    """ "1 750 W mixer" was once read as a mixer of 1750 W."""
+    if not item[:1].isdigit():
+        return f"{quantity} {item}"
+    return f"one {item}" if quantity == 1 else f"{quantity} pieces of {item}"
+
+
 @dataclass(frozen=True)
 class Job:
     price_name: str
@@ -24,7 +31,7 @@ class Job:
     rival_in_hindi: str
 
     def need(self, quantity: int, item: str) -> str:
-        return f"{quantity} {item}" if self is BUY else item
+        return count_of(quantity, item) if self is BUY else item
 
 
 BUY = Job(
@@ -33,7 +40,7 @@ BUY = Job(
     each="for each piece",
     ask_day="what the exact delivery date is",
     can_do="can supply {quantity} pieces by {day} or on any day before that",
-    repeat="{price} rupees for each piece, for an order of {quantity} {item}, by {day}",
+    repeat="{price} rupees for each piece, for an order of {wanted}, by {day}",
     last_price_in_hindi="इस ऑर्डर के लिए आपका आख़िरी भाव क्या होगा?",
     rival_in_hindi="जी, मेरे पास {price} रुपये का एक और ऑफ़र है। क्या आप इससे बेहतर कर पाएँगे?",
 )

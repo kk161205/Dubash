@@ -27,6 +27,7 @@ OPENING_WORDS = 3
 MAX_TOOL_ROUNDS = 5
 # Average speaking speed, used to give the turns believable times.
 MS_PER_CHARACTER = 70
+MOST_CORRECTIONS = 2
 # The desk's last moves, and how the talk ends.
 GOODBYES = {"HOLD": "offer", "DECLINE": "no_offer"}
 WRONG_NUMBER = (
@@ -167,7 +168,7 @@ class TextSession:
     def _dubash(self) -> str:
         """Let Dubash use tools until it has something to say."""
         spoken: list[str] = []
-        corrected, wrong_at = False, 0
+        corrected, wrong_at = 0, 0
         for _ in range(MAX_TOOL_ROUNDS):
             if self._stop.is_set():
                 break  # The user stopped the job, so nothing more is paid for.
@@ -179,7 +180,7 @@ class TextSession:
                 tools=self._tools,
                 conversation_id=self._id,
             )
-            if message.content and not message.tool_calls and not corrected:
+            if message.content and not message.tool_calls and corrected < MOST_CORRECTIONS:
                 known = big_numbers(" ".join(str(one.get("content")) for one in self._messages))
                 wrong = big_numbers(message.content) - known
                 human = HUMAN_CLAIM.search(message.content)
@@ -187,7 +188,8 @@ class TextSession:
                 agrees = not self._confirming and calls_it_fine(message.content)
                 if wrong or human or orders or agrees:
                     # The model misheard a price, such as 270 for 260. It must not be said.
-                    corrected, wrong_at = True, len(self._messages)
+                    wrong_at = wrong_at or len(self._messages)
+                    corrected += 1
                     self._messages.append({"role": "assistant", "content": message.content})
                     self._messages.append(
                         {
@@ -209,7 +211,7 @@ class TextSession:
             if not message.tool_calls:
                 if corrected:
                     # Forget the wrong number, or it would look like one that was said.
-                    del self._messages[wrong_at : wrong_at + 2]
+                    del self._messages[wrong_at : wrong_at + 2 * corrected]
                 self._messages.append({"role": "assistant", "content": message.content or ""})
                 break
             self._messages.append(

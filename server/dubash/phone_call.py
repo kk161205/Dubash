@@ -15,6 +15,7 @@ from .config import get_settings
 from .credits import CreditGuard, NotConnected, SpendingRefused, phone_call_paise
 from .db import connect, create_tables, new_id, transaction
 from .desk.brief import LimitInText
+from .desk.jobs import count_of
 from .desk.offers import best_offers
 from .memory import find_or_add_shop
 from .money import format_rupees, rupees_to_paise
@@ -71,7 +72,7 @@ def main() -> int:
     create_tables(settings.database_path)
     guard = CreditGuard(settings.database_path, settings)
     most = phone_call_paise(settings.max_conversation_seconds)
-    what = asked.item if asked.repair else f"{asked.quantity} {asked.item}"
+    what = asked.item if asked.repair else count_of(asked.quantity, asked.item)
     print(f"Dubash will CALL A REAL PERSON: {asked.shop}, {asked.phone}.")
     print(f"It asks about {what} by {spoken_date(asked.needed_by)}, for {asked.user}.")
     print(f"It only asks for a price. It buys nothing. Most it can cost: ₹{format_rupees(most)}.")

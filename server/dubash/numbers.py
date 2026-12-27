@@ -171,6 +171,12 @@ def _short(found: re.Match[str]) -> str:
     return f"{value:.0f}"
 
 
+# "2 हज़ार 50" is one amount.
+AND_SOME = re.compile(
+    r"(?<![\d,.])(\d{1,3})\s*(?:हज़ार|हज़ार|हजार|thousand|hazaa?r|hajaa?r)\s+(?:and\s+)?(\d{1,3})(?!\d)"
+    r"(?=\s*(?:$|[.,।?!]|rup|rs\b|रुप|₹|mein\b|me\b|lag|ka\b|each|per|में|लग|का(?![\u0900-\u0963])))",
+    re.IGNORECASE,
+)
 FEW_RUPEES = re.compile(
     r"([^\W\d_](?:[^\W\d_]|[\u0900-\u0963])*)\s+(?=(?:rupees?|rupaye|rupay|rs)\b|रुपये|रुपए|रुपया)",
     re.IGNORECASE,
@@ -189,6 +195,7 @@ def _few(found: re.Match[str]) -> str:
 def with_digits(text: str) -> str:
     """Write amounts of 100 or more in digits. Anything unclear stays as it was."""
     text = re.sub(r"(?<![\d-])(\d)-(\d)-(\d)(?![\d-])", r"\1\2\3", text.translate(INDIAN_DIGITS))
+    text = AND_SOME.sub(lambda found: str(int(found[1]) * 1000 + int(found[2])), text)
     text = FEW_RUPEES.sub(_few, JOINED.sub(r"\1 ", text))
     text = SHORT_FORM.sub(_short, TYPED_HUNDRED.sub(r"\1 sau", text))
     out: list[str] = []

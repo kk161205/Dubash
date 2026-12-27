@@ -120,9 +120,7 @@ def test_bad_tool_calls_get_an_answer_instead_of_a_crash(talk):
 
 
 def test_checks_notice_problems(talk):
-    _, result = talk(
-        "supplier_1", [thought("नमस्ते", goodbye=True)], says("Deal done!"), says("Deal done!")
-    )
+    _, result = talk("supplier_1", [thought("नमस्ते", goodbye=True)], *[says("Deal done!")] * 3)
     assert len(always(result)) == 3
 
 

@@ -13,7 +13,7 @@ from ..money import format_rupees, rupees_to_paise
 from ..numbers import with_digits
 from ..planner.days import day_named, day_said, weekday_named
 from . import lines
-from .jobs import BUY, Job, job_of, true_reasons
+from .jobs import BUY, Job, count_of, job_of, true_reasons
 from .prices import numbers_said, with_rupees
 from .rules import (
     MAX_REPEATS,
@@ -92,7 +92,12 @@ OTHER_OFFER = re.compile(
     r"(?:दूसर\S*|और) (?:सप्लायर|दुकान|जगह|ऑफ़र|ऑफर|offer|supplier)|किसी और से|someone else",
     re.IGNORECASE,
 )
-FOR_ALL = re.compile(r"\b(?:total|altogether|in all|kul)\b|कुल|टोटल", re.IGNORECASE)
+FOR_ALL = re.compile(
+    r"\b(?:total|altogether|in all|kul)\b|कुल|टोटल|\bfor all\b"
+    r"|\b(?:sab|sabhi|poore|pure)(?: \d+)?(?: pieces?)? (?:ke|ka)\b"
+    r"|(?:पूरे|सब|सभी)(?: \d+)?(?: पीस)? (?:के|का)(?![\u0900-\u0963])",
+    re.IGNORECASE,
+)
 FOR_ONE = re.compile(
     r"\b(?:each|per|apiece|one|ek)\b|प्रति|(?:एक|हर) (?:का|के|की|पीस|कुर्सी|piece)", re.IGNORECASE
 )
@@ -405,10 +410,11 @@ def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offe
     elif day and not (SAID_NO.search(words) or CLOSED.search(words) or "?" in words):
         # "I can come on Sunday" is Sunday, even if the agent sent the last day that suits the user.
         day = day_said(words, india_today(), day)
-    if price is not None and price * limits.quantity in said:
+    total_said = bool(FOR_ALL.search(words)) and not FOR_ONE.search(words)
+    if price is not None and total_said and price * limits.quantity in said:
         # "36,000 for all of them" was divided correctly by the agent.
         pass
-    elif said and FOR_ALL.search(words) and not FOR_ONE.search(words):
+    elif said and total_said:
         # A total is not the price of one piece, so Dubash asks for that.
         price = None
     elif len(said) == 1:
@@ -538,8 +544,7 @@ def _ask_lower(
 def _order(offer: Offer, item: str, terms: Terms, job: Job) -> str:
     order = job.repeat.format(
         price=format_rupees(offer.price_paise),
-        quantity=offer.quantity,
-        item=item,
+        wanted=count_of(offer.quantity, item),
         day=spoken_date(offer.delivery_date),
     )
     extras = terms.in_words()
@@ -707,6 +712,28 @@ def _asked_now(
     return set(questions(load_terms(db, conversation["id"]), needs, job is BUY))
 
 
+def _from_nowhere(
+    db: sqlite3.Connection, conversation: sqlite3.Row, heard: Offer, words: str | None
+) -> bool:
+    """The agent once asked about 2,500 after "the warranty is one year". The price was 2,050."""
+    if not words or not readable_script(words) or max(numbers_said(words), default=0) >= 100:
+        return False
+    known = {
+        row["price_paise"]
+        for row in db.execute(
+            "SELECT price_paise FROM offers WHERE conversation_id = ?", (conversation["id"],)
+        )
+    } - {None}
+    if _said_yes(words):
+        return False
+    return bool(known) and heard.price_paise not in known and not any(prices_given(words))
+
+
+def readable_script(words: str) -> bool:
+    """Code reads number words in Hindi, Marathi and English only."""
+    return not re.search(r"[\u0980-\u0d7f]", words)
+
+
 def _unclear_price(
     db: sqlite3.Connection,
     conversation: sqlite3.Row,
@@ -755,6 +782,8 @@ def record_offer(
     """Call inside a transaction, so two suppliers cannot change the picture midway."""
     task = db.execute("SELECT * FROM tasks WHERE id = ?", (conversation["task_id"],)).fetchone()
     limits, job = load_limits(db, task["id"]), job_of(db, task["id"])
+    if heard.price_paise is not None and _from_nowhere(db, conversation, heard, original_words):
+        heard = replace(heard, price_paise=None)
     if unclear := _unclear_price(db, conversation, heard, original_words, limits, job):
         return unclear
     if job is not BUY:
@@ -764,6 +793,8 @@ def record_offer(
         # "I have 200" means enough for this order. The repeat asks about the order itself.
         heard = replace(heard, quantity=limits.quantity)
     asked = _asked_now(db, conversation, limits.needs, job)
+    if original_words and GO_ON.search(original_words) and not CLEAR_YES.search(original_words):
+        asked = set()  # "Yes, tell me" says nothing about GST or a bill.
     terms = add_terms(
         db, conversation["id"], only_what_was_said(heard_terms or Terms(), original_words, asked)
     )
