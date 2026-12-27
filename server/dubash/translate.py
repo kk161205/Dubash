@@ -17,6 +17,29 @@ MAX_CHARACTERS = 2000
 MARK = re.compile(r"@(\d+)")
 
 
+# Sarvam Translate lets the speaker be a man, but these two languages have a woman's voice here.
+# The Punjabi voice is a man's, and in the other languages "I do" is the same for everyone.
+AS_A_WOMAN = {
+    "Marathi": (re.compile(r"(?<!\S)मी(?!\S)"), {"तो": "ते", "लो": "ले"}),
+    "Gujarati": (re.compile(r"(?<!\S)હું(?!\S)"), {"ગયો": "ગઈ", "્યો": "ી", "તો": "તી"}),
+}
+# Vowel signs are not in \w, so the end of a word is found with the letters of both scripts.
+# "किलो" is a kilo, not something that Dubash did.
+LETTER = r"[\u0900-\u0963\u0a80-\u0aff]"
+
+
+def as_a_woman(text: str, language: str) -> str:
+    """Changes "I do" and "I did" in the sentences where Dubash speaks of herself."""
+    if language not in AS_A_WOMAN:
+        return text
+    speaks, endings = AS_A_WOMAN[language]
+    ending = re.compile(rf"(?<={LETTER})(?<!कि)({'|'.join(endings)})(?!{LETTER})")
+    return "".join(
+        ending.sub(lambda found: endings[found[1]], part) if speaks.search(part) else part
+        for part in re.split(r"(?<=[.?!।])", text)
+    )
+
+
 class NumbersChanged(Exception):
     """A price, a day or a name was lost or changed, so the translation must not be shown."""
 
@@ -53,11 +76,9 @@ class SarvamTranslate:
                 source_language_code="en-IN",
                 target_language_code=LANGUAGES[language].code,
                 model=TRANSLATE_MODEL,
-                # Dubash speaks with a woman's voice.
-                speaker_gender="Female",
                 numerals_format="international",
             )
-        translated = reply.translated_text
+        translated = as_a_woman(reply.translated_text, language)
         if numbers_in(translated) != numbers_in(text) or (
             sorted(MARK.findall(translated)) != sorted(MARK.findall(text))
         ):

@@ -59,14 +59,22 @@ WITHIN = [
 ]
 
 
+# Also in Marathi, Bengali, Gujarati, Kannada, Malayalam, Odia, Punjabi, Tamil and Telugu.
 WEEKDAYS = [
-    r"monday|somvaar|somwar|सोमवार",
-    r"tuesday|mangalvaar|mangalwar|मंगलवार",
-    r"wednesday|budhvaar|budhwar|बुधवार",
-    r"thursday|guruvaar|guruwar|गुरुवार|गुरूवार|बृहस्पतिवार",
-    r"friday|shukravaar|shukrawar|शुक्रवार",
-    r"saturday|shanivaar|shaniwar|शनिवार",
-    r"sunday|ravivaar|raviwar|itvaar|itwar|रविवार|इतवार",
+    unicodedata.normalize("NFC", names)
+    for names in (
+        "monday|somvaar|somwar|सोमवार|সোমবার|સોમવાર|ಸೋಮವಾರ|തിങ്കളാഴ്|ସୋମବାର|ਸੋਮਵਾਰ|திங்கட்கிழமை|திங்கள்கிழமை|సోమవార",
+        "tuesday|mangalvaar|mangalwar|मंगलवार|मंगळवार|মঙ্গলবার|મંગળવાર|ಮಂಗಳವಾರ|ചൊവ്വാഴ്|ମଙ୍ଗଳବାର|ਮੰਗਲਵਾਰ"
+        "|செவ்வாய்க்கிழமை|செவ்வாய்கிழமை|మంగళవార",
+        "wednesday|budhvaar|budhwar|बुधवार|বুধবার|બુધવાર|ಬುಧವಾರ|ബുധനാഴ്|ବୁଧବାର|ਬੁੱਧਵਾਰ|ਬੁਧਵਾਰ|புதன்கிழமை|బుధవార",
+        "thursday|guruvaar|guruwar|गुरुवार|गुरूवार|बृहस्पतिवार|বৃহস্পতিবার|ગુરુવાર|ગુરૂવાર|ಗುರುವಾರ|വ്യാഴാഴ്"
+        "|ଗୁରୁବାର|ਵੀਰਵਾਰ|வியாழக்கிழமை|గురువార",
+        "friday|shukravaar|shukrawar|शुक्रवार|শুক্রবার|શુક્રવાર|ಶುಕ್ರವಾರ|വെള്ളിയാഴ്|ଶୁକ୍ରବାର|ਸ਼ੁੱਕਰਵਾਰ|ਸ਼ੁਕਰਵਾਰ"
+        "|வெள்ளிக்கிழமை|శుక్రవార",
+        "saturday|shanivaar|shaniwar|शनिवार|শনিবার|શનિવાર|ಶನಿವಾರ|ശനിയാഴ്|ଶନିବାର|ਸ਼ਨੀਵਾਰ|ਸ਼ਨਿੱਚਰਵਾਰ|சனிக்கிழமை|శనివార",
+        "sunday|ravivaar|raviwar|itvaar|itwar|रविवार|इतवार|রবিবার|રવિવાર|ಭಾನುವಾರ|ഞായറാഴ്|ରବିବାର|ਐਤਵਾਰ"
+        "|ஞாயிற்றுக்கிழமை|ఆదివార",
+    )
 ]
 BY_WEEKDAY = [
     re.compile(rf"\b(?:by|before)\s+(?:{names})\b|(?:{names})\s+(?:तक|tak|se pehle|से पहले)", re.I)
@@ -136,15 +144,23 @@ def day_named(words: str, today: date) -> date | None:
     return days.pop() if len(days) == 1 else None
 
 
+def weekday_named(words: str, today: date) -> date | None:
+    """The next Friday for "शुक्रवारपर्यंत", if the request names one weekday and no other."""
+    words = unicodedata.normalize("NFC", words)
+    found = {at for at, names in enumerate(WEEKDAYS) if re.search(names, words, re.I)}
+    if len(found) != 1:
+        return None
+    return today + timedelta(days=(found.pop() - today.weekday() - 1) % 7 + 1)
+
+
 def day_said(words: str, today: date, guess: date) -> date:
     """The one date or weekday that somebody named, or `guess` if that fits the words too."""
     named = day_named(words, today)
     if named:
         return named
-    words = unicodedata.normalize("NFC", words)
-    weekdays = {at for at, names in enumerate(WEEKDAYS) if re.search(names, words, re.I)}
-    if len(weekdays) != 1 or guess.weekday() in weekdays:
+    day = weekday_named(words, today)
+    if not day or guess.weekday() == day.weekday():
         return guess
     if re.search(rf"(?<!\d){guess.day}(?!\d)", words):
         return guess
-    return today + timedelta(days=(weekdays.pop() - today.weekday() - 1) % 7 + 1)
+    return day

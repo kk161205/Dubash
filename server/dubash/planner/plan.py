@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, ValidationError
 from ..desk.jobs import Kind
 from ..languages import LANGUAGES, UserLanguage, language_of_request
 from ..money import format_rupees, rupees_to_paise
-from .days import day_named, day_within
+from .days import day_named, day_within, weekday_named
 
 PROMPT = """Read a request for a chore and return its details as JSON.
 Today is {today}. The request may be in any Indian language, in English, or mixed.
@@ -160,7 +160,9 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         paise = amounts.pop() if len(amounts) == 1 else None
     # In December the model may take "5 January" for the one that is already over.
     guess = read.needed_by if read.needed_by and read.needed_by >= today else None
-    needed_by = day_within(words, today) or guess or day_named(words, today)
+    needed_by = (
+        day_within(words, today) or guess or day_named(words, today) or weekday_named(words, today)
+    )
     if paper:
         needed_by = None
         if not mentions_price(words, paise):

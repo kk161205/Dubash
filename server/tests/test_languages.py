@@ -16,9 +16,9 @@ from dubash.credits import BudgetReached, CreditGuard
 from dubash.documents import DocumentProblem, SarvamDocuments
 from dubash.language_check import REQUESTS, wrong_in
 from dubash.languages import LANGUAGES, language_of_request
-from dubash.planner.days import day_named
+from dubash.planner.days import day_named, weekday_named
 from dubash.planner.plan import make_plan
-from dubash.translate import NumbersChanged, SarvamTranslate, numbers_in
+from dubash.translate import NumbersChanged, SarvamTranslate, as_a_woman, numbers_in
 
 PHOTO = b"\xff\xd8\xff photo"
 BILL = """Gupta Furniture, GSTIN 08ABCDE1234F1Z5, Phone 98290 12345
@@ -273,3 +273,42 @@ def test_the_plan_keeps_a_day_that_the_model_missed(guess):
     llm = SimpleNamespace(answer=lambda *_, **__: json.dumps(card))
     plan = make_plan(llm, REQUESTS["Bengali"], date(2026, 12, 26))
     assert plan.needed_by == date(2027, 1, 5) and not plan.missing
+
+
+@pytest.mark.parametrize(
+    "friday",
+    [
+        "मला शुक्रवारपर्यंत खुर्च्या हव्या आहेत",
+        "আমার শুক্রবারের মধ্যে চেয়ার দরকার",
+        "મારે શુક્રવાર સુધીમાં ખુરશી જોઈએ છે",
+        "ನನಗೆ ಶುಕ್ರವಾರದೊಳಗೆ ಕುರ್ಚಿಗಳು ಬೇಕು",
+        "എനിക്ക് വെള്ളിയാഴ്ചയ്ക്കകം കസേരകൾ വേണം",
+        "ମୋର ଶୁକ୍ରବାର ସୁଦ୍ଧା ଚେୟାର ଦରକାର",
+        "ਮੈਨੂੰ ਸ਼ੁੱਕਰਵਾਰ ਤੱਕ ਕੁਰਸੀਆਂ ਚਾਹੀਦੀਆਂ ਹਨ",
+        "எனக்கு வெள்ளிக்கிழமைக்குள் நாற்காலிகள் வேண்டும்",
+        "నాకు శుక్రవారం లోపు కుర్చీలు కావాలి",
+    ],
+)
+def test_friday_is_understood_in_every_language(friday):
+    assert weekday_named(friday, date(2026, 12, 28)) == date(2027, 1, 1)
+    model = SimpleNamespace(answer=lambda *a, **k: json.dumps({**READ, "needed_by": None}))
+    assert make_plan(model, friday, date(2026, 12, 28)).needed_by == date(2027, 1, 1)
+
+
+def test_two_weekdays_are_not_guessed():
+    assert weekday_named("शुक्रवार किंवा सोमवार", date(2026, 12, 28)) is None
+
+
+@pytest.mark.parametrize(
+    ("language", "translated", "said"),
+    [
+        ("Marathi", "मी ते करतो. निकाल आल्यावर सांगेन.", "मी ते करते. निकाल आल्यावर सांगेन."),
+        ("Marathi", "मी आता करतो आहे. तो येतो.", "मी आता करते आहे. तो येतो."),
+        ("Marathi", "मी चार जणांशी बोललो.", "मी चार जणांशी बोलले."),
+        ("Marathi", "मी 50 किलो मागतो.", "मी 50 किलो मागते."),
+        ("Gujarati", "હું હજી કામ કરી રહ્યો છું.", "હું હજી કામ કરી રહી છું."),
+        ("Punjabi", "ਮੈਂ ਕੰਮ ਕਰ ਰਿਹਾ ਹਾਂ।", "ਮੈਂ ਕੰਮ ਕਰ ਰਿਹਾ ਹਾਂ।"),
+    ],
+)
+def test_a_translation_fits_the_voice(language, translated, said):
+    assert as_a_woman(translated, language) == said
