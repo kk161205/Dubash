@@ -274,7 +274,7 @@ export function Voice({ inPage, work, seeWork }: Props) {
       ? label[look]
       : now?.say.text ||
         (inPage
-          ? "Tap me and say what you need, or type it."
+          ? "Tell me what you need."
           : "Press Ctrl+Alt+D anywhere, or tap me, and say what you need.");
 
   return (
@@ -308,6 +308,7 @@ export function Voice({ inPage, work, seeWork }: Props) {
             <i />
             <i />
             <i />
+            {inPage && <Microphone />}
           </button>
           <div className="line">
             {heard && look !== "listening" && (
@@ -322,6 +323,20 @@ export function Voice({ inPage, work, seeWork }: Props) {
             >
               {words}
             </p>
+            {inPage && look === "quiet" && now?.state === "idle" && !now.say.text && (
+              <>
+                <button className="main speak" onClick={start}>
+                  Tap and speak <span lang="hi">दबाइए और बोलिए</span>
+                </button>
+                <p className="heard">
+                  Say what, how many, your area and your highest price. For example:
+                  <br />
+                  <q lang="hi">
+                    मुझे इंदिरानगर, बेंगलुरु में 50 कुर्सियाँ चाहिए, एक के 700 रुपये तक।
+                  </q>
+                </p>
+              </>
+            )}
             {problem && <p role="alert">{problem}</p>}
           </div>
           {!!now?.steps.length && (
@@ -390,6 +405,15 @@ export function Voice({ inPage, work, seeWork }: Props) {
       )}
       <audio ref={player} />
     </section>
+  );
+}
+
+function Microphone() {
+  return (
+    <svg className="microphone" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" />
+    </svg>
   );
 }
 
