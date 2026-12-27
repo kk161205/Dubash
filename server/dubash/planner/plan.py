@@ -183,6 +183,7 @@ SMALL_PAISE = 100_00
 
 def mentions_price(text: str, paise: int | None) -> bool:
     number = r"\d[\d,]*(?:\.\d+)?"
+    text = SIZE.sub(" ", text)  # "A 1000 watt iron" does not tell a limit of ₹1000.
     if paise is not None and paise < SMALL_PAISE:
         # The 2 of "printed on 2 sides" is not a limit of ₹2.
         marked = rf"(?:₹|\brs\.?)\s*({number})|({number})\s*(?:rupees?|rs\b|/-|रुपये|रुपए)"
@@ -247,6 +248,28 @@ def _other_brand(brand: str | None, item: str | None) -> str | None:
     brand = (brand or "").strip()[:60]
     named = ONE_MAKER.search(item or "") or (brand and brand.lower() in (item or "").lower())
     return None if named else brand or None
+
+
+PER_DOZEN = re.compile(
+    r"(?:\b(?:a|per|each|one|every|ek|prati|har)|/|एक|प्रति|हर)\s*(?:dozen|darjan|दर्जन)"
+    r"|(?:\d|rupees?|rs|रुपये|रुपए)\s*(?:dozen|darjan|दर्जन)\s*(?:se|max|tak|से|तक)"
+    r"|(?:dozen|darjan|दर्जन) (?:ka|ke|का|के)(?![\w\u0900-\u0963])",
+    re.IGNORECASE,
+)
+
+
+def _dozen_to_one(words: str, paise: int | None, quantity: int | None) -> int | None:
+    """From a live try: "12 dozen eggs, 90 a dozen" became 144 eggs for ₹90 each."""
+    text = with_digits(words)
+    dozens = {int(one) for one in re.findall(r"(\d+)\s*(?:dozen|darjan|दर्जन)", text, re.IGNORECASE)}
+    if (
+        paise
+        and quantity
+        and PER_DOZEN.search(text)
+        and quantity in {12, *(12 * n for n in dozens)}
+    ):
+        return round(paise / 12)
+    return paise
 
 
 def _price_of_one(words: str, paise: int | None, quantity: int | None) -> int | None:
@@ -317,6 +340,7 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         count = how_many(words, read.quantity) if (read.quantity or 0) > 0 else None
         read.quantity = _not_a_size(count, words, read.item)
         read.item = _with_size(read.item, words, read.quantity)
+        paise = _dozen_to_one(words, paise, read.quantity)
     if paper:
         needed_by = None
         if read.job == "buy":

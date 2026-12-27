@@ -26,7 +26,16 @@ from .rules import (
     has_bad_terms,
     next_move,
 )
-from .terms import Needs, Terms, add_terms, load_needs, load_terms, only_what_was_said, questions
+from .terms import (
+    ONLY_A_SLIP,
+    Needs,
+    Terms,
+    add_terms,
+    load_needs,
+    load_terms,
+    only_what_was_said,
+    questions,
+)
 
 # In a voice conversation the agent often calls again while the supplier is still speaking.
 # Within this time it is the same request, not a new round of bargaining.
@@ -435,7 +444,7 @@ def _own_parts(words: str) -> list[tuple[str, bool]]:
     return parts
 
 
-def _wants_rival(words: str) -> bool:
+def wants_rival(words: str) -> bool:
     return any(
         WANTS_RIVAL.search(sentence)
         and INVITES.search(sentence)
@@ -1046,6 +1055,9 @@ def record_offer(
     asked = _asked_now(db, conversation, limits.needs, job)
     if original_words and GO_ON.search(original_words) and not CLEAR_YES.search(original_words):
         asked = set()  # "Yes, tell me" says nothing about GST or a bill.
+    if original_words and ONLY_A_SLIP.search(original_words):
+        if load_terms(db, conversation["id"]).gst is None:
+            asked |= {"gst"}  # A shop that gives only a slip puts no tax on top.
     if "delivery" in asked and load_terms(db, conversation["id"]).delivery == "extra":
         asked -= {"delivery"}  # "How much is the delivery?" has no yes.
     terms = add_terms(
@@ -1059,7 +1071,7 @@ def record_offer(
         open_questions=len(questions(terms, limits.needs, job is BUY)),
     )
     talk, same_round = _talk_so_far(db, conversation, offer)
-    talk = replace(talk, wants_rival=_wants_rival(original_words or ""))
+    talk = replace(talk, wants_rival=wants_rival(original_words or ""))
     rival = best_rival_paise(db, task["id"], conversation["contact_id"], limits, terms)
 
     def reply(move: Move, asked_at: tuple[int, ...] = talk.asked_at) -> DeskReply:

@@ -6,7 +6,7 @@ from datetime import date
 import pytest
 
 from dubash.conversations.guards import safe_reaction
-from dubash.conversations.store import language_of
+from dubash.conversations.store import language_in_talk, language_of
 from dubash.conversations.text import HUMAN_CLAIM
 from dubash.desk.offers import loses_patience, prices_given
 from dubash.desk.prices import charges, how_many, with_rupees
@@ -248,3 +248,23 @@ def test_certainly_is_no_total(new_talk, say_offer):
 )
 def test_one_rupee_less_and_the_pieces_are_no_prices(words, marked):
     assert re.findall(r"₹([\d,]+)", with_rupees(words, 40)) == marked
+
+
+@pytest.mark.parametrize(
+    ("words", "language"),
+    [
+        ("GST alag, delivery bhi alag, 3 percent", "Hindi"),
+        ("500 lagega", "Hindi"),
+        ("rate fixed hai", "Hindi"),
+        ("My main price is 500", "English"),
+        ("No, 640 final", "English"),
+    ],
+)
+def test_hindi_in_english_letters_is_hindi(words, language):
+    assert language_of(words) == language
+
+
+def test_a_few_words_keep_the_language_of_the_talk():
+    assert language_in_talk("495 final", ["Kitna chahiye bhai?"]) == "Hindi"
+    assert language_in_talk("495 final", ["Tell me what you need."]) == "English"
+    assert language_in_talk("Yes, 495 is final", ["Kitna chahiye bhai?"]) == "English"

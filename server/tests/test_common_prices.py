@@ -97,3 +97,14 @@ def test_the_real_table_is_used_only_where_it_fits(monkeypatch, job, item, row):
     common.rows.cache_clear()
     found = common.find(job, item)
     assert (found and found.item) == row
+
+
+@pytest.mark.parametrize(
+    ("job", "item"),
+    [("buy", one) for one in ("BLDC ceiling fan", "deep fridge", "window AC", "bucket of paint")]
+    + [("repair", one) for one in ("AC repair", "AC gas refill", "laptop fan")],
+)
+def test_another_kind_of_thing_has_no_row(monkeypatch, job, item):
+    monkeypatch.undo()
+    common.rows.cache_clear()
+    assert common.find(job, item) is None

@@ -2,6 +2,7 @@
 
 import re
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -26,7 +27,17 @@ class Turn:
 ROMAN_HINDI = re.compile(
     r"\b(?:hai|hain|hoon|haan|nahi|nahin|kya|aap|aapka|aapke|aapko|mera|mere|mujhe|main|yeh|"
     r"ka|ki|ke|ko|se|mein|kar|raha|rahi|sakte|sakta|bilkul|sahi|theek|dhanyavaad|namaste|chahiye|liye|unse|unko|dobara|pucho|puchho|poocho|karo"
-    r"|kitn[aei]|batao|bolo|lagega|milega|hoga|kal|wal[aei]|zyada|ek|milegi|lagegi|dunga|doonga|denge|deta|dete|hum|tak|bhi|abhi|jao|lelo|bhai|khud|kam|mang\w*|rupaye|theek)\b",
+    r"|kitn[aei]|batao|bolo|lagega|milega|hoga|kal|wal[aei]|zyada|ek|milegi|lagegi|dunga|doonga|denge|deta|dete|hum|tak|bhi|abhi|jao|lelo|bhai|khud|kam|mang\w*|rupaye|theek"
+    r"|alag|sab|laga|lagta|parso|jana|jayega|jayegi|rahega|shamil|accha|acha|thoda|nahin|chalega|sirf|wahi|yahi|hoon)\b",
+    re.IGNORECASE,
+)
+
+
+# These are also English words, so one of them alone proves nothing.
+IN_BOTH = {"main", "hum", "mere", "se", "ki", "ka", "ke", "ko"}
+ONLY_ENGLISH = re.compile(
+    r"\b(?:the|is|are|was|we|you|i|it|will|can|could|would|for|that|this|of|to|my|your|have|has|not"
+    r"|yes|no|and|with|if|at|in|on|do|does|what|which|how|tell|give|please|each|by|be|need|want)\b",
     re.IGNORECASE,
 )
 
@@ -39,9 +50,24 @@ def language_of(text: str) -> str:
     """
     if len(ROMAN_HINDI.findall(text)) >= 2:
         return "Hindi"
+    clear = [word for word in ROMAN_HINDI.findall(text) if word.lower() not in IN_BOTH]
+    if clear and not ONLY_ENGLISH.search(text):
+        return "Hindi"
     hindi = len(re.findall(r"[\u0900-\u0963]+", text))
     english = len(re.findall(r"[A-Za-z][A-Za-z']*", text))
     return "Hindi" if hindi and hindi * 2 >= english else "English"
+
+
+def language_in_talk(words: str, earlier: Iterable[str]) -> str:
+    """ "495 final" shows no language, so the talk goes on as before."""
+    if re.search(r"[\u0900-\u0963]", words) or ONLY_ENGLISH.search(words):
+        return language_of(words)
+    if language_of(words) == "Hindi" or len(words.split()) > 4:
+        return language_of(words)
+    for before in reversed(list(earlier)):
+        if ONLY_ENGLISH.search(before) or language_of(before) == "Hindi":
+            return language_of(before)
+    return "English"
 
 
 def outcome_of(settings: Settings, conversation_id: str) -> str | None:

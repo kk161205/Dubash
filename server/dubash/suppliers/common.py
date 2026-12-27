@@ -16,12 +16,14 @@ TABLE = Path(__file__).with_name("common_prices.csv")
 ANOTHER_KIND = set(
     "used second secondhand old refurbished antique wooden leather gold silver designer industrial "
     "commercial luxury premium imported gaming mini toy kid baby rent rental part spare pro plus "
-    "ultra max e air dozen set box pack packet carton pair cement concrete audio sound hand".split()
+    "ultra max e air dozen set box pack packet carton pair cement concrete audio sound hand "
+    "bldc dj deep fire electric solar gas window portable king size silk excavator paint car "
+    "laptop refill samsung vivo oppo oneplus realme redmi motorola nothing pixel".split()
 )
 # These say nothing about the price that the number and the thing do not say.
 NO_MEANING = set(
     "a an the one new piece pieces good nice comfortable ordinary simple normal watt w and repair "
-    "service servicing home house please litre liter l kg kilo inch ton mm gb star seater "
+    "home house please litre liter l kg kilo inch ton mm gb star seater "
     "white black blue red green grey gray brown yellow pink".split()
 )
 # "A cover for an iPhone" is a cover. "A chair without arms" is a chair.

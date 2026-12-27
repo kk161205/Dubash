@@ -39,7 +39,7 @@ from .finder.web import SearchFailed
 from .languages import LANGUAGES, language_of_request
 from .money import format_rupees, rupees_to_paise, with_commas
 from .numbers import with_digits
-from .planner.plan import PlanFailed, TaskCard, make_plan
+from .planner.plan import PlanFailed, TaskCard, make_plan, mentions_price
 from .reporter.report import closest_offer, in_hindi
 from .requests import (
     NO_LIMIT_PAISE,
@@ -140,6 +140,9 @@ STOP = re.compile(
     r"\b(?:stop|cancel|forget it|leave it)\b|रुको|रुक जाओ|रद्द|बंद कर|रहने द|থামো|বাতিল|રોકો|રદ|ನಿಲ್ಲಿಸು|ರದ್ದು"
     r"|നിർത്തൂ|റദ്ദാക്കൂ|थांब|ବନ୍ଦ|ਰੁਕੋ|ਰੱਦ|நிறுத்து|ரத்து|ఆపు|రద్దు",
     re.IGNORECASE,
+)
+NEEDS = re.compile(
+    r"\b(?:need|want|buy|get me|find|book|chahiye|mangwa\w*)\b|चाहिए|मँगवा|मंगवा|बुक", re.IGNORECASE
 )
 MY_NAME = re.compile(
     r"\b(?:my name is|call me)\s+([A-Za-z][\w'-]{1,30})|मेरा नाम\s+(\S{2,30})", re.IGNORECASE
@@ -768,6 +771,10 @@ class Assistant:
             self._forget_request()
         if self._said and STOP.search(words):
             self._forget_request()
+            rest = STOP.sub("", words, count=1).strip(" ,.।")
+            if NEEDS.search(rest) and not STOP.search(rest):
+                self._request(rest)  # "Leave it. I need two table fans" is a new job.
+                return
             self._say("All right, I will leave it.", "ठीक है, रहने देते हैं।")
             return
         if card := None if self._again else self._new_job(words, reply):
@@ -1065,7 +1072,11 @@ class Assistant:
             max_price_rupees=card.max_price_rupees and card.max_price_rupees.replace(",", ""),
             needs=card.needs,
             can_offer=card.can_offer,
-            shareable_facts=card.shareable_facts,
+            shareable_facts=[
+                fact
+                for fact in card.shareable_facts
+                if not mentions_price(fact, rupees_to_paise(card.max_price_rupees))
+            ],
             suppliers=[Supplier(name=one, language="Hindi") for one in asked],
         )
         try:
@@ -1488,7 +1499,7 @@ class Assistant:
             finally:
                 db.close()
             self._chat = []
-            if self._queued:
+            if self._queued or self.state in ("idle", "asking"):
                 self._forget_request()  # Nobody who left should hold a place in the line.
 
     def _keep_likes(self, new: list[str]) -> None:

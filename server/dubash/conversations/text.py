@@ -23,7 +23,7 @@ from ..llm import talking
 from ..numbers import with_digits
 from ..suppliers.brain import SupplierBrain
 from .guards import HUMAN_CLAIM, ORDERS, calls_it_fine
-from .store import Turn, language_of, outcome_of, save_conversation
+from .store import Turn, language_in_talk, language_of, outcome_of, save_conversation
 
 AGENT = PROGRAM / "agent"
 # How much of the greeting a supplier hears when it cuts in at once.
@@ -159,16 +159,19 @@ class TextSession:
                     break
                 reply = self._brain.reply_to(said)
                 only_a_number = not any(map(str.isalpha, reply.say))
-                language = reply.language if only_a_number else language_of(reply.say)
+                heard_before = [turn.text for turn in self.turns if turn.speaker == "supplier"]
+                language = (
+                    reply.language if only_a_number else language_in_talk(reply.say, heard_before)
+                )
                 self._add_turn("supplier", reply.say, language)
                 # Voice Agents hears which language is spoken. Text has to say it.
-                heard = f"{reply.say}\n(Spoken in {language_of(reply.say)}.)"
+                heard = f"{reply.say}\n(Spoken in {language}.)"
                 self._messages.append({"role": "user", "content": heard})
                 if reply.goodbye:
                     last = self._dubash()
                     if "?" in last:
                         # They have hung up, so nobody would answer a question.
-                        last = GOODBYE[language_of(reply.say)]
+                        last = GOODBYE[language]
                     self._add_turn("dubash", last, language_of(last))
                     break
             ended_well = not self._stop.is_set()

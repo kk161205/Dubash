@@ -21,13 +21,13 @@ from ..clock import india_today, now, to_text
 from ..config import Settings
 from ..conversations.guards import safe_reaction
 from ..conversations.notice import missed_notice
-from ..conversations.store import language_of
+from ..conversations.store import language_in_talk, language_of
 from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused, confirm_terms
 from ..desk.brief import NOBODY
 from ..desk.follow_ups import plan_follow_up
 from ..desk.jobs import BUY, job_of
-from ..desk.offers import SENTENCES, DeskReply, record_offer
+from ..desk.offers import SENTENCES, DeskReply, record_offer, wants_rival
 from ..desk.rules import Move, Offer
 from ..desk.terms import Terms
 from ..money import rupees_to_paise
@@ -196,12 +196,12 @@ def all_supplier_words(transcript: Any) -> list[str]:
     return [one.strip() for one in words if isinstance(one, str) and one.strip()]
 
 
-def in_their_language(say: object, words: str) -> object:
+def in_their_language(say: object, words: str, language: str | None = None) -> object:
     """The agent keeps to its first language unless it is told each time, first and last.
 
     One or two borrowed words, such as "OK", or only a number do not change the language.
     """
-    language = language_of(words)
+    language = language or language_of(words)
     if len(re.findall(r"[^\W\d_][\w\u0900-\u0963]*", words)) < (3 if language == "English" else 2):
         return say
     only = " Use no Hindi words, not even ji or a Hindi goodbye." if language == "English" else ""
@@ -338,6 +338,12 @@ NOTHING_ORDERED = {
 }
 
 
+STILL_ASKING = {
+    "Hindi": "जी, मैं और दुकानों से भी दाम पूछ रही हूँ।",
+    "English": "I am asking other shops for their prices too.",
+}
+
+
 def ready_words(
     answer: DeskReply,
     words: str,
@@ -345,6 +351,7 @@ def ready_words(
     asked: bool,
     reaction: str | None,
     language: str | None = None,
+    others: bool = False,
 ) -> str | None:
     """Dubash's own reaction and the desk's sentence, or None if the model has to say it."""
     language = language or language_of(words)
@@ -353,6 +360,9 @@ def ready_words(
         return None
     goodbye = answer.move in (Move.HOLD, Move.DECLINE)
     first = safe_reaction(reaction, language)
+    if others and wants_rival(words) and answer.move is not Move.MENTION_RIVAL and not goodbye:
+        # "If you have a better price, tell me." There is none, or it was told already.
+        return f"{STILL_ASKING[language]} {line.removeprefix('जी, ')}"
     if asked:
         if ASKS_BUDGET.search(words):
             first = NO_BUDGET[language]
@@ -399,6 +409,7 @@ def record(body: RecordOffer, db: Database) -> Reply:
     spoken = all_supplier_words(body.transcript)
     words = spoken[-1] if spoken else body.original_words
     earlier = spoken[:-1] or body.earlier_words
+    language = body.language or language_in_talk(words or "", earlier)
 
     def act(conversation: sqlite3.Row) -> Reply:
         only_when_quoting(conversation)
@@ -420,7 +431,12 @@ def record(body: RecordOffer, db: Database) -> Reply:
             missed = missed_notice(db, conversation["id"])
             if conversation["session_type"] == "text" and not missed:
                 # Nothing is left to choose, so text talks need no second answer from the model.
-                if ready := ready_words(answer, words, name, asked, body.reaction, body.language):
+                others = db.execute(
+                    "SELECT COUNT(*) FROM task_contacts WHERE task_id = ?",
+                    (conversation["task_id"],),
+                ).fetchone()[0]
+                ready = ready_words(answer, words, name, asked, body.reaction, language, others > 1)
+                if ready:
                     return {**reply, "ready": ready}
             if reply["move"] != Move.DECLINE:
                 reply["say"] = answer_first(reply["say"], words, user)
@@ -429,11 +445,11 @@ def record(body: RecordOffer, db: Database) -> Reply:
                 line = f"आपके समय के लिए धन्यवाद। मैं {buyer} को बता दूँगी, फ़ैसला उनका रहेगा। नमस्ते।"
             else:
                 line = answer.hindi or HINDI_LINES.get(reply["move"])
-            if language_of(words) == "Hindi" and line:
+            if language == "Hindi" and line:
                 reply["say"] += f" Say it like this: {line}"
             reply["say"] = notice_first(db, conversation, reply["say"], words)
-            reply["say"] = in_their_language(reply["say"], words)
-            if name == NOBODY and language_of(words) == "English":
+            reply["say"] = in_their_language(reply["say"], words, language)
+            if name == NOBODY and language == "English":
                 reply["say"] += ' If you speak of the buyer, say "my customer".'
         return reply
 
