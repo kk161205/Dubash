@@ -2,6 +2,7 @@
 
 from datetime import date, timedelta
 from pathlib import Path
+from random import Random
 from typing import Literal
 
 import yaml
@@ -113,7 +114,14 @@ CARD_LIMIT = 70000
 CARD_QUANTITY = 50
 
 
-def fit_to_task(card: RoleCard, limit_paise: int, quantity: int, days_left: int) -> RoleCard:
+def market_of(task_id: str) -> float:
+    """Prices are not the same every day. One job has one market, so its suppliers still fit."""
+    return Random(task_id).uniform(0.94, 1.02)  # noqa: S311
+
+
+def fit_to_task(
+    card: RoleCard, limit_paise: int, quantity: int, days_left: int, market: float = 1
+) -> RoleCard:
     """Practice suppliers must make sense for any task, such as 5 laptops or 500 pens.
 
     Only code uses the user's limit here, to set sensible prices. The supplier's model
@@ -125,7 +133,7 @@ def fit_to_task(card: RoleCard, limit_paise: int, quantity: int, days_left: int)
     unit = max(100 if limit_paise >= 2000 else 10, 5 * 10 ** (len(str(limit_paise)) - 3))
 
     def scale(paise: int | None) -> int | None:
-        return paise and max(unit, round(paise * limit_paise / CARD_LIMIT / unit) * unit)
+        return paise and max(unit, round(paise * market * limit_paise / CARD_LIMIT / unit) * unit)
 
     pricing = card.pricing.model_copy(
         update={

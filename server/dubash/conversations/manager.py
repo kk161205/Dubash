@@ -21,7 +21,7 @@ from ..memory import find_or_add_shop, remember
 from ..reporter.report import WRITTEN_BY_CODE, gather_facts, write_report
 from ..speech import SarvamSpeech
 from ..suppliers.brain import SupplierBrain
-from ..suppliers.cards import RoleCard, fit_to_task, load_card
+from ..suppliers.cards import RoleCard, fit_to_task, load_card, market_of
 from ..suppliers.person import PERSON, PersonBrain, PersonLeft
 from ..translate import SarvamTranslate
 from ..voice_agents.real_call import CallRefused, RealCall, approve_call, check_allowed
@@ -524,14 +524,17 @@ class ConversationManager:
         db = connect(self._settings.database_path)
         try:
             task = db.execute(
-                "SELECT max_price_paise, quantity, needed_by FROM tasks JOIN conversations"
-                " ON conversations.task_id = tasks.id WHERE conversations.id = ?",
+                "SELECT tasks.id, max_price_paise, quantity, needed_by FROM tasks"
+                " JOIN conversations ON conversations.task_id = tasks.id"
+                " WHERE conversations.id = ?",
                 (conversation,),
             ).fetchone()
         finally:
             db.close()
         days_left = (date.fromisoformat(task["needed_by"]) - self._today()).days
-        return fit_to_task(card, task["max_price_paise"], task["quantity"], days_left)
+        return fit_to_task(
+            card, task["max_price_paise"], task["quantity"], days_left, market_of(task["id"])
+        )
 
     def _interrupted(self, conversation: str) -> None:
         db = connect(self._settings.database_path)

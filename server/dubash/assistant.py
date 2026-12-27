@@ -5,6 +5,7 @@ itself. It speaks again when there is a result. Saying yes to that result is the
 and it counts for exactly the offer that was spoken.
 """
 
+import json
 import logging
 import re
 import sqlite3
@@ -14,6 +15,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
+from fastapi import HTTPException
+
+from .chat import NotUnderstood, Reply, talk
 from .clock import india_today, now
 from .config import Settings
 from .conversations.manager import ConversationManager, NotPossible
@@ -25,7 +29,7 @@ from .desk.follow_ups import next_call
 from .desk.offers import NOT_SURE, SAID_NO, SAID_YES, best_offers
 from .finder.suppliers import find_suppliers
 from .finder.web import SearchFailed
-from .languages import LANGUAGES
+from .languages import LANGUAGES, language_of_request
 from .money import with_commas
 from .planner.plan import PlanFailed, TaskCard, make_plan
 from .requests import NewTask, Shop, Supplier, TaskRefused, add_shops, add_task
@@ -42,6 +46,13 @@ USUAL_DAYS = 7
 # real visitor waited minutes for one busy supplier and left without any result.
 WAIT_FOR_CALL = timedelta(minutes=1)
 MOST_WORDS = 2000
+# What is kept about a person for the next time.
+MOST_LINES = 200
+MOST_LIKES = 12
+MOST_JOBS = 8
+FACTS = ("name", "place", "language")
+# A longer no, such as "no, ask them for less", may want something else than an end.
+PLAIN_NO_WORDS = 3
 
 YES = re.compile(
     r"\bgo (?:ahead|for it)\b|\bdo it\b|\bbook it\b|\bplease do\b|कर दो|कर दीजिए|कर दें|"
@@ -67,6 +78,15 @@ MY_NAME = re.compile(
     r"\b(?:my name is|call me)\s+([A-Za-z][\w'-]{1,30})|मेरा नाम\s+(\S{2,30})", re.IGNORECASE
 )
 
+STEP_WORDS = {
+    "live": "talking now",
+    "offer": "gave an offer",
+    "no_offer": "no offer within the limit",
+    "busy": "busy, and you call back later",
+    "human": "wants to talk to the person",
+    "recording_refused": "did not want to be recorded",
+    "ended": "the talk ended early",
+}
 QUESTIONS = {
     "item": ("what you need", "आपको क्या चाहिए"),
     "quantity": ("how many you need", "कितने चाहिए"),
@@ -88,6 +108,20 @@ def says_yes(words: str) -> bool | None:
     return True if YES.search(words) or SAID_YES.search(words) else None
 
 
+def job_in_words(job: dict[str, Any], only_request: bool = False) -> str:
+    each = "for the whole job" if job["job"] == "repair" else "for one"
+    parts = [f"{job['quantity']} x {job['item']}"]
+    if job["place"]:
+        parts.append(f"in {job['place']}")
+    if job["limit"]:
+        parts.append(f"at most {job['limit']} rupees {each}")
+    if only_request:
+        return ", ".join(parts)
+    if job["best"]:
+        parts.append(f"best offer {job['best']} rupees from {job['supplier']}")
+    return ", ".join(parts) + f". On {job['day']}, {job['ended']}."
+
+
 @dataclass
 class Line:
     """Something that Dubash says aloud."""
@@ -95,6 +129,8 @@ class Line:
     number: int = 0
     text: str = ""
     language: str = "Hindi"
+    # The person may well say something back, so the microphone opens again.
+    listen: bool = False
 
 
 @dataclass
@@ -112,8 +148,13 @@ class Assistant:
     line: Line = field(default_factory=Line)
     task: str | None = None
     _said: list[str] = field(default_factory=list)
+    # The whole conversation, for the model that chats. `_said` holds only the request.
+    _chat: list[dict[str, Any]] = field(default_factory=list)
     _asked: int = 0
     _offer: str | None = None
+    _limit: str | None = None
+    # The user asked for an earlier job again, so Dubash says what that means.
+    _again: bool = False
     _report_at: str | None = None
     _said_waiting: bool = False
     _searching: threading.Thread | None = None
@@ -130,15 +171,99 @@ class Assistant:
             self.look()
             if name := MY_NAME.search(words):
                 self.remember(name=(name[1] or name[2]).strip(".,।"))
+            self._write_down("you", words, language_of_request(words, self._language))
             if self.state == "deciding":
                 self._decide(words)
             elif self.state in ("working", "confirming"):
                 self._while_working(words)
             else:
-                self._request(words)
+                self._listen(words)
+
+    def _write_down(self, who: str, text: str, language: str, offer: Any = None) -> None:
+        self._chat.append(
+            {
+                "who": who,
+                "text": text,
+                "language": LANGUAGES[language].code,
+                # The job that was going on, so the window can show its progress there.
+                "task": self.task,
+                "offer": offer,
+            }
+        )
+        del self._chat[:-MOST_LINES]
+
+    @property
+    def _language(self) -> str:
+        return self.about().get("language", "Hindi")
+
+    def _talk(self, words: str) -> Reply | None:
+        """What the model makes of the words, or None if it cannot help now."""
+        try:
+            self.count("chat")
+            reply = talk(
+                self.llm,
+                words,
+                [
+                    {
+                        "role": "user" if line["who"] == "you" else "assistant",
+                        "content": line["text"],
+                    }
+                    for line in self._chat[:-1]
+                ],
+                today=india_today(),
+                now=self._situation(),
+                memory=self._memory_in_words(),
+                may_claim_deal=self.state == "done",
+            )
+        except (NotUnderstood, SpendingRefused):
+            return None
+        except HTTPException:
+            raise
+        except Exception:
+            logger.exception("The chat did not work")
+            return None
+        self.remember(name=reply.name or "", place=reply.place or "")
+        if reply.remember:
+            self._keep_likes(reply.remember)
+        return reply
+
+    def _reply(self, reply: Reply) -> None:
+        self.remember(language=reply.language)
+        self._speak(reply.reply, reply.language, listen=not reply.goodbye)
+
+    def _listen(self, words: str) -> None:
+        """Nothing is going on, or something is missing. Is this about a job, or just talk?"""
+        if self._said and self.state == "asking" and STOP.search(words):
+            self._request(words)
+            return
+        reply = self._talk(words)
+        if reply and not reply.wants_job:
+            self._reply(reply)
+            return
+        if reply and reply.again is not None:
+            jobs = self.memory()["jobs"]
+            if 1 <= reply.again <= len(jobs):
+                if self.state == "done":
+                    self._forget_request()
+                job = jobs[reply.again - 1]
+                self._said.append(f"The user means this earlier job: {job_in_words(job, True)}")
+                self._again = True
+        self._request(words, reply)
 
     def _decide(self, words: str) -> None:
         answer = says_yes(words)
+        if answer is None or (answer is False and len(words.split()) > PLAIN_NO_WORDS):
+            # The model may answer, or take a no for a no. Only code can take a yes.
+            reply = self._talk(words)
+            if reply and reply.decision == "no":
+                answer = False
+            elif reply and reply.wants_job:
+                self._cancel(keep_request=True)
+                self._request(words, reply)
+                return
+            elif reply:
+                self._reply(reply)
+                return
         if answer is None:
             self._say(
                 "I did not catch a clear yes or no. Shall I go ahead?",
@@ -154,6 +279,7 @@ class Assistant:
             self.state = "confirming"
             self._say("All right, I am confirming it now.", "ठीक है, मैं अभी पक्का करती हूँ।")
         else:
+            self._keep_job("they said no to the offer")
             self._cancel()
             self._say("All right. Nothing was ordered.", "ठीक है। कुछ भी ऑर्डर नहीं हुआ है।")
 
@@ -164,27 +290,32 @@ class Assistant:
         elif self.state == "working" and self._result():
             # There is an offer already, and only a call back is still to come.
             self._tell_result()
+        elif reply := self._talk(words):
+            self._reply(reply)
         else:
             self._say(
                 "I am still working on it. I will tell you when I have a result.",
                 "मैं अभी काम कर रही हूँ। नतीजा मिलते ही बताऊँगी।",
             )
 
-    def _cancel(self) -> None:
+    def _cancel(self, keep_request: bool = False) -> None:
         if self.task:
             try:
                 self.manager.cancel(self.task)
             except NotPossible:
                 logger.info("The task had already ended")
+        said = self._said
         self._forget_request()
+        if keep_request:
+            self._said = said
 
     def _forget_request(self) -> None:
         self.state, self.task, self._offer = "idle", None, None
-        self._said, self._asked, self._shops = [], 0, None
+        self._said, self._asked, self._shops, self._again = [], 0, None, False
 
     # A new request
 
-    def _request(self, words: str) -> None:
+    def _request(self, words: str, reply: Reply | None = None) -> None:
         if self.state == "done":
             self._forget_request()
         if self._said and STOP.search(words):
@@ -201,14 +332,21 @@ class Assistant:
             return
         if len(self._said) == 1:
             self.remember(language=card.user_language)
+        elif self._again and reply:
+            self.remember(language=reply.language)
         about = self.about()
         if card.place:
             self.remember(place=card.place)
         else:
             card.place = about.get("place")
         missing = self._missing(card)
-        if missing:
-            self._ask(missing)
+        if missing == ["item"] and reply:
+            # The model has asked for it in its own words.
+            self._said.append(f"Dubash asked: {reply.reply}")
+            self.state = "asking"
+            self._reply(reply)
+        elif missing:
+            self._ask(missing, card)
         else:
             self._start(card, about.get("name"))
 
@@ -227,12 +365,16 @@ class Assistant:
             missing.append("place")
         return missing
 
-    def _ask(self, missing: list[str]) -> None:
+    def _ask(self, missing: list[str], card: TaskCard) -> None:
         self._asked += 1
         self.state = "asking"
         english = " and ".join(QUESTIONS[name][0] for name in missing)
         hindi = ", और ".join(QUESTIONS[name][1] for name in missing)
-        self._say(f"Tell me {english}.", f"बताइए, {hindi}?")
+        last = self._last_limit(card) if {"price", "job price"} & set(missing) else None
+        self._say(
+            f"Tell me {english}." + (f" Last time your limit was ₹{last}." if last else ""),
+            f"बताइए, {hindi}?" + (f" पिछली बार आपकी सीमा ₹{last} थी।" if last else ""),
+        )
         self._said.append(f"Dubash asked: {english}")
 
     def _start(self, card: TaskCard, name: str | None) -> None:
@@ -262,12 +404,23 @@ class Assistant:
             self._say(str(problem), str(problem))
             return
         self.state, self._report_at, self._said_waiting = "working", None, False
+        self._limit = card.max_price_rupees
         self._said.append("Dubash started to look for offers.")
         if card.place and self.search:
             self._searching = threading.Thread(
                 target=self._find, args=(self.task, card), name="search", daemon=True
             )
             self._searching.start()
+        if self._again:
+            each = ("for the job", "पूरे काम के") if card.job == "repair" else ("each", "एक के")
+            wanted = card.item if card.job == "repair" else f"{task.quantity} {card.item}"
+            self._say(
+                f"The same as last time: {wanted}, at most ₹{card.max_price_rupees} {each[0]}."
+                " I am on it.",
+                f"पिछली बार की तरह: {wanted}, {each[1]} ज़्यादा से ज़्यादा ₹{card.max_price_rupees}।"
+                " मैं काम पर लग गई हूँ।",
+            )
+            return
         self._say(
             "I am on it. I will tell you when I have a result.",
             "ठीक है, मैं काम पर लग गई हूँ। नतीजा मिलते ही बताऊँगी।",
@@ -319,6 +472,7 @@ class Assistant:
             if state == "Cancelled":
                 self._forget_request()
             elif state == "Agreed":
+                self._keep_job("agreed, in practice with an AI supplier")
                 self._say(
                     "It is done. The deal is confirmed." + self._practice[0],
                     "हो गया। सौदा पक्का है।" + self._practice[1],
@@ -420,7 +574,7 @@ class Assistant:
                 "Hindi": "मैंने चार AI सप्लायरों से बात की। ",
             }
         self._report_at, self._offer = written, offer
-        self._speak(intro.get(language, "") + text, language)
+        self._speak(intro.get(language, "") + text, language, offer=self._offer_facts(offer))
         if offer:
             self.state = "deciding"
         else:
@@ -460,7 +614,7 @@ class Assistant:
     # What Dubash says
 
     def _say(self, english: str, hindi: str) -> None:
-        language = self.about().get("language", "Hindi")
+        language = self._language
         if language == "Hindi":
             self._speak(hindi, language)
             return
@@ -472,12 +626,179 @@ class Assistant:
                 logger.warning("This stays in English: %s", type(problem).__name__)
         self._speak(english, "English")
 
-    def _speak(self, text: str, language: str) -> None:
-        self.line = Line(self.line.number + 1, text, language)
+    def _speak(
+        self, text: str, language: str, listen: bool = False, offer: dict[str, Any] | None = None
+    ) -> None:
+        self.line = Line(self.line.number + 1, text, language, listen)
+        self._write_down("dubash", text, language, offer)
+
+    def _offer_facts(self, offer: str | None) -> dict[str, Any] | None:
+        """The offer that waits for a yes or no, as data for the window."""
+        if not offer:
+            return None
+        db = connect(self.database)
+        try:
+            row = db.execute(
+                "SELECT contacts.name, price_paise, tasks.quantity, delivery_date, tasks.job"
+                " FROM offers JOIN conversations ON conversations.id = offers.conversation_id"
+                " JOIN contacts ON contacts.id = conversations.contact_id"
+                " JOIN tasks ON tasks.id = conversations.task_id WHERE offers.id = ?",
+                (offer,),
+            ).fetchone()
+        finally:
+            db.close()
+        return {
+            "supplier": row["name"],
+            "price_paise": row["price_paise"],
+            "quantity": row["quantity"],
+            "total_paise": row["price_paise"] * row["quantity"],
+            "delivery_date": row["delivery_date"],
+            "job": row["job"],
+        }
+
+    def _situation(self) -> str:
+        """What is going on, for the model that chats. It never reaches the bargaining AI."""
+        if not self.task:
+            return {
+                "asking": "You asked for a detail that is still missing for a job. If you answer"
+                " something else first, you may remind them of it in a few words.",
+                "done": "The last job has just ended.",
+            }.get(self.state, "No job is going on.")
+        db = connect(self.database)
+        try:
+            task = db.execute("SELECT * FROM tasks WHERE id = ?", (self.task,)).fetchone()
+        finally:
+            db.close()
+        lines = [
+            f"The job: {task['quantity']} x {task['item']}, by {task['needed_by']}, for at most"
+            f" ₹{with_commas(task['max_price_paise'])}"
+            f" {'for the whole job' if task['job'] == 'repair' else 'each'}."
+        ]
+        for step in self._steps():
+            if step["who"] == "shops":
+                lines.append(
+                    "You are searching the web for real shops."
+                    if step["state"] == "live"
+                    else f"Real shops found on the web: {step['state']}."
+                )
+                continue
+            price = f", at ₹{with_commas(step['price_paise'])}" if step["price_paise"] else ""
+            lines.append(f"{step['who']} (an AI supplier): {STEP_WORDS[step['state']]}{price}.")
+        lines.append(
+            {
+                "working": "You are working on it. The result comes by itself, usually within a"
+                " minute. You do one job at a time. If they ask for another, say that it comes"
+                " after this one.",
+                "asking": "No offer was within their limit. They may raise it or let it go.",
+                "deciding": "You have told them the best offer, and wait for a clear yes or no."
+                " Nothing is agreed yet. You have already bargained as far as you could. If they"
+                " want other terms, they can say so, and you ask everybody again.",
+                "confirming": "They said yes, and you are confirming it with the supplier now.",
+                "done": "It is agreed, in practice with an AI supplier. Nothing real was ordered.",
+            }[self.state]
+        )
+        return "\n".join(lines)
 
     # What Dubash remembers
 
     def about(self) -> dict[str, str]:
+        return {name: value for name, value in self._profile().items() if name in FACTS}
+
+    def memory(self) -> dict[str, Any]:
+        """Everything that is kept about this person. They can read it, and delete it."""
+        kept = self._profile()
+        return {
+            **self.about(),
+            "likes": json.loads(kept.get("likes", "[]")),
+            "jobs": json.loads(kept.get("jobs", "[]")),
+        }
+
+    def _memory_in_words(self) -> str:
+        kept = self.memory()
+        lines = [
+            f"{title}: {kept[name]}"
+            for name, title in (("name", "Name"), ("place", "Area"))
+            if kept.get(name)
+        ]
+        lines += [f"- {like}" for like in kept["likes"]]
+        lines += [
+            f"Earlier job {number}: {job_in_words(job)}"
+            for number, job in enumerate(kept["jobs"], 1)
+        ]
+        return "\n".join(lines) or "Nothing yet. This is the first time that you talk."
+
+    def restore(self, likes: list[str], jobs: list[dict[str, Any]]) -> None:
+        """The person's own browser brings back what it kept."""
+        self._keep("likes", likes[-MOST_LIKES:])
+        self._keep("jobs", jobs[-MOST_JOBS:])
+
+    def start_over(self) -> None:
+        """A new conversation. What Dubash knows about the person stays."""
+        with self._lock:
+            if self.state in ("working", "deciding", "confirming", "asking"):
+                self._cancel()
+            self._forget_request()
+            self._chat, self.line = [], Line(self.line.number)
+
+    def forget(self) -> None:
+        with self._lock:
+            db = connect(self.database)
+            try:
+                db.execute("DELETE FROM profile")
+            finally:
+                db.close()
+            self._chat = []
+
+    def _keep_likes(self, new: list[str]) -> None:
+        likes = self.memory()["likes"]
+        known = {like.lower() for like in likes}
+        self._keep(
+            "likes", [*likes, *(like for like in new if like.lower() not in known)][-MOST_LIKES:]
+        )
+
+    def _keep_job(self, ended: str) -> None:
+        """Remembers a finished job, with the offer that was on the table."""
+        db = connect(self.database)
+        try:
+            task = db.execute("SELECT * FROM tasks WHERE id = ?", (self.task,)).fetchone()
+            offer = db.execute(
+                "SELECT price_paise, name FROM offers"
+                " JOIN conversations ON conversations.id = offers.conversation_id"
+                " JOIN contacts ON contacts.id = conversations.contact_id WHERE offers.id = ?",
+                (self._offer,),
+            ).fetchone()
+        finally:
+            db.close()
+        job = {
+            "item": task["item"],
+            "quantity": task["quantity"],
+            "job": task["job"],
+            "place": self.about().get("place", ""),
+            "limit": self._limit or "",
+            "best": with_commas(offer["price_paise"]) if offer else "",
+            "supplier": offer["name"] if offer else "",
+            "day": india_today().isoformat(),
+            "ended": ended,
+        }
+        self._keep("jobs", [*self.memory()["jobs"], job][-MOST_JOBS:])
+
+    def _last_limit(self, card: TaskCard) -> str | None:
+        for job in reversed(self.memory()["jobs"]):
+            if job["limit"] and job["item"].lower() == (card.item or "").lower():
+                return job["limit"]
+        return None
+
+    def _keep(self, name: str, value: Any) -> None:
+        db = connect(self.database)
+        try:
+            db.execute(
+                "INSERT OR REPLACE INTO profile VALUES (?, ?)",
+                (name, json.dumps(value, ensure_ascii=False)),
+            )
+        finally:
+            db.close()
+
+    def _profile(self) -> dict[str, str]:
         db = connect(self.database)
         try:
             return {row["name"]: row["value"] for row in db.execute("SELECT * FROM profile")}
@@ -506,10 +827,13 @@ class Assistant:
                     "number": self.line.number,
                     "text": self.line.text,
                     "language": LANGUAGES[self.line.language].code,
+                    "listen": self.line.listen,
                 },
                 "task": self.task,
                 "steps": self._steps() if self.task else [],
+                "chat": self._chat,
                 "about": self.about(),
+                "memory": self.memory(),
             }
 
     def _steps(self) -> list[dict[str, str]]:

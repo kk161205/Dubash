@@ -14,6 +14,8 @@ def health(request: Request) -> dict[str, bool]:
     The host asks every few seconds without a cookie, so this must not make a visitor.
     """
     config = request.app.state.settings
+    if request.app.state.visitors:
+        request.app.state.visitors.tidy()
     return {
         "ok": True,
         "sarvam_key_set": config.sarvam_api_key is not None,

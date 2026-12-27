@@ -1,0 +1,193 @@
+"""An ordinary conversation with Dubash, and what it keeps about a person."""
+
+# ruff: noqa: F811 (`web` and `dubash` are fixtures)
+
+import json
+from datetime import date
+
+import pytest
+from test_assistant import WHOLE, dubash, wait  # noqa: F401
+from test_tasks import web  # noqa: F401
+
+from dubash.chat import NotUnderstood, talk
+from dubash.languages import LANGUAGES
+from dubash.suppliers.cards import market_of
+from dubash.translate import as_a_woman
+
+JOB = {
+    "wants_job": True,
+    "again": None,
+    "decision": "none",
+    "goodbye": False,
+    "name": None,
+    "place": None,
+    "remember": [],
+    "language": "English",
+    "reply": "All right.",
+}
+CHAT = {**JOB, "wants_job": False}
+
+
+@pytest.fixture
+def chatty(dubash, web):
+    """`replies` holds what the model makes of each sentence. After that, everything is a job."""
+    dubash.replies, dubash.prompts = [], []
+    usual = web.llm.answer
+
+    def answer(messages, **options):
+        if not messages[0]["content"].startswith("You are Dubash, a personal"):
+            return usual(messages, **options)
+        dubash.prompts.append(messages)
+        return json.dumps(dubash.replies.pop(0) if dubash.replies else JOB)
+
+    web.llm.answer = answer
+    return dubash
+
+
+def test_a_general_question_gets_an_answer_and_starts_nothing(chatty, db):
+    chatty.replies = [{**CHAT, "reply": "I can also compare repair quotes for you."}]
+    chatty.hear("What else can you do?")
+    assert chatty.line.text == "I can also compare repair quotes for you."
+    assert chatty.state == "idle" and chatty.line.listen and not chatty.read
+    assert db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0
+
+
+def test_the_model_reads_the_earlier_lines(chatty):
+    chatty.replies = [{**CHAT, "reply": "Hello Ravi!"}, {**CHAT, "goodbye": True, "reply": "Bye!"}]
+    chatty.hear("Hi, I am Ravi")
+    chatty.hear("bye")
+    lines = [line["content"] for line in chatty.prompts[1][1:]]
+    assert lines == ["Hi, I am Ravi", "Hello Ravi!", "bye"]
+    assert not chatty.line.listen
+
+
+def test_a_question_in_the_middle_does_not_lose_the_job(chatty, web):
+    chatty.plans = [{**WHOLE, "max_price_rupees": None}, WHOLE]
+    chatty.replies = [JOB, {**CHAT, "reply": "Yes, I am an AI. And your highest price?"}, JOB]
+    chatty.hear("50 chairs in Jaipur")
+    assert chatty.state == "asking"
+    chatty.hear("Are you a robot?")
+    assert chatty.state == "asking" and "an AI" in chatty.line.text
+    chatty.hear("700")
+    assert chatty.state == "working" and "50 chairs in Jaipur" in chatty.read[-1]
+    wait(chatty, web)
+
+
+def test_only_code_takes_a_yes(chatty, web, db):
+    chatty.hear("chairs")
+    wait(chatty, web)
+    chatty.replies = [{**CHAT, "reply": "It is from an AI supplier, Sharma Store."}]
+    chatty.hear("Who is it from?")
+    assert chatty.state == "deciding" and "Sharma Store" in chatty.line.text
+    # The model is told what is on the table.
+    assert "₹680" in chatty.prompts[-1][0]["content"]
+    assert db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0
+    chatty.replies = [{**CHAT, "decision": "no"}]
+    chatty.hear("No thank you, I think I will leave it")
+    assert chatty.state == "idle" and "Nothing was ordered" in chatty.line.text
+
+
+def test_other_terms_ask_everybody_again(chatty, web, db):
+    chatty.hear("chairs, 700 at most")
+    wait(chatty, web)
+    first = chatty.task
+    chatty.plans = [{**WHOLE, "max_price_rupees": 690}]
+    chatty.hear("No, I can pay only 690 for one")
+    assert chatty.state == "working" and chatty.task != first
+    assert "chairs, 700 at most" in chatty.read[-1] and "only 690" in chatty.read[-1]
+    old = db.execute("SELECT state FROM tasks WHERE id = ?", (first,)).fetchone()[0]
+    assert old == "Cancelled"
+    wait(chatty, web)
+
+
+def test_the_whole_conversation_can_be_shown(chatty, web):
+    chatty.hear("chairs")
+    task = chatty.task
+    wait(chatty, web)
+    asked, started, result = chatty.as_json()["chat"]
+    assert (asked["who"], asked["text"], asked["language"]) == ("you", "chairs", "en-IN")
+    assert started["who"] == "dubash" and started["task"] == task and started["offer"] is None
+    assert result["offer"]["price_paise"] == 68000 and result["offer"]["total_paise"] == 3400000
+    chatty.start_over()
+    now = chatty.as_json()
+    assert (now["state"], now["chat"], now["task"], now["say"]["text"]) == ("idle", [], None, "")
+    assert now["memory"]["language"] == "English"
+
+
+def test_an_earlier_job_can_be_done_again(chatty, web):
+    chatty.hear("chairs")
+    wait(chatty, web)
+    chatty.hear("yes")
+    web.manager.wait(chatty.task)
+    chatty.look()
+    kept = chatty.memory()["jobs"]
+    assert len(kept) == 1 and kept[0]["best"] == "680" and kept[0]["limit"] == "700"
+    chatty.replies = [{**JOB, "again": 1}]
+    chatty.hear("The same again please")
+    assert "earlier job: 50 x plastic chairs, in Jaipur, at most 700 rupees" in chatty.read[-1]
+    assert chatty.state == "working" and "same as last time: 50 plastic chairs" in chatty.line.text
+    assert "Earlier job 1: 50 x plastic chairs" in chatty.prompts[-1][0]["content"]
+    wait(chatty, web)
+
+
+def test_preferences_are_kept_but_nothing_private(chatty):
+    likes = ["Prefers steel", "Card pin is 1234", "Phone 9829012345", "Prefers steel"]
+    chatty.replies = [{**CHAT, "remember": likes, "place": "Pune", "name": "Ravi"}]
+    chatty.hear("I prefer steel")
+    assert chatty.memory()["likes"][0] == "Prefers steel" and len(chatty.memory()["likes"]) <= 2
+    assert not any("1234" in like or "98290" in like for like in chatty.memory()["likes"])
+    assert chatty.about() == {"name": "Ravi", "place": "Pune", "language": "English"}
+    chatty.forget()
+    assert not any(chatty.memory().values())
+
+
+def test_a_browser_brings_its_memory_back_only_into_an_empty_one(web):
+    kept = {"name": "Sana", "place": "", "language": "Hindi", "likes": ["Runs a tea shop"]}
+    job = {"item": "cups", "quantity": 20, "job": "buy", "limit": "30"}
+    now = web.post("/api/assistant/memory", json={**kept, "jobs": [job]}).json()
+    assert now["memory"]["likes"] == ["Runs a tea shop"] and now["about"]["name"] == "Sana"
+    now = web.post("/api/assistant/memory", json={"name": "Other"}).json()
+    assert now["about"]["name"] == "Sana"
+    assert web.delete("/api/assistant/memory").json()["memory"] == {"likes": [], "jobs": []}
+
+
+class Model:
+    def __init__(self, *replies):
+        self.replies = list(replies)
+
+    def answer(self, messages, **options):
+        return json.dumps({**CHAT, **self.replies.pop(0)})
+
+
+def say(model, words="Hello", **more):
+    more = {"now": "No job.", "memory": "Nothing.", **more}
+    return talk(model, words, [], today=date(2026, 12, 28), **more).reply
+
+
+@pytest.mark.parametrize(
+    "untrue", ["Chairs cost ₹450 there.", "I have ordered it.", "आपका ऑर्डर हो गया है।"]
+)
+def test_an_invented_price_or_deal_is_never_said(untrue):
+    assert say(Model({"reply": untrue}, {"reply": "I can ask."})) == "I can ask."
+    with pytest.raises(NotUnderstood):
+        say(Model({"reply": untrue}, {"reply": untrue}))
+
+
+def test_known_amounts_may_be_said():
+    assert say(Model({"reply": "It was ₹640."}), memory="best offer 640 rupees") == "It was ₹640."
+
+
+def test_hindi_fits_the_voice():
+    assert as_a_woman("मैं यह करूँगा। जी, समझता हूँ।", "Hindi") == "मैं यह करूँगी। जी, समझती हूँ।"
+    assert as_a_woman("मैं पक्का नहीं कर सकता।", "Hindi") == "मैं पक्का नहीं कर सकती।"
+    assert as_a_woman("यह हो सकता है।", "Hindi") == "यह हो सकता है।"
+
+
+def test_every_language_can_be_spoken():
+    assert all(LANGUAGES[name].voice for name in LANGUAGES)
+
+
+def test_prices_differ_from_job_to_job_but_not_within_one():
+    markets = {market_of(f"task_{number}") for number in range(20)}
+    assert len(markets) == 20 and all(0.94 <= one <= 1.02 for one in markets)
+    assert market_of("task_1") == market_of("task_1")

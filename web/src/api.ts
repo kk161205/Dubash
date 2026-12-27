@@ -124,10 +124,10 @@ declare global {
   }
 }
 
-export async function call(path: string, body?: unknown): Promise<Response> {
+export async function call(path: string, body?: unknown, method?: string): Promise<Response> {
   const form = body instanceof FormData;
   const reply = await fetch(`/api${path}`, {
-    method: body === undefined ? "GET" : "POST",
+    method: method ?? (body === undefined ? "GET" : "POST"),
     headers: body === undefined || form ? undefined : { "Content-Type": "application/json" },
     body: body === undefined || form ? body : JSON.stringify(body),
   }).catch(() => {

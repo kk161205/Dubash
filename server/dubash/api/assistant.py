@@ -5,9 +5,10 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
 
-from ..assistant import Assistant
+from ..assistant import MOST_JOBS, MOST_LIKES, Assistant
 from ..credits import SpendingRefused
-from ..languages import LANGUAGES
+from ..desk.jobs import Kind
+from ..languages import LANGUAGES, UserLanguage
 from ..speech import MAX_LISTEN_SECONDS
 from .deps import assistant, local_only, share_of
 
@@ -20,9 +21,32 @@ class Words(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
 
 
+Short = Annotated[str, Field(max_length=120)]
+
+
+class PastJob(BaseModel):
+    item: Short
+    quantity: int = Field(ge=1, le=1_000_000)
+    job: Kind
+    place: Short = ""
+    limit: Short = ""
+    best: Short = ""
+    supplier: Short = ""
+    day: Short = ""
+    ended: Short = ""
+
+
 class About(BaseModel):
     name: str = Field(default="", max_length=80)
     place: str = Field(default="", max_length=80)
+
+
+class Memory(About):
+    """What a visitor's own browser kept, because the website itself keeps nothing for long."""
+
+    language: UserLanguage | None = None
+    likes: list[Short] = Field(default=[], max_length=MOST_LIKES)
+    jobs: list[PastJob] = Field(default=[], max_length=MOST_JOBS)
 
 
 @router.get("")
@@ -71,3 +95,26 @@ def voice(number: int, dubash: Dubash) -> Response:
 def about(facts: About, dubash: Dubash) -> dict[str, str]:
     dubash.remember(name=facts.name, place=facts.place)
     return dubash.about()
+
+
+@router.post("/new")
+def start_over(dubash: Dubash) -> dict[str, Any]:
+    dubash.start_over()
+    return dubash.as_json()
+
+
+@router.post("/memory")
+def bring_back(kept: Memory, dubash: Dubash) -> dict[str, Any]:
+    """Fills only what is missing, so an old browser tab cannot undo what is newer."""
+    known = dubash.memory()
+    if not known["likes"] and not known["jobs"]:
+        facts = {"name": kept.name, "place": kept.place, "language": kept.language or ""}
+        dubash.remember(**{name: value for name, value in facts.items() if name not in known})
+        dubash.restore(kept.likes, [job.model_dump() for job in kept.jobs])
+    return dubash.as_json()
+
+
+@router.delete("/memory")
+def forget(dubash: Dubash) -> dict[str, Any]:
+    dubash.forget()
+    return dubash.as_json()

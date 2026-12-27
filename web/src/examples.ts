@@ -1,4 +1,5 @@
 export const EXAMPLES = [
+  { name: "What can you do?", words: "What can you do for me?" },
   {
     name: "50 कुर्सियाँ",
     words:

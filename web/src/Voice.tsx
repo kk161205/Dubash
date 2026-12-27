@@ -4,12 +4,21 @@ import { EXAMPLES } from "./examples";
 import { Mascot, Microphone, type Mood as Pose } from "./Mascot";
 
 type Step = { who: string; state: string; price_paise: number | null };
+type PastJob = { item: string; quantity: number; best: string; supplier: string };
+type Memory = {
+  name?: string;
+  place?: string;
+  language?: string;
+  likes: string[];
+  jobs: PastJob[];
+};
 type Now = {
   state: "idle" | "asking" | "working" | "deciding" | "confirming" | "done";
-  say: { number: number; text: string; language: string };
+  say: { number: number; text: string; language: string; listen: boolean };
   task: string | null;
   steps: Step[];
   about: { name?: string; place?: string; language?: string };
+  memory: Memory;
 };
 type Mood = "quiet" | "asking" | "listening" | "thinking" | "speaking";
 
@@ -39,6 +48,9 @@ const ENGLISH = {
   many: "Found # real shops near you",
   yes: "Yes, go ahead",
   no: "No",
+  back: "Welcome back#. What can I do for you?",
+  again: "Same as last time",
+  sameAgain: "Do the same as last time again, please.",
 };
 /** A person who asks in Hindi reads Hindi. The other languages keep English labels for now. */
 const HINDI: typeof ENGLISH = {
@@ -59,7 +71,31 @@ const HINDI: typeof ENGLISH = {
   many: "आपके पास # असली दुकानें मिलीं",
   yes: "हाँ, आगे बढ़िए",
   no: "नहीं",
+  back: "फिर से स्वागत है#। बताइए, क्या करना है?",
+  again: "पिछली बार जैसा",
+  sameAgain: "पिछली बार जैसा ही फिर से कर दीजिए।",
 };
+
+const KEPT = "dubash-memory";
+
+/** The website deletes a visitor's data soon, so this browser keeps the memory and brings it back. */
+async function keepMemory(next: Now): Promise<Now> {
+  const { memory } = next;
+  if (memory.likes.length || memory.jobs.length) {
+    localStorage.setItem(KEPT, JSON.stringify(memory));
+    return next;
+  }
+  const kept: Memory | null = JSON.parse(localStorage.getItem(KEPT) ?? "null");
+  const lost =
+    kept &&
+    (kept.likes.length ||
+      kept.jobs.length ||
+      (kept.name && !memory.name) ||
+      (kept.place && !memory.place));
+  if (lost) return read<Now>("/assistant/memory", kept);
+  if (memory.name || memory.place) localStorage.setItem(KEPT, JSON.stringify(memory));
+  return next;
+}
 
 /** Records until the person stops speaking. Returns nothing if nobody spoke. */
 async function listen(
@@ -130,6 +166,8 @@ export function Voice({ inPage, work, seeWork }: Props) {
   const player = useRef<HTMLAudioElement>(null);
   const hearing = useRef<AbortController>(undefined);
   const noMicrophone = useRef(false);
+  // Someone who types does not want the microphone to open after each answer.
+  const spokeLast = useRef(false);
   const said = useRef<number>(undefined);
   const moodNow = useRef<Mood>("quiet");
   const feel = useCallback((next: Mood) => {
@@ -144,7 +182,7 @@ export function Voice({ inPage, work, seeWork }: Props) {
       try {
         const next = await work();
         if (next.heard) setHeard(next.heard);
-        setNow(next);
+        setNow(await keepMemory(next));
       } catch (error) {
         setProblem((error as Error).message);
       }
@@ -187,6 +225,7 @@ export function Voice({ inPage, work, seeWork }: Props) {
     const form = new FormData();
     form.append("audio", spoken.sound, "words.webm");
     form.append("seconds", spoken.seconds.toFixed(1));
+    spokeLast.current = true;
     await send(() => read("/assistant/hear", form));
   }, [feel, send, inPage]);
 
@@ -203,7 +242,7 @@ export function Voice({ inPage, work, seeWork }: Props) {
     let timer = 0;
     const look = async () => {
       try {
-        const next = await read<Now>("/assistant");
+        const next = await keepMemory(await read<Now>("/assistant"));
         if (!stopped) setNow(next);
       } catch (error) {
         if (!stopped) setProblem((error as Error).message);
@@ -225,7 +264,8 @@ export function Voice({ inPage, work, seeWork }: Props) {
     if (said.current === number) return;
     said.current = number;
     if (first || !number) return;
-    const asks = now.state === "asking" || now.state === "deciding";
+    const asks =
+      now.state === "asking" || now.state === "deciding" || (now.say.listen && spokeLast.current);
     if (["listening", "asking"].includes(moodNow.current)) hearing.current?.abort();
     window.pywebview?.api.come_back();
     (async () => {
@@ -263,6 +303,7 @@ export function Voice({ inPage, work, seeWork }: Props) {
   const answer = (text: string) => {
     hearing.current?.abort();
     player.current?.pause();
+    spokeLast.current = false;
     setHeard(text);
     send(() => read("/assistant/say", { text }));
   };
@@ -284,9 +325,11 @@ export function Voice({ inPage, work, seeWork }: Props) {
     look === "asking" || look === "listening" || look === "thinking"
       ? label[look]
       : now?.say.text ||
-        (inPage
-          ? "Tell me what you need."
-          : "Press Ctrl+Alt+D anywhere, or tap me, and say what you need.");
+        (now?.memory.name || now?.memory.jobs.length
+          ? label.back.replace("#", now.memory.name ? `, ${now.memory.name}` : "")
+          : inPage
+            ? "Ask me anything, or tell me what you need."
+            : "Press Ctrl+Alt+D anywhere, or tap me, and say what you need.");
 
   return (
     <section
@@ -313,7 +356,12 @@ export function Voice({ inPage, work, seeWork }: Props) {
       </header>
 
       {settings ? (
-        <About about={now?.about ?? {}} close={() => setSettings(false)} />
+        <About
+          memory={now?.memory ?? { likes: [], jobs: [] }}
+          inPage={inPage}
+          update={setNow}
+          close={() => setSettings(false)}
+        />
       ) : (
         <>
           <button className="orb" ref={orb} onClick={start} aria-label="Speak to Dubash">
@@ -380,6 +428,11 @@ export function Voice({ inPage, work, seeWork }: Props) {
           )}
           {inPage && now?.state === "idle" && (
             <div className="row examples">
+              {!!now.memory.jobs.length && (
+                <button onClick={() => answer(label.sameAgain)}>
+                  {label.again}: {now.memory.jobs.at(-1)!.item}
+                </button>
+              )}
               {EXAMPLES.map((example) => (
                 <button key={example.name} onClick={() => answer(example.words)}>
                   {example.name}
@@ -431,9 +484,16 @@ export function Voice({ inPage, work, seeWork }: Props) {
   );
 }
 
-function About({ about, close }: { about: Now["about"]; close: () => void }) {
-  const [name, setName] = useState(about.name ?? "");
-  const [place, setPlace] = useState(about.place ?? "");
+type AboutProps = {
+  memory: Memory;
+  inPage?: boolean;
+  update: (next: Now) => void;
+  close: () => void;
+};
+
+function About({ memory, inPage, update, close }: AboutProps) {
+  const [name, setName] = useState(memory.name ?? "");
+  const [place, setPlace] = useState(memory.place ?? "");
   const [problem, setProblem] = useState("");
   return (
     <form
@@ -459,9 +519,39 @@ function About({ about, close }: { about: Now["about"]; close: () => void }) {
           onChange={(event) => setPlace(event.target.value)}
         />
       </label>
-      <p className="quiet">Suppliers hear your name. Your highest price stays secret.</p>
+      {!!memory.likes.length && <p>You told me: {memory.likes.join("; ")}.</p>}
+      {!!memory.jobs.length && (
+        <p>
+          Earlier jobs:{" "}
+          {memory.jobs
+            .map((job) => `${job.quantity} x ${job.item}${job.best && ` at ₹${job.best}`}`)
+            .join("; ")}
+          .
+        </p>
+      )}
+      <p className="quiet">
+        Suppliers hear your name. Your highest price stays secret.{" "}
+        {inPage
+          ? "This memory stays in this browser. The website deletes its own copy after about two hours without use."
+          : "This memory stays on this computer."}
+      </p>
       {problem && <p role="alert">{problem}</p>}
       <button className="main">Keep this</button>
+      <button
+        type="button"
+        onClick={() => {
+          call("/assistant/memory", undefined, "DELETE")
+            .then((reply) => reply.json())
+            .then((next: Now) => {
+              localStorage.removeItem(KEPT);
+              update(next);
+              close();
+            })
+            .catch((error: Error) => setProblem(error.message));
+        }}
+      >
+        Forget everything
+      </button>
     </form>
   );
 }

@@ -28,8 +28,18 @@ AS_A_WOMAN = {
 LETTER = r"[\u0900-\u0963\u0a80-\u0aff]"
 
 
+# In Hindi these endings can only mean "I", with or without the word for it.
+HINDI_I = re.compile(r"([ऊू][ँं]?ग)ा(?![\u0900-\u0963])|(?<=[तह])ा( हू[ँं])")
+HINDI_DID = re.compile(r"(मैं [^।?!]*?)(?:(सकत)ा(?! है)|नहीं (पा)या)")
+
+
 def as_a_woman(text: str, language: str) -> str:
     """Changes "I do" and "I did" in the sentences where Dubash speaks of herself."""
+    if language == "Hindi":
+        text = HINDI_I.sub(lambda found: f"{found[1] or ''}ी{found[2] or ''}", text)
+        return HINDI_DID.sub(
+            lambda found: found[1] + (f"{found[2]}ी" if found[2] else f"नहीं {found[3]}ई"), text
+        )
     if language not in AS_A_WOMAN:
         return text
     speaks, endings = AS_A_WOMAN[language]

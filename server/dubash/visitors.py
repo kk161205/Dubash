@@ -29,15 +29,16 @@ logger = logging.getLogger(__name__)
 
 # What one visitor may do in a day.
 A_DAY = {
-    "plan": 10,
-    "speech": 10,
-    "talk": 3,
+    "plan": 15,
+    "chat": 80,
+    "speech": 40,
+    "talk": 5,
     "deal": 6,
     "report": 6,
     "game": 5,
     "document": 3,
     "find": 5,
-    "voice": 20,
+    "voice": 50,
 }
 # What all visitors together may do in a day. The free search has a monthly limit.
 FOR_ALL = {"find": 30}
@@ -107,6 +108,11 @@ class Visitors:
                 )
             visitor.seen = self._clock()
             return visitor
+
+    def tidy(self) -> None:
+        """Deletes the data of people who left, also when nobody new comes."""
+        with self._lock:
+            self._forget(FORGET_AFTER_SECONDS)
 
     def _forget(self, quiet_seconds: float) -> None:
         for name, visitor in list(self._visitors.items()):
