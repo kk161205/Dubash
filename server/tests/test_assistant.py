@@ -14,6 +14,7 @@ from dubash.assistant import Assistant
 from dubash.clock import now, to_text
 from dubash.consent import says_yes
 from dubash.finder.suppliers import Found
+from dubash.planner.plan import make_plan
 
 WHOLE = {**READ, "place": "Jaipur", "user_language": "English"}
 
@@ -325,3 +326,31 @@ def test_a_far_too_low_limit_ends_without_an_offer(dubash, web, db):
     assert dubash.state == "asking" and dubash._offer is None
     # What it usually costs is worked out without the limit.
     assert "iPhone 17 Pro" in web.llm.priced and "500" not in web.llm.priced
+
+
+def test_asking_about_a_term_keeps_the_offer(dubash, web, db):
+    """From a live try: "ask them about the warranty again" dropped the offer."""
+    dubash.hear("chairs")
+    wait(dubash, web)
+    task, offer = dubash.task, dubash._offer
+    dubash.hear("warranty ke liye unse dobara pucho")
+    assert (dubash.state, dubash.task, dubash._offer) == ("deciding", task, offer)
+    assert "वारंटी" in dubash.line.text and "₹" not in dubash.line.text
+    dubash.hear("ask them about the GST bill")
+    assert (dubash.state, dubash.task) == ("deciding", task)
+    assert db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0
+
+
+def test_a_size_and_a_known_brand_in_the_plan(web):
+    llm = SimpleNamespace(
+        answer=lambda *a, **k: json.dumps(
+            {**WHOLE, "item": "iPhone 16", "brand": "Apple", "item_spoken": "आईफ़ोन"}
+        )
+    )
+    assert make_plan(llm, "iPhone 16", TODAY).needs.brand is None
+    llm = SimpleNamespace(
+        answer=lambda *a, **k: json.dumps(
+            {**WHOLE, "item": "mixer grinder", "quantity": 1, "item_spoken": "मिक्सर ग्राइंडर"}
+        )
+    )
+    assert make_plan(llm, "एक 750 watt मिक्सर ग्राइंडर", TODAY).item_spoken.startswith("750 watt")

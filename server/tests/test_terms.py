@@ -287,3 +287,27 @@ def test_what_a_slip_and_everything_mean(words, gst, bill, delivery):
     claimed = Terms(gst="included" if gst == "none" else None, bill=True if bill is False else None)
     found = only_what_was_said(claimed, words, {"gst", "bill", "delivery"})
     assert (found.gst, found.bill, found.delivery) == (gst, bill, delivery)
+
+
+@pytest.mark.parametrize(
+    ("words", "claimed", "expected"),
+    [
+        ("haan", Terms(gst="extra", delivery="extra"), ("included", None, "included")),
+        ("जी हाँ।", Terms(), ("included", None, "included")),
+        ("khud le jao, slip milegi", Terms(), ("none", False, "none")),
+        ("ख़ुद ले जाना होगा, पर्ची मिलेगी", Terms(delivery="included"), ("none", False, "none")),
+        ("delivery nahi lagegi alag se", Terms(delivery="included"), (None, None, "included")),
+    ],
+)
+def test_short_answers_to_gst_and_delivery(words, claimed, expected):
+    found = only_what_was_said(claimed, words, {"gst", "delivery"})
+    assert (found.gst, found.bill, found.delivery) == expected
+
+
+def test_a_yes_about_gst_agrees_to_no_day(db, new_talk, say_offer):
+    """From a live try: the user's own last day was saved after "haan"."""
+    talk = new_talk("Supplier 1", terms=False)
+    say_offer(talk, 480, original_words="480 for one", delivery_date=None)
+    say_offer(talk, 480, original_words="haan")
+    row = db.execute("SELECT delivery_date FROM offers WHERE valid = 1").fetchone()
+    assert row["delivery_date"] is None

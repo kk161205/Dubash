@@ -33,7 +33,7 @@ from .desk.jobs import count_of
 from .desk.offers import best_offers, prices_given
 from .desk.prices import numbers_said
 from .desk.sense import Sense, judge, meant_thousands, roughly
-from .desk.terms import Needs, load_terms
+from .desk.terms import TOPICS, Needs, load_terms
 from .finder.suppliers import find_suppliers
 from .finder.web import SearchFailed
 from .languages import LANGUAGES, language_of_request
@@ -168,6 +168,52 @@ QUESTIONS = {
 
 def load_needs_of(task: sqlite3.Row) -> Needs:
     return Needs(**json.loads(task["needs"]))
+
+
+TERM_NAMES = {
+    "warranty": ("a warranty", "वारंटी"),
+    "bill": ("a GST bill", "जीएसटी बिल"),
+    "gst": ("GST", "जीएसटी"),
+    "delivery": ("delivery", "डिलीवरी"),
+    "brand": ("the brand", "ब्रांड"),
+}
+ASK_THEM = re.compile(
+    r"\b(?:ask|call|check with|find out|puch\w*|pucch\w*|poo?ch\w*|pata kar\w*|baat kar\w*)\b"
+    r"|पूछ|पता कर|बात कर|विचार|फ़ोन कर|फोन कर",
+    re.IGNORECASE,
+)
+
+
+def asks_shops_about(words: str) -> str | None:
+    """The one term that Dubash should ask the shops about, or None."""
+    if not ASK_THEM.search(words) or prices_given(words):
+        return None
+    return next((one for one in TERM_NAMES if re.search(TOPICS[one], words, re.I)), None)
+
+
+def term_said(terms: dict[str, Any], topic: str) -> tuple[str, str] | None:
+    """What a shop said about it, in English and Hindi. None if it said nothing."""
+    months = terms["warranty_months"]
+    if topic == "warranty" and months is not None:
+        if months:
+            return f"gives {months} months of warranty", f"{months} महीने की वारंटी देते हैं"
+        return "gives no warranty", "वारंटी नहीं देते"
+    if topic == "bill" and terms["bill"] is not None:
+        return (
+            ("gives a GST bill", "जीएसटी बिल देते हैं")
+            if terms["bill"]
+            else ("gives no GST bill", "जीएसटी बिल नहीं देते")
+        )
+    if topic == "brand" and terms["brand"]:
+        return f"has the brand {terms['brand']}", f"का ब्रांड {terms['brand']} है"
+    return {
+        ("gst", "included"): ("has GST in the price", "के दाम में जीएसटी शामिल है"),
+        ("gst", "extra"): ("takes GST on top", "जीएसटी अलग से लेते हैं"),
+        ("gst", "none"): ("takes no GST", "जीएसटी नहीं लेते"),
+        ("delivery", "included"): ("has delivery in the price", "के दाम में डिलीवरी शामिल है"),
+        ("delivery", "extra"): ("takes delivery on top", "डिलीवरी का अलग से लेते हैं"),
+        ("delivery", "none"): ("does not deliver", "डिलीवरी नहीं करते"),
+    }.get((topic, terms.get(topic)))
 
 
 def _words(card: TaskCard) -> set[str]:
@@ -533,6 +579,9 @@ class Assistant:
                 "क्या आप उसी ऑफ़र की बात कर रहे हैं जो मैंने बताया? क्या मैं उसे पक्का करूँ?",
             )
             return
+        if not answer and (topic := asks_shops_about(words)):
+            self._tell_term(topic)
+            return
         if answer is None or (answer is False and len(words.split()) > PLAIN_NO_WORDS):
             # The model may answer, or take a no for a no. Only code can take a yes.
             reply = self._talk(words)
@@ -561,6 +610,27 @@ class Assistant:
             self._keep_job("they said no to the offer")
             self._cancel()
             self._say("All right. Nothing was ordered.", "ठीक है। कुछ भी ऑर्डर नहीं हुआ है।")
+
+    def _tell_term(self, topic: str) -> None:
+        """ "Ask them about the warranty again": what they said is told, and nothing is dropped."""
+        shops = [one for one in self._steps() if one.get("price_paise")]
+        known = [(one["who"], said) for one in shops if (said := term_said(one["terms"], topic))]
+        unsaid = [one["who"] for one in shops if not term_said(one["terms"], topic)]
+        english = [f"{who} {said[0]}." for who, said in known]
+        hindi = [f"{who} {said[1]}।" for who, said in known]
+        name = TERM_NAMES[topic]
+        if unsaid:
+            english.append(f"{' and '.join(unsaid)} said nothing about {name[0]}.")
+            hindi.append(f"{' और '.join(unsaid)} ने {name[1]} के बारे में नहीं बताया।")
+        if known or not shops:
+            english.append("The offer is still open. Shall I go ahead?")
+            hindi.append("ऑफ़र अभी खुला है। क्या मैं आगे बढ़ूँ?")
+        else:
+            english.append(f"Shall I call them all again, with {name[0]} as a must?")
+            hindi.append(f"क्या मैं {name[1]} ज़रूरी मानकर सबसे फिर से पूछूँ?")
+        self._say(" ".join(english), " ".join(hindi))
+        if not known and shops:
+            self._proposal = f"Shall I ask the suppliers again? It must come with {name[0]}."
 
     def _while_working(self, words: str) -> None:
         if STOP.search(words):
@@ -613,6 +683,8 @@ class Assistant:
             return None
         if says_yes(words):
             return None  # "Yes, go ahead" names nothing new.
+        if asks_shops_about(words):
+            return None
         if self.state == "asking" and self._only_answers(words):
             return None
         self.count("plan")
@@ -651,6 +723,9 @@ class Assistant:
             card = make_plan(self.llm, "\n".join([*self._said, *new]), india_today())
         except (PlanFailed, SpendingRefused):
             return False
+        if accepted:
+            # A yes to Dubash's own question once turned 40 chairs into a repair.
+            card.job, card.item, card.quantity = old.job, old.item, old.quantity
         if _same(old, card):
             return False
         card.place = card.place or old.place

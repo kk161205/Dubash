@@ -46,6 +46,19 @@ ONLY_A_SLIP = re.compile(
     r"|\bbill (?:nahi\w*)\b|बिल नहीं|bill नहीं",
     re.IGNORECASE,
 )
+ONLY_YES = re.compile(
+    r"\W*(?:(?:yes|yeah|haan|han|haa|ji|jee|ok|okay|theek hai|bilkul|sab"
+    r"|हाँ|हां|जी|ठीक है|बिल्कुल|हो|होय)\W*)+",
+    re.IGNORECASE,
+)
+# "Khud le jao": they do not bring it.
+PICK_IT_UP = re.compile(
+    r"\bkhud (?:hi )?(?:le ?ja\w*|utha\w*|aa ?kar)\b|\b(?:you|yourself) (?:have to |must |can )?"
+    r"(?:collect|pick (?:it )?up|take it)\b|\b(?:no|not|don.?t|do not) deliver\w*"
+    r"|\bdelivery nahi(?!\w* (?:lag|extra|alag))|(?:ख़ुद|खुद) (?:ही )?(?:ले ?जा|उठा)"
+    r"|डिलीवरी नहीं (?:है|कर|द|हो)",
+    re.IGNORECASE,
+)
 SLIP_NOT_ONLY = re.compile(
     r"\bnot (?:a |just )?(?:a )?slip\b|पक्का बिल|\bpakka bill\b", re.IGNORECASE
 )
@@ -260,6 +273,17 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
     ):
         heard = replace(heard, gst="included", delivery="included")
         asked = asked | {"gst", "delivery"}
+    if ONLY_YES.fullmatch(words):
+        # "Is it with GST and delivery?" "Haan." Both are in the price then. The model once saved
+        # that both cost extra. The repeat at the end names them, so a wrong one is still found.
+        heard = replace(
+            heard,
+            gst="included" if "gst" in asked else heard.gst,
+            delivery="included" if "delivery" in asked else heard.delivery,
+        )
+    if PICK_IT_UP.search(words):
+        heard = replace(heard, delivery="none", delivery_paise=None, delivery_percent=None)
+        asked = asked | {"delivery"}
     no_gst = any(
         NO_GST.search(clause) and not NOT_ON_TOP.search(clause)
         for clause in re.split(r"[,.।!?]", words)
@@ -269,6 +293,9 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
         asked = asked | {"gst", "bill"}
     elif ONLY_A_SLIP.search(words) and not SLIP_NOT_ONLY.search(words):
         heard = replace(heard, bill=False)
+        if "gst" in asked and not re.search(TOPICS["gst"], words, re.IGNORECASE):
+            # "Slip milegi" as the answer to "is it with GST?": this shop takes no GST.
+            heard = replace(heard, gst="none", gst_percent=None)
         asked = asked | {"bill"}
     if heard.gst is None and PLUS_GST.search(words):
         # "GST alag se nahi" says that it is in the price.

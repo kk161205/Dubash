@@ -238,6 +238,17 @@ def _with_size(item: str | None, words: str, quantity: int | None) -> str | None
 GUESSED = re.compile(r"\b(?:likely|probably|possibly|perhaps|might be|may be|could be)\b", re.I)
 
 
+# These things have only one maker, so asking a shop for the brand sounds odd.
+ONE_MAKER = re.compile(r"\b(?:iphone|ipad|macbook|airpods|playstation|xbox|kindle)", re.IGNORECASE)
+
+
+def _other_brand(brand: str | None, item: str | None) -> str | None:
+    """The brand to ask for, unless the item already names it."""
+    brand = (brand or "").strip()[:60]
+    named = ONE_MAKER.search(item or "") or (brand and brand.lower() in (item or "").lower())
+    return None if named else brand or None
+
+
 def _price_of_one(words: str, paise: int | None, quantity: int | None) -> int | None:
     """From a live try: 40 chairs at 620 make 24,800, and that was read as the price of one."""
     if not paise or not quantity or quantity < 2:
@@ -324,9 +335,13 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         "max_price_rupees": format_rupees(paise) if paise else None,
     }
     spoken = (read.item_spoken or "").strip()[:100]
+    if spoken and not re.search(r"\d", spoken) and (size := SIZE.match(values["item"] or "")):
+        spoken = f"{size[0]} {spoken}"
+    elif re.search(r"\d", spoken):
+        spoken = ""
     return TaskCard(
         job=read.job,
-        item_spoken=None if re.search(r"\d", spoken) else spoken or None,
+        item_spoken=spoken or None,
         **values,
         # Without it Dubash cannot look for suppliers, but the user may know some already.
         place=(read.place or "").strip()[:80] or None,
@@ -340,7 +355,7 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
             warranty_months=read.warranty_months
             if read.warranty_months and 0 < read.warranty_months <= 240
             else None,
-            brand=(read.brand or "").strip()[:60] or None,
+            brand=_other_brand(read.brand, read.item),
             delivery=read.needs_delivery,
         ),
         can_offer=[] if paper else sorted(set(read.can_offer)),

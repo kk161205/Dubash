@@ -61,6 +61,21 @@ class Includes(Strict):
     warranty_months: int = Field(default=0, ge=0)
     brand: str = "an ordinary local make"
 
+    def in_hindi(self, work: str) -> str:
+        """The same facts, or the model says them in English in the middle of its Hindi."""
+        months = self.warranty_months
+        gst = "दाम में GST शामिल है।" if self.gst == "included" else "GST 18% ऊपर से लगेगा।"
+        delivery = {
+            "included": "डिलीवरी इसी दाम में है।",
+            "none": "डिलीवरी नहीं करते, सामान ख़ुद ले जाना होगा।",
+        }.get(self.delivery, f"डिलीवरी का {self.delivery}% ऊपर से लगेगा।")
+        bill = "पक्का GST बिल देते हैं।" if self.bill else "GST बिल नहीं, सिर्फ़ पर्ची देते हैं।"
+        warranty = f"वारंटी {months} महीने की है।" if months else "वारंटी नहीं है।"
+        brand = "लोकल कंपनी का माल है" if "local" in self.brand else f"ब्रांड {self.brand} है"
+        if work == "repair":
+            return f"{gst} {bill} {warranty}"
+        return f"{gst} {delivery} {bill} {warranty} {brand}।"
+
     def in_words(self, work: str) -> str:
         warranty = (
             f"The warranty is {self.warranty_months} months."

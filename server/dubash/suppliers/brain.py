@@ -228,8 +228,7 @@ class SupplierBrain:
             quantity=delivery.quantity_available, delivery=f"{day:%A} {day.day} {day:%B}"
         )
         self._numbers += (
-            "\nSay these only when Dubash asks about them, as your own words to it: "
-            + self.card.includes.in_words(self.card.work)
+            "\nSay these only when Dubash asks about them, as your own words to it: " + "{terms}"
         )
         self._fallback = {
             language: line.format(quantity=delivery.quantity_available, day=f"{day.day} {day:%B}")
@@ -274,7 +273,12 @@ class SupplierBrain:
             work=WORK[self.card.work],
             directions="\n".join(directions),
             language=language,
-            numbers=self._numbers,
+            numbers=self._numbers.replace(
+                "{terms}",
+                self.card.includes.in_hindi(self.card.work)
+                if language == "Hindi"
+                else self.card.includes.in_words(self.card.work),
+            ),
         )
 
     def reply_to(self, heard: str) -> SupplierReply:

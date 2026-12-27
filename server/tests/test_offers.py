@@ -21,7 +21,7 @@ def test_worked_example(db, task, new_talk, say_offer, confirmed_offer):
     assert third["move"] == "REPEAT_BACK" or "very last price" in third["say"]
     assert confirmed_offer(one, 680)["move"] == "HOLD"
 
-    told = say_offer(two, 740, original_words="₹740 each")
+    told = say_offer(two, 740, original_words="₹740 each, by 1 January")
     assert (told["move"], told["rival_price_rupees"]) == ("MENTION_RIVAL", "680")
     assert "Supplier 1" not in json.dumps(told)
     assert say_offer(two, 690)["move"] == "ASK_LOWER"
@@ -91,7 +91,7 @@ def test_a_yes_while_bargaining_confirms_nothing(db, new_talk, say_offer):
 
 def test_after_agreeing_to_the_named_price_only_the_last_price_is_asked_for(new_talk, say_offer):
     talk = new_talk("Supplier 1")
-    say_offer(talk, 720, original_words="₹720 लगेगा")
+    say_offer(talk, 720, original_words="₹720 लगेगा, 1 जनवरी तक")
     agreed = say_offer(talk, 650, original_words="ठीक है, ₹650 में ले लो")
     assert agreed["move"] == "ASK_LOWER" and "very last price" in agreed["say"]
     # A lower answer is taken, and nobody is asked twice.

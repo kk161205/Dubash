@@ -458,7 +458,9 @@ def _tomorrow(words: str) -> date | None:
     return day if day and day > india_today() and not CLOSED.search(words) else None
 
 
-def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offer:
+def _only_what_was_said(
+    heard: Offer, words: str | None, limits: Limits, day_asked: bool = True
+) -> Offer:
     """Check the agent's claims against the supplier's own words."""
     if words is None:
         return replace(heard, confirmed=False, final=False)
@@ -485,7 +487,7 @@ def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offe
         and not weekday_named(words, india_today())
         and not re.search(rf"(?<!\d){day.day}(?!\d)", words)
         and not ABOUT_A_DAY.search(words)
-        and not _said_yes(words)
+        and not (day_asked and _said_yes(words))
     ):
         # The agent filled in a date. The supplier has not said one.
         day = None
@@ -890,13 +892,25 @@ def record_offer(
         return unclear
     if job is not BUY:
         heard = replace(heard, quantity=limits.quantity)
-    heard = _only_what_was_said(heard, original_words, limits)
+    last = db.execute(
+        "SELECT move FROM desk_moves WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1",
+        (conversation["id"],),
+    ).fetchone()
+    # "Yes" to a question about GST or the price agrees to no day.
+    day_asked = last is None or last["move"] not in (
+        Move.ASK_DETAILS,
+        Move.ASK_LOWER,
+        Move.MENTION_RIVAL,
+    )
+    heard = _only_what_was_said(heard, original_words, limits, day_asked)
     if heard.quantity is not None and heard.quantity > limits.quantity:
         # "I have 200" means enough for this order. The repeat asks about the order itself.
         heard = replace(heard, quantity=limits.quantity)
     asked = _asked_now(db, conversation, limits.needs, job)
     if original_words and GO_ON.search(original_words) and not CLEAR_YES.search(original_words):
         asked = set()  # "Yes, tell me" says nothing about GST or a bill.
+    if "delivery" in asked and load_terms(db, conversation["id"]).delivery == "extra":
+        asked -= {"delivery"}  # "How much is the delivery?" has no yes.
     terms = add_terms(
         db, conversation["id"], only_what_was_said(heard_terms or Terms(), original_words, asked)
     )
