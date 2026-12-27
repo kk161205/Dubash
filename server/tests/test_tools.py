@@ -245,3 +245,19 @@ def test_a_busy_supplier_with_a_time_can_be_left_at_once(api, new_talk):
     )
     body = {"conversation_id": talk, "outcome": "busy", "call_length": 8}
     assert api.post("/tools/finish_conversation", json=body).json()["status"] == "OK"
+
+
+def test_dubash_does_not_give_up_after_a_refused_rival(
+    db, api, new_talk, say_offer, confirmed_offer
+):
+    confirmed_offer(new_talk("Supplier 1"), 650)
+    talk = new_talk("Supplier 2")
+    db.execute("UPDATE conversations SET session_type = 'text' WHERE id = ?", (talk,))
+    assert say_offer(talk, 740, original_words="₹740 each")["move"] == "MENTION_RIVAL"
+
+    def leave(at):
+        body = {"conversation_id": talk, "outcome": "no_offer", "call_length": at}
+        return api.post("/tools/finish_conversation", json=body).json()["status"]
+
+    assert leave(900) == "WAIT"
+    assert leave(901) == "OK"

@@ -532,6 +532,29 @@ def asks_and_leaves(
     return not any(at is not None and seconds > at + ONE_TURN_SECONDS for at in told)
 
 
+def gives_up_early(db: sqlite3.Connection, conversation: sqlite3.Row) -> bool:
+    """From a practice talk: "we do not match other shops", and Dubash said goodbye without ever
+    asking for less. It is stopped once. Voice talks are left alone, because they cannot wait."""
+    last = db.execute(
+        "SELECT offer_id, move FROM desk_moves WHERE conversation_id = ?"
+        " ORDER BY rowid DESC LIMIT 1",
+        (conversation["id"],),
+    ).fetchone()
+    if (
+        conversation["session_type"] != "text"
+        or conversation["price_asks"]
+        or conversation["impatient_after"] is not None
+        or last is None
+        or last["move"] != Move.MENTION_RIVAL
+    ):
+        return False
+    db.execute(
+        "INSERT INTO desk_moves VALUES (?, ?, ?, 'KEPT_OPEN', NULL, ?)",
+        (new_id("move"), conversation["id"], last["offer_id"], to_text(now())),
+    )
+    return True
+
+
 @router.post("/finish_conversation")
 def finish_conversation(body: FinishConversation, db: Database, config: Config) -> Reply:
     if body.outcome not in OUTCOMES:
@@ -546,6 +569,12 @@ def finish_conversation(body: FinishConversation, db: Database, config: Config) 
                 "say": "The call is still open, because you have no time to call again yet. Ask"
                 " only which day or time suits them, then wait for the answer. If they do not"
                 " know, say goodbye and call finish_conversation again.",
+            }
+        if outcome == "no_offer" and gives_up_early(db, conversation):
+            return {
+                "status": "WAIT",
+                "say": "They only said that they do not match others. Call record_offer now with"
+                " their latest words, and then do what it says.",
             }
         if outcome == "recording_refused":
             forget_conversation(db, conversation, config)
