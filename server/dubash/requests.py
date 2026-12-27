@@ -89,7 +89,10 @@ def add_task(db: sqlite3.Connection, task: NewTask) -> str:
     shared = [task.item, task.user_name, *task.shareable_facts]
     shared += [supplier.name for supplier in (*task.suppliers, *task.shops)]
     if any(mentions_price(text, limit) for text in shared):
-        raise TaskRefused("Suppliers would hear your highest price. Remove it.")
+        raise TaskRefused(
+            "Your highest price also stands in the details, and the"
+            " suppliers hear those. Please say it again without the price there."
+        )
     names = {supplier.name.strip().lower() for supplier in task.suppliers}
     if len(names) != len(task.suppliers) or "" in names:
         raise TaskRefused("Each supplier needs a different name.")

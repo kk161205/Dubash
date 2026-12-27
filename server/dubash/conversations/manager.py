@@ -26,7 +26,7 @@ from ..reporter.report import WRITTEN_BY_CODE, gather_facts, write_report
 from ..speech import SarvamSpeech
 from ..suppliers.brain import SupplierBrain
 from ..suppliers.cards import RoleCard, fit_to_task, load_card, market_of
-from ..suppliers.market import PriceUnknown, usual_price
+from ..suppliers.market import PriceUnknown, Usual, estimate
 from ..suppliers.person import PERSON, PersonBrain, PersonLeft
 from ..translate import SarvamTranslate
 from ..voice_agents.real_call import CallRefused, RealCall, approve_call, check_allowed
@@ -74,6 +74,7 @@ class ConversationManager:
         self._speech = speech
         self._translator = translator
         self._head_start = head_start_seconds
+        self._estimates: dict[str, Usual] = {}
         self._today = today
         self._real_call = real_call
         self._pool = ThreadPoolExecutor(MAX_AT_ONCE, thread_name_prefix="conversation")
@@ -163,7 +164,9 @@ class ConversationManager:
             limit, quantity = db.execute(
                 "SELECT max_price_paise, quantity FROM tasks WHERE id = ?", (task_id,)
             ).fetchone()
-            if judge(limit, usual, quantity) is Sense.HOPELESS:
+            known = self._estimates.get(task_id)
+            cheapest, sure = (known.cheapest, known.sure) if known else (None, True)
+            if judge(limit, usual, quantity, cheapest, sure) is Sense.HOPELESS:
                 raise NotPossible(
                     f"I called nobody. This usually costs about ₹{with_commas(roughly(usual))}, so"
                     " nobody will do it for your highest price. Name a higher one."
@@ -583,7 +586,7 @@ class ConversationManager:
             if task["usual_price_paise"]:
                 return task["usual_price_paise"]
             try:
-                usual = usual_price(
+                known = estimate(
                     self._llm,
                     task["job"],
                     task["item"],
@@ -599,6 +602,7 @@ class ConversationManager:
                 raise NotPossible(
                     "I could not work out what this usually costs. Please describe it more exactly."
                 ) from None
+            self._estimates[task_id], usual = known, known.paise
             db.execute("UPDATE tasks SET usual_price_paise = ? WHERE id = ?", (usual, task_id))
             return usual
         finally:

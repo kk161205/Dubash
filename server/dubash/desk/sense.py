@@ -42,12 +42,22 @@ def _price_of_a_pack(limit_paise: int, usual_paise: int, quantity: int) -> bool:
     )
 
 
-def judge(limit_paise: int, usual_paise: int, quantity: int) -> Sense:
+def judge(
+    limit_paise: int,
+    usual_paise: int,
+    quantity: int,
+    cheapest_paise: int | None = None,
+    sure: bool = True,
+) -> Sense:
     share = limit_paise / usual_paise
+    if not sure:
+        return Sense.UNSURE if share < VERY_LOW_SHARE else Sense.FINE
     if share < HOPELESS_SHARE:
         if _price_of_a_pack(limit_paise, usual_paise, quantity):
             return Sense.UNSURE
-        if usual_paise >= SURE_FROM_PAISE:
+        # The simplest kind may cost far less than the usual one.
+        hopeless = cheapest_paise is None or limit_paise < cheapest_paise * VERY_LOW_SHARE
+        if hopeless and usual_paise >= SURE_FROM_PAISE:
             return Sense.HOPELESS
     if share < VERY_LOW_SHARE:
         return Sense.VERY_LOW

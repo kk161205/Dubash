@@ -304,16 +304,16 @@ def test_practice_prices_fit_any_task():
 
 
 def test_the_usual_price_is_found_without_the_limit():
-    llm = FakeLLM(*[{"like": "it", "low": 130000, "high": 140000}] * 3)
+    llm = FakeLLM(*[{"like": "it", "one_low": 130000, "one_high": 140000}] * 3)
     assert usual_price(llm, "buy", "iPhone 17 Pro", 1, ["256 GB"], DAY) == 135_000_00
     pricing = fit_to_task(load_card("supplier_1"), 135_000_00, 1, 7).pricing
     assert pricing.floor > 120_000_00
     with pytest.raises(PriceUnknown):
-        usual_price(FakeLLM(*['{"low": 0}', "no idea"] * 3), "buy", "hello", 1, [], DAY)
+        usual_price(FakeLLM(*['{"one_low": 0}', "no idea"] * 3), "buy", "hello", 1, [], DAY)
 
 
 def test_the_middle_guess_counts_and_stays_for_the_day():
-    guesses = [{"low": price, "high": price} for price in (1400, 430, 450)]
+    guesses = [{"one_low": price, "one_high": price} for price in (1400, 430, 450)]
     assert usual_price(FakeLLM(*guesses), "buy", "plastic chairs", 50, [], DAY) == 450_00
     # The same thing in other words, asked for by somebody else.
     nobody = FakeLLM(*["no idea"] * 6)

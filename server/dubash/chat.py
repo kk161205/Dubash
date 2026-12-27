@@ -179,6 +179,24 @@ CLAIMS_NOTHING = re.compile(
 )
 
 
+CLAIMS_WORK = re.compile(
+    r"\bI(?:'ve| have)? (?:already |just )?(?:compared|called|contacted|spoke|spoken|talked|checked"
+    r"|asked|got|found|negotiated|bargained)\b|\bbest (?:offer|price|deal|i can do|i could)\b"
+    r"|\bsuppliers? (?:said|offered|quoted|agreed)\b"
+    r"|मैंने[^।?]*(?:तुलना|बात की|कॉल किया|पूछा|पता किया)|सबसे (?:अच्छा|कम|सस्ता) (?:दाम|ऑफ़र|ऑफर|भाव)",
+    re.IGNORECASE,
+)
+
+
+def claims_work(text: str) -> bool:
+    """ "I compared the suppliers", when nobody was called."""
+    return any(
+        CLAIMS_WORK.search(sentence)
+        and not re.search(r"\?|\b(?:not|nobody|yet|will|shall)\b|n't\b|नहीं|किसी", sentence, re.I)
+        for sentence in re.split(r"(?<=[.!?।])\s+", text)
+    )
+
+
 def claims_unknown_terms(text: str, offers: Sequence[dict[str, Any]]) -> bool:
     """Whether a sentence states a term that no supplier, or not that supplier, has given."""
     if not offers:
@@ -256,6 +274,11 @@ def talk(
             wrong = "You named an amount that nobody gave you. Say it without any amount."
         elif CLAIMS_DEAL.search(text) and not may_claim_deal:
             wrong = "Nothing was ordered or confirmed. Do not say that it was."
+        elif not offers and not may_claim_deal and claims_work(text):
+            wrong = (
+                "Nobody was called and there is no offer. Do not say that you spoke to, compared"
+                " or found anything."
+            )
         elif claims_unknown_terms(text, offers):
             wrong = (
                 "You said something about GST, a bill, delivery or a warranty that no supplier"

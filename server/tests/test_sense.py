@@ -10,8 +10,10 @@ from test_order import reply_with, says
 from test_tasks import CARD, web
 
 from dubash.assistant import one_of
+from dubash.chat import claims_work
 from dubash.desk.sense import Sense, judge, meant_thousands, roughly
-from dubash.suppliers.market import PriceUnknown
+from dubash.planner.plan import mentions_price
+from dubash.suppliers.market import Estimate, PriceUnknown
 
 
 @pytest.mark.parametrize(
@@ -53,7 +55,7 @@ def phones(dubash, web):
         if messages[0]["content"].startswith("You know what things cost"):
             used = "used" in messages[1]["content"]
             low, high = (28000, 32000) if used else (78000, 82000)
-            return json.dumps({"like": "it", "low": low, "high": high})
+            return json.dumps({"like": "it", "one_low": low, "one_high": high})
         return usual(messages, **options)
 
     web.llm.answer = answer
@@ -139,7 +141,7 @@ def test_an_unknown_price_does_not_stop_the_check(dubash, web, monkeypatch):
     def unknown(*_):
         raise PriceUnknown
 
-    monkeypatch.setattr("dubash.assistant.usual_price", unknown)
+    monkeypatch.setattr("dubash.assistant.estimate", unknown)
     dubash.hear("50 chairs in Jaipur, 700 each")
     assert dubash.state == "working"
     wait(dubash, web)
@@ -219,3 +221,31 @@ def test_an_iphone_for_ten_rupees_in_many_words(phones, db, words, read):
     phones.hear(words)
     assert phones.task is None and nobody_was_called(db)
     assert "80,000" in phones.line.text
+
+
+@pytest.mark.parametrize(
+    ("pieces", "pack", "low", "high", "sure"),
+    [(1, 80000, 78000, 82000, True), (30, 210, 6, 8, True), (30, 210, 200, 220, False)],
+)
+def test_the_estimate_is_for_one_piece(pieces, pack, low, high, sure):
+    read = Estimate(pack_pieces=pieces, pack_price=pack, one_low=low, one_high=high)
+    assert read.for_one[1] is sure
+
+
+def test_a_simple_kind_and_a_doubtful_estimate_are_not_refused():
+    assert judge(700_00, 5200_00, 1, 500_00) is Sense.VERY_LOW
+    assert judge(700_00, 5200_00, 60, 500_00) is Sense.UNSURE
+    assert judge(10_00, 80000_00, 1, 45000_00) is Sense.HOPELESS
+    assert judge(8_00, 7000_00, 1, 7000_00, sure=False) is Sense.UNSURE
+
+
+def test_a_small_limit_is_not_every_small_number():
+    assert not mentions_price("printed on 2 sides", 200) and mentions_price("₹2 each", 200)
+    assert mentions_price("about 700", 70000)
+
+
+def test_nobody_was_called_so_nothing_was_compared():
+    """From a live try, after a refusal."""
+    assert claims_work("I compared AI suppliers and the best I can do is that price.")
+    assert claims_work("मैंने सप्लायरों से बात की।")
+    assert not claims_work("I have not called anybody yet. Shall I find the best price?")

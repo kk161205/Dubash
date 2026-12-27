@@ -32,7 +32,8 @@ a total for several pieces, use null. For "repair", the most for the whole job.
 place: the area and town where it is needed, in English, such as "Malviya Nagar, Jaipur", or null.
 user_language: the main language of the request.
 Keep the word that Indian shops use: "geyser", "cooler", "almirah", not "water heater".
-Describe the item well enough to price it: "cushioned office chairs", if they must be comfortable.
+Describe the item in the user's own terms, such as "comfortable chairs". Never make it a costlier
+kind. "টেবিল ফ্যান" and "टेबल फैन" are a table fan, which is a fan and not a table.
 needs_bill: true only if they want a GST bill, a proper bill or an invoice.
 warranty_months: the warranty that they ask for in months, such as 12 for one year. "With
 warranty" alone is 1. Otherwise null.
@@ -174,8 +175,17 @@ RUPEES = re.compile(
 )
 
 
+SMALL_PAISE = 100_00
+
+
 def mentions_price(text: str, paise: int | None) -> bool:
-    numbers = re.findall(r"\d[\d,]*(?:\.\d+)?", text)
+    number = r"\d[\d,]*(?:\.\d+)?"
+    if paise is not None and paise < SMALL_PAISE:
+        # The 2 of "printed on 2 sides" is not a limit of ₹2.
+        marked = rf"(?:₹|\brs\.?)\s*({number})|({number})\s*(?:rupees?|rs\b|/-|रुपये|रुपए)"
+        numbers = [one or two for one, two in re.findall(marked, text, re.IGNORECASE)]
+    else:
+        numbers = re.findall(number, text)
     return paise is not None and paise in {rupees_to_paise(number) for number in numbers}
 
 

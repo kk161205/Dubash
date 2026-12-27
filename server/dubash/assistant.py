@@ -50,7 +50,7 @@ from .requests import (
     add_shops,
     add_task,
 )
-from .suppliers.market import usual_price
+from .suppliers.market import estimate
 
 logger = logging.getLogger(__name__)
 
@@ -558,6 +558,7 @@ class Assistant:
         self._said, self._asked, self._shops, self._again = [], 0, None, False
         self._lacking, self._card, self._price_asks = [], None, 0
         self._proposal, self._queued = None, None
+        self._doubted_card: TaskCard | None = None
         self._doubted, self._usual = None, None
 
     # A new request
@@ -778,15 +779,16 @@ class Assistant:
             return False
         repair, count = card.job == "repair", card.quantity or 1
         try:
-            usual = usual_price(
+            known = estimate(
                 self.llm, card.job, card.item, count, card.shareable_facts, india_today()
             )
         except Exception as problem:
             # Not knowing the price is no reason to refuse.
             logger.warning("No usual price to compare with: %s", type(problem).__name__)
             return False
-        self._usual = usual
-        sense = judge(limit, usual, count)
+        usual = known.paise
+        self._usual = usual if known.sure else None
+        sense = judge(limit, usual, count, known.cheapest, known.sure)
         before, self._doubted = self._doubted, None
         if sense not in (Sense.HOPELESS, Sense.VERY_LOW, Sense.LOOKS_LIKE_TOTAL, Sense.UNSURE):
             return False
@@ -796,6 +798,7 @@ class Assistant:
         meant = meant_thousands(limit, usual) if sense is Sense.HOPELESS else None
         meant_words = format_rupees(meant) if meant else None
         self._doubted = (card.item, card.max_price_rupees, sense, meant_words)
+        self._doubted_card = card
         most, about = with_commas(limit), with_commas(roughly(usual))
         spoken = card.item_spoken or card.item
         if sense is Sense.LOOKS_LIKE_TOTAL:
@@ -845,12 +848,12 @@ class Assistant:
 
     def _answers_doubt(self, words: str) -> bool:
         """A yes to "did you mean 70,000?" or to "shall I try anyway?"."""
-        if not self._doubted or not self._card or self.task or not says_yes(words):
+        if not self._doubted or not self._doubted_card or not says_yes(words):
             return False
         _, _, sense, meant = self._doubted
         if sense is Sense.LOOKS_LIKE_TOTAL:
             return False
-        card = self._card
+        card = self._doubted_card
         if meant:
             card = card.model_copy(update={"max_price_rupees": meant})
         self._said.append(f"User: {words}" + (f", at most {meant} rupees" if meant else ""))

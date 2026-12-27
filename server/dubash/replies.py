@@ -130,7 +130,7 @@ def read_reply(
         price = given.pop()  # The model missed the only price in the message.
     if FREE_DELIVERY.search(words):
         read["delivery"] = "included"
-    if read.get("gst") == "extra" and (rate := GST_RATE.search(words)):
+    if not read.get("gst_percent") and (rate := GST_RATE.search(words)):
         read["gst_percent"] = float(rate[1] or rate[2])
     terms = read_terms(
         RecordOffer(
