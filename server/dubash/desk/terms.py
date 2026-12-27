@@ -59,7 +59,9 @@ class Needs:
     def in_words(self) -> list[str]:
         words = ["a GST bill"] if self.bill else []
         if self.warranty_months:
-            words.append(f"a warranty of {self.warranty_months} months")
+            # One month stands for "with a warranty", because they named no length.
+            some = self.warranty_months == 1
+            words.append("a warranty" if some else f"a warranty of {self.warranty_months} months")
         if self.brand:
             words.append(f"the brand {self.brand}")
         if self.delivery:

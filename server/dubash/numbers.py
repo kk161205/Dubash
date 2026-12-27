@@ -32,7 +32,16 @@ _TYPED = """ek|do|teen,tin|char,chaar|paanch,panch|chhe,chhah,chheh,che,chah|saa
 _HUNDREDS = """shambhar,शंभर,एकशे,ekshe|दोनशे,donshe|तीनशे,teenshe,tinshe|चारशे,charshe
 |पाचशे,पाचशें,pachshe,paachshe|सहाशे,sahashe,sahshe|सातशे,satshe,saatshe|आठशे,athshe,aathshe
 |नऊशे,naushe,nausheh"""
-_MARATHI = "पन्नास:50 चाळीस:40 साठ:60 ऐंशी:80 नव्वद:90 वीस:20 pannas:50 annas:50 aishi:80 navvad:90"
+_MARATHI = """एकवीस:21 बावीस:22 तेवीस:23 चोवीस:24 पंचवीस:25 सव्वीस:26 सत्तावीस:27 अठ्ठावीस:28 एकोणतीस:29
+एकतीस:31 तेहतीस:33 चौतीस:34 पस्तीस:35 छत्तीस:36 सदतीस:37 अडतीस:38 एकोणचाळीस:39 चाळीस:40 एक्केचाळीस:41
+बेचाळीस:42 त्रेचाळीस:43 चव्वेचाळीस:44 पंचेचाळीस:45 सेहेचाळीस:46 सत्तेचाळीस:47 अठ्ठेचाळीस:48 एकोणपन्नास:49
+पन्नास:50 एक्कावन्न:51 बावन्न:52 त्रेपन्न:53 चोपन्न:54 पंचावन्न:55 छप्पन्न:56 सत्तावन्न:57 अठ्ठावन्न:58 एकोणसाठ:59
+साठ:60 एकसष्ट:61 बासष्ट:62 त्रेसष्ट:63 चौसष्ट:64 पासष्ट:65 सहासष्ट:66 सदुसष्ट:67 अडुसष्ट:68 एकोणसत्तर:69
+एकाहत्तर:71 बाहत्तर:72 त्र्याहत्तर:73 चौऱ्याहत्तर:74 पंचाहत्तर:75 शहात्तर:76 सत्याहत्तर:77 अठ्ठ्याहत्तर:78
+एकोणऐंशी:79 ऐंशी:80 एक्क्याऐंशी:81 ब्याऐंशी:82 त्र्याऐंशी:83 चौऱ्याऐंशी:84 पंच्याऐंशी:85 शहाऐंशी:86
+सत्त्याऐंशी:87 अठ्ठ्याऐंशी:88 एकोणनव्वद:89 नव्वद:90 पंच्याण्णव:95 नव्व्याण्णव:99 दहा:10 वीस:20 पाच:5 सहा:6
+pannas:50 annas:50 aishi:80 navvad:90 panchahattar:75 pachhattar:75 panchavis:25 panchvis:25
+dahaa:10 panchavanna:55 panchechalis:45 pasashta:65 panchyannav:95"""
 
 
 def _plain(word: str) -> str:
@@ -66,6 +75,7 @@ SCALES |= {_plain(word): 1000 for word in ("हज़ार", "हजार")}
 PARTS = {_plain("साढ़े"): 0.5, _plain("सवा"): 0.25, _plain("पौने"): -0.25}
 PARTS |= {"saadhe": 0.5, "sadhe": 0.5, "saade": 0.5, "sade": 0.5, "saarhe": 0.5, "sarhe": 0.5}
 PARTS |= {"sava": 0.25, "sawa": 0.25, "paune": -0.25, "pone": -0.25}
+PARTS |= {_plain("साडे"): 0.5, "सव्वा": 0.25, "पावणे": -0.25}
 WHOLE = {_plain("डेढ़"): 1.5, _plain("ढाई"): 2.5}
 WHOLE |= {"dedh": 1.5, "derh": 1.5, "dhai": 2.5, "dhaai": 2.5, "adhai": 2.5}
 ENGLISH = {word: value for value, word in enumerate(_ENGLISH.split(), 1)}
@@ -78,6 +88,16 @@ SHORT_FORM = re.compile(
     r"(?<![\d,.])(\d{1,3}(?:\.\d{1,2})?)\s*"
     r"(सौ|हज़ार|हज़ार|हजार|hundred|thousand|sau|hazaa?r|hajaa?r|k)(?![\u0900-\u0963A-Za-z])",
     re.IGNORECASE,
+)
+JOINED = re.compile(r"(साडे|साढ़े|सव्वा|पावणे)(?=[\u0900-\u0963])")
+# "7 so de do", where "so" is the Hindi hundred.
+TYPED_HUNDRED = re.compile(
+    r"(?<![\d.,])(\d{1,2}) so(?=\s+(?:de|do|le|lo|lag\w*|ka|mein|rup\w*|final|last)\b|\W*$)",
+    re.IGNORECASE,
+)
+# The end of a number that is not in the lists. The amount before it is then not the whole price.
+UNREAD = re.compile(
+    r"(?:हत्तर|सष्ट|वन्न|पन्न|ऐंशी|ण्णव|व्वद|चाळीस|तीस|वीस)$|(?:hattar|ashta|vanna|annav|chalis)$"
 )
 WORD = re.compile(r"[\u0900-\u0963]+|[A-Za-z]+")
 
@@ -113,7 +133,8 @@ def _amount(words: list[str]) -> int | None:
         elif word in HUNDREDS:
             if current is not None or last_scale == 100:
                 return None
-            total, last_scale = total + HUNDREDS[word], 100
+            total += HUNDREDS[word] + part * 100
+            part, last_scale = 0.0, 100
         elif word in WHOLE:
             if current is not None:
                 return None
@@ -138,6 +159,13 @@ def _amount(words: list[str]) -> int | None:
     return int(total) if total == int(total) else None
 
 
+def _known(word: str) -> str:
+    """Marathi adds a "च" for "only": "साठच" is a firm 60. "साडेसातशे" is written as one word."""
+    if word not in KNOWN and word.endswith("च") and word[:-1] in KNOWN:
+        return word[:-1]
+    return word
+
+
 def _short(found: re.Match[str]) -> str:
     value = float(found[1]) * SCALES.get(_plain(found[2]), 1000)
     return f"{value:.0f}"
@@ -145,7 +173,9 @@ def _short(found: re.Match[str]) -> str:
 
 def with_digits(text: str) -> str:
     """Write amounts of 100 or more in digits. Anything unclear stays as it was."""
-    text = SHORT_FORM.sub(_short, text.translate(INDIAN_DIGITS))
+    text = re.sub(r"(?<![\d-])(\d)-(\d)-(\d)(?![\d-])", r"\1\2\3", text.translate(INDIAN_DIGITS))
+    text = JOINED.sub(r"\1 ", text)
+    text = SHORT_FORM.sub(_short, TYPED_HUNDRED.sub(r"\1 sau", text))
     out: list[str] = []
     run: list[str] = []
     start = end = last = 0
@@ -162,7 +192,7 @@ def with_digits(text: str) -> str:
         run.clear()
 
     for found in WORD.finditer(text):
-        word = _plain(found[0])
+        word = _known(_plain(found[0]))
         joined = not run or not text[last : found.start()].strip(" -")
         if not joined:
             close()
@@ -175,6 +205,8 @@ def with_digits(text: str) -> str:
             last = found.end()
             if word != "and":
                 end = found.end()
+        elif run and UNREAD.search(word):
+            run.clear()
         else:
             close()
     close()

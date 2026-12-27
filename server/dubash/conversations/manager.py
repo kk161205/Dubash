@@ -5,6 +5,7 @@ import json
 import logging
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import date, timedelta
@@ -17,8 +18,10 @@ from ..db import connect, new_id, transaction
 from ..desk.approvals import approve_offer, cancel_approvals, start_confirming
 from ..desk.follow_ups import due_follow_ups, keep_promise
 from ..desk.offers import best_offers, is_real
+from ..desk.sense import Sense, judge, roughly
 from ..llm import SarvamLLM
 from ..memory import find_or_add_shop, remember
+from ..money import with_commas
 from ..reporter.report import WRITTEN_BY_CODE, gather_facts, write_report
 from ..speech import SarvamSpeech
 from ..suppliers.brain import SupplierBrain
@@ -35,7 +38,8 @@ logger = logging.getLogger(__name__)
 
 MAX_AT_ONCE = 4
 # The first supplier starts alone, so that a real offer can exist for the others to hear.
-HEAD_START_SECONDS = 40.0
+# It is short, because an offer that comes later is still used in the talks that go on.
+HEAD_START_SECONDS = 15.0
 # How often it looks for suppliers who asked to be called again.
 LOOK_SECONDS = 5.0
 # On the website a practice supplier's "five minutes" are cut short. Visitors do not wait so long.
@@ -153,9 +157,17 @@ class ConversationManager:
 
     def start_quotes(self, task_id: str, session_type: str) -> None:
         self._check_ready(session_type)
-        self._find_usual_price(task_id)
+        usual = self._find_usual_price(task_id)
         db = connect(self._settings.database_path)
         try:
+            limit, quantity = db.execute(
+                "SELECT max_price_paise, quantity FROM tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+            if judge(limit, usual, quantity) is Sense.HOPELESS:
+                raise NotPossible(
+                    f"I called nobody. This usually costs about ₹{with_commas(roughly(usual))}, so"
+                    " nobody will do it for your highest price. Name a higher one."
+                )
             with transaction(db):
                 self._move(db, task_id, ("AwaitingPlanApproval",), "Talking")
                 moment = to_text(now())
@@ -186,7 +198,11 @@ class ConversationManager:
                 if index:
                     self._wait_for_offer(task_id, first_done, stop)
                 if not stop.is_set():
+                    began = time.monotonic()
                     self._talk(conversation, card_id, session_type, stop)
+                    if self._settings.public_demo:
+                        self._ask_again_soon(task_id, conversation, card_id, session_type, stop)
+                    logger.info("%s took %.0f s", card_id, time.monotonic() - began)
                 else:
                     self._interrupted(conversation)
             finally:
@@ -202,6 +218,41 @@ class ConversationManager:
             self._pool.submit(run, index, conversation, card_id)
             for index, (conversation, card_id) in enumerate(conversations)
         ]
+
+    def _ask_again_soon(
+        self,
+        task_id: str,
+        conversation: str,
+        card_id: str,
+        session_type: str,
+        stop: threading.Event,
+    ) -> None:
+        """On the website, a busy practice supplier is called back while the others still talk."""
+        db = connect(self._settings.database_path)
+        try:
+            promised = db.execute(
+                "SELECT follow_ups.id, follow_ups.contact_id FROM follow_ups JOIN conversations"
+                " ON conversations.task_id = follow_ups.task_id"
+                " AND conversations.contact_id = follow_ups.contact_id"
+                " WHERE conversations.id = ? AND follow_ups.state = 'waiting' AND due_at <= ?",
+                (conversation, to_text(now() + PRACTICE_BREAK)),
+            ).fetchone()
+            if not promised or stop.wait(PRACTICE_BREAK.total_seconds()):
+                return
+            again = new_id("conv")
+            with transaction(db):
+                db.execute(
+                    "UPDATE follow_ups SET state = 'started' WHERE id = ?", (promised["id"],)
+                )
+                db.execute(
+                    "INSERT INTO conversations"
+                    " (id, task_id, contact_id, kind, session_type, state, started_at)"
+                    " VALUES (?, ?, ?, 'quote', ?, 'live', ?)",
+                    (again, task_id, promised["contact_id"], session_type, to_text(now())),
+                )
+        finally:
+            db.close()
+        self._talk(again, card_id, session_type, stop, again=True)
 
     def _wait_for_offer(
         self, task_id: str, first_done: threading.Event, stop: threading.Event

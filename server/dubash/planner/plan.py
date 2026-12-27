@@ -8,6 +8,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, Field, ValidationError
 
 from ..desk.jobs import Kind
+from ..desk.prices import how_many
 from ..desk.terms import Needs
 from ..languages import LANGUAGES, UserLanguage, language_of_request
 from ..money import format_rupees, rupees_to_paise
@@ -20,6 +21,8 @@ job: "repair" if something must be repaired, serviced, installed or cleaned by a
 comes to do it, such as an electrician or a plumber. Otherwise "buy".
 item: in English, without the quantity, price or date. For "buy", the thing to buy, such as
 "plastic chairs". For "repair", the work, such as "the repair of a ceiling fan".
+item_spoken: the same item in a few words of the user's own language and letters, the way they
+would say it, such as "गीज़र की मरम्मत", or null.
 quantity: the number of pieces, or null. For "repair", always 1.
 needed_by: the last acceptable day for the delivery or the visit, as YYYY-MM-DD, or null.
 "By Friday" means the next Friday after today.
@@ -28,6 +31,7 @@ max_price_rupees: the most the user will pay for ONE piece, or null. If the user
 a total for several pieces, use null. For "repair", the most for the whole job.
 place: the area and town where it is needed, in English, such as "Malviya Nagar, Jaipur", or null.
 user_language: the main language of the request.
+Keep the word that Indian shops use: "geyser", "cooler", "almirah", not "water heater".
 Describe the item well enough to price it: "cushioned office chairs", if they must be comfortable.
 needs_bill: true only if they want a GST bill, a proper bill or an invoice.
 warranty_months: the warranty that they ask for in months, such as 12 for one year. "With
@@ -53,6 +57,7 @@ SCHEMA = {
             "properties": {
                 "job": {"type": "string", "enum": ["buy", "repair"]},
                 "item": {"type": ["string", "null"]},
+                "item_spoken": {"type": ["string", "null"]},
                 "quantity": {"type": ["integer", "null"]},
                 "needed_by": {"type": ["string", "null"]},
                 "max_price_rupees": {"type": ["number", "null"]},
@@ -71,6 +76,7 @@ SCHEMA = {
             "required": [
                 "job",
                 "item",
+                "item_spoken",
                 "quantity",
                 "needed_by",
                 "max_price_rupees",
@@ -99,6 +105,7 @@ Offered = Literal["pays_now", "pick_up", "repeat"]
 class Read(BaseModel):
     job: Kind = "buy"
     item: str | None = None
+    item_spoken: str | None = None
     quantity: int | None = None
     needed_by: date | None = None
     max_price_rupees: float | None = None
@@ -115,6 +122,8 @@ class Read(BaseModel):
 class TaskCard(BaseModel):
     job: Kind
     item: str | None
+    # In the user's own words, for what Dubash says to them. The model's text, so never a price.
+    item_spoken: str | None = None
     quantity: int | None
     needed_by: date | None
     max_price_rupees: str | None
@@ -144,6 +153,7 @@ max_price_rupees: the price of ONE piece of that thing as printed, or null. For 
 total for the whole job as printed.
 place: null.
 user_language: the main language of the paper.
+item_spoken: null.
 shareable_facts: at most 3 facts about the thing itself, in English, such as its size, colour
 or brand. No price, name, address, phone number, tax number or bill number.
 
@@ -206,14 +216,16 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         "item": (read.item or "").strip()[:100] or None,
         "quantity": 1
         if read.job == "repair"
-        else read.quantity
+        else how_many(words, read.quantity)
         if read.quantity and read.quantity > 0
         else None,
         "needed_by": needed_by,
         "max_price_rupees": format_rupees(paise) if paise else None,
     }
+    spoken = (read.item_spoken or "").strip()[:100]
     return TaskCard(
         job=read.job,
+        item_spoken=None if re.search(r"\d", spoken) else spoken or None,
         **values,
         # Without it Dubash cannot look for suppliers, but the user may know some already.
         place=None if paper else (read.place or "").strip()[:80] or None,
@@ -232,7 +244,7 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         ),
         can_offer=[] if paper else sorted(set(read.can_offer)),
         shareable_facts=[
-            fact.strip()[:200]
+            fact.strip()[:1].upper() + fact.strip()[1:200]
             for fact in read.shareable_facts
             if fact.strip()
             and not mentions_price(fact, paise)

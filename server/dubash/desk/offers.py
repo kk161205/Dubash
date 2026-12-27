@@ -139,6 +139,7 @@ class DeskReply:
     rival_price_paise: int | None = None
     # The same move in natural Hindi, if code knows better words than the model.
     hindi: str | None = None
+    english: str | None = None
 
     def as_json(self) -> dict[str, object]:
         reply: dict[str, object] = {"move": self.move.value, "say": self.say}
@@ -727,13 +728,15 @@ def record_offer(
             can_offer = json.loads(task["can_offer"])
             say, hindi = _ask_lower(limits, offer, asked_at, job, can_offer)
             return DeskReply(move, say, None, hindi)
-        hindi = None
+        hindi = english = None
         if move is Move.MENTION_RIVAL:
             hindi = job.rival_in_hindi.format(price=format_rupees(rival))
         elif move is Move.ASK_DETAILS:
             hindi = _details_in_hindi(terms, limits, job is BUY)
+            asks = " and ".join(questions(terms, limits.needs, job is BUY).values())
+            english = f"All right. Could you tell me {asks}?"
         say = _wording(move, limits, offer, task["item"], terms, job, rival)
-        return DeskReply(move, say, told, hindi)
+        return DeskReply(move, say, told, hindi, english)
 
     if same_round:
         return reply(Move.ASK_LOWER, talk.asked_at[:-1])

@@ -1,0 +1,57 @@
+"""Whether a highest price makes sense, before any supplier is called.
+
+Nobody sells an iPhone for 10 rupees, and four calls would not change that. The usual price is
+only an estimate, so code refuses just the hopeless cases, asks about the doubtful ones, and says
+a word about the rest.
+"""
+
+from enum import StrEnum
+
+
+class Sense(StrEnum):
+    FINE = "FINE"
+    # Nobody is called.
+    HOPELESS = "HOPELESS"
+    # The user is asked once, and may insist.
+    VERY_LOW = "VERY_LOW"
+    LOOKS_LIKE_TOTAL = "LOOKS_LIKE_TOTAL"
+    # The job starts, with a word about it.
+    LOW = "LOW"
+    HIGH = "HIGH"
+
+
+HOPELESS_SHARE = 0.15
+VERY_LOW_SHARE = 0.4
+LOW_SHARE = 0.75
+HIGH_SHARE = 3
+
+
+def _near(paise: float, usual_paise: int) -> bool:
+    return 0.4 <= paise / usual_paise <= 2.5
+
+
+def judge(limit_paise: int, usual_paise: int, quantity: int) -> Sense:
+    share = limit_paise / usual_paise
+    if share < HOPELESS_SHARE:
+        return Sense.HOPELESS
+    if share < VERY_LOW_SHARE:
+        return Sense.VERY_LOW
+    if share < LOW_SHARE:
+        return Sense.LOW
+    if share < HIGH_SHARE:
+        return Sense.FINE
+    if quantity > 1 and _near(limit_paise / quantity, usual_paise):
+        return Sense.LOOKS_LIKE_TOTAL
+    return Sense.HIGH
+
+
+def meant_thousands(limit_paise: int, usual_paise: int) -> int | None:
+    """ "70" for a phone may mean 70 thousand."""
+    meant = limit_paise * 1000
+    return meant if _near(meant, usual_paise) else None
+
+
+def roughly(paise: int) -> int:
+    """An estimate must not look exact: 1,28,450 becomes 1,30,000."""
+    step = 10 ** max(2, len(str(paise)) - 2)
+    return round(paise / step) * step

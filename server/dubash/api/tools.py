@@ -26,7 +26,7 @@ from ..desk.approvals import ApprovalRefused, confirm_terms
 from ..desk.brief import NOBODY
 from ..desk.follow_ups import plan_follow_up
 from ..desk.jobs import BUY, job_of
-from ..desk.offers import SENTENCES, record_offer
+from ..desk.offers import SENTENCES, DeskReply, record_offer
 from ..desk.rules import Move, Offer
 from ..desk.terms import Terms
 from ..money import rupees_to_paise
@@ -197,6 +197,7 @@ def in_their_language(say: object, words: str) -> object:
 
 
 # Hindi that the model gets wrong when it translates by itself.
+READY_MOVES = (Move.ASK_DETAILS, Move.HOLD, Move.DECLINE)
 HINDI_LINES = {
     Move.DECLINE: "आपके समय के लिए धन्यवाद। इस बार बात नहीं बन पाएगी। नमस्ते।",
 }
@@ -289,6 +290,28 @@ def only_when_quoting(conversation: sqlite3.Row) -> None:
         raise HTTPException(409, "This tool is not available in this conversation.")
 
 
+def ready_line(answer: DeskReply, words: str, name: str) -> str | None:
+    """The whole next sentence, for the moves that sound the same in every talk."""
+    language, move = language_of(words), answer.move
+    if move not in READY_MOVES or language not in ("Hindi", "English"):
+        return None
+    if language == "Hindi":
+        buyer = "अपने ग्राहक" if name == NOBODY else f"{name} जी"
+        if move is Move.HOLD:
+            return f"बहुत धन्यवाद जी। मैं {buyer} को बताकर आपसे फिर बात करूँगी। नमस्ते।"
+        if move is Move.DECLINE and "will decide" in answer.say:
+            return f"आपके समय के लिए धन्यवाद। मैं {buyer} को बता दूँगी, फ़ैसला उनका रहेगा। नमस्ते।"
+        return answer.hindi or HINDI_LINES.get(move)
+    buyer = "my customer" if name == NOBODY else name
+    if move is Move.HOLD:
+        return f"Thank you so much. I will tell {buyer} and come back to you. Goodbye."
+    if move is Move.DECLINE:
+        if "will decide" in answer.say:
+            return f"Thank you for your time. I will tell {buyer}, who will decide. Goodbye."
+        return "Thank you for your time. It will not work out this time. Goodbye."
+    return answer.english
+
+
 @router.post("/record_offer")
 def record(body: RecordOffer, db: Database) -> Reply:
     words = supplier_words(body.transcript) or body.original_words
@@ -309,6 +332,12 @@ def record(body: RecordOffer, db: Database) -> Reply:
                 "SELECT user_name FROM tasks WHERE id = ?", (conversation["task_id"],)
             ).fetchone()["user_name"]
             user = "your customer" if name == NOBODY else name
+            asked = answer_first(reply["say"], words, user) != reply["say"]
+            missed = missed_notice(db, conversation["id"])
+            if conversation["session_type"] == "text" and not asked and not missed:
+                # Nothing is left to choose, so text talks need no second answer from the model.
+                if ready := ready_line(answer, words, name):
+                    return {**reply, "ready": ready}
             if reply["move"] != Move.DECLINE:
                 reply["say"] = answer_first(reply["say"], words, user)
             if reply["move"] == Move.DECLINE and "will decide" in reply["say"]:

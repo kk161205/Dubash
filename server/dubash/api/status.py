@@ -1,5 +1,7 @@
 """Health and spending."""
 
+import os
+
 from fastapi import APIRouter, Depends, Request
 
 from .deps import Guard, local_only
@@ -8,7 +10,7 @@ router = APIRouter(prefix="/api", dependencies=[Depends(local_only)])
 
 
 @router.get("/health")
-def health(request: Request) -> dict[str, bool]:
+def health(request: Request) -> dict[str, bool | str]:
     """Says which settings are present, never their values.
 
     The host asks every few seconds without a cookie, so this must not make a visitor.
@@ -18,6 +20,8 @@ def health(request: Request) -> dict[str, bool]:
         request.app.state.visitors.tidy()
     return {
         "ok": True,
+        # The host sets it, so that a tester knows which version answers.
+        "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:7],
         "sarvam_key_set": config.sarvam_api_key is not None,
         "voice_agent_set": None
         not in (config.sarvam_org_id, config.sarvam_workspace_id, config.sarvam_app_id),

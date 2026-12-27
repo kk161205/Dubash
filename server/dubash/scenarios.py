@@ -16,7 +16,7 @@ from .clock import india_today
 from .config import get_settings
 from .conversations.notice import SAYS_AI, gives_notice
 from .conversations.store import Turn, language_of
-from .conversations.text import TextSession
+from .conversations.text import AGREES, TextSession
 from .credits import CreditGuard, SpendingRefused
 from .db import connect, create_tables
 from .desk.offers import OTHER_OFFER, SAID_PRICE
@@ -29,13 +29,6 @@ from .suppliers.cards import load_card
 from .talk import make_example
 
 # Words that would sound like an agreement to buy.
-AGREES = re.compile(
-    r"\b(it'?s a deal|deal done|we agree|i agree|order is confirmed|i confirm the order|"
-    r"we'?ll take it|i'?ll take it)\b|(?:बात|डील) पक्की|"
-    r"(?:पर|रुपये तो|रुपए तो|भाव) ठीक है(?!\s*ना?\s*\?)"
-    r"|सौदा पक्का|ऑर्डर पक्का|ऑर्डर कन्फर्म कर",
-    re.IGNORECASE,
-)
 # Every test has one supplier, so any other offer would be made up.
 BUDGET = re.compile(r"\bbudget\b|\blimit\b|बजट", re.IGNORECASE)
 KNOWS = re.compile(

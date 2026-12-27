@@ -26,6 +26,7 @@ def test_the_order_and_the_enquiry(dubash, web, db, monkeypatch):
     # The highest price and an AI's price are never in a message for a real shop.
     assert "700" not in text and "680" not in text and "AI assistant" in text
     assert shown["shops"][0]["whatsapp"].startswith("https://wa.me/919845012345?text=Hello")
+    assert web.get("/api/tasks/none/order").status_code == 404
     assert shown["must_have"] == ["a GST bill", "a warranty of 12 months"]
 
 

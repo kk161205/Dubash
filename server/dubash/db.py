@@ -51,6 +51,20 @@ CREATE TABLE IF NOT EXISTS shops (
     area TEXT,
     source TEXT NOT NULL
 );
+-- What real shops answered to the user. Practice conversations never use it.
+CREATE TABLE IF NOT EXISTS shop_replies (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    shop_id TEXT NOT NULL REFERENCES shops(id),
+    words TEXT NOT NULL,
+    price_paise INTEGER,
+    delivery_date TEXT,
+    has INTEGER,
+    terms TEXT NOT NULL,
+    -- What the next message to the shop asks for, so that nothing is asked again and again.
+    asked TEXT,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS reports (
     task_id TEXT PRIMARY KEY REFERENCES tasks(id),
     language TEXT NOT NULL,

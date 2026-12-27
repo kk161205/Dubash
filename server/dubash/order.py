@@ -40,9 +40,8 @@ def asked_for(needs: Needs, language: str) -> list[str]:
         lines.append(("I need a GST bill.", "मुझे जीएसटी बिल चाहिए।")[hindi])
     if needs.warranty_months:
         months = needs.warranty_months
-        lines.append(
-            (f"I need a warranty of {months} months.", f"मुझे {months} महीने की वारंटी चाहिए।")[hindi]
-        )
+        length = ("", "") if months == 1 else (f" of {months} months", f"{months} महीने की ")
+        lines.append((f"I need a warranty{length[0]}.", f"मुझे {length[1]}वारंटी चाहिए।")[hindi])
     if needs.brand:
         lines.append((f"It must be {needs.brand}.", f"{needs.brand} ही चाहिए।")[hindi])
     return lines
@@ -102,8 +101,8 @@ def _terms(terms: Terms, language: str) -> list[dict[str, str]]:
 def order_of(db: sqlite3.Connection, task_id: str) -> dict[str, Any] | None:
     """The confirmed order, as lines and as one text. Only what the supplier said is in it."""
     task = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-    offers = best_offers(db, task_id)
-    if task is None or not offers or task["state"] not in ("Agreed", "AwaitingDealApproval"):
+    offers = best_offers(db, task_id) if task else []
+    if not offers or task["state"] not in ("Agreed", "AwaitingDealApproval"):
         return None
     approved = db.execute(
         "SELECT approvals.offer_id FROM approvals JOIN offers ON offers.id = approvals.offer_id"

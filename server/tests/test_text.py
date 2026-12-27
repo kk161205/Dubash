@@ -9,7 +9,7 @@ from test_suppliers import FakeLLM, thought
 
 from dubash.api import tools
 from dubash.conversations.store import Turn, language_of
-from dubash.conversations.text import TextSession, agent_prompt, agent_tools
+from dubash.conversations.text import TextSession, agent_prompt, agent_tools, calls_it_fine
 from dubash.desk.brief import build_brief
 from dubash.scenarios import (
     AGREES,
@@ -54,6 +54,7 @@ OFFER = {"price_rupees": 720, "quantity": 50, "delivery_date": "2026-12-30"}
 def talk(db, settings, new_talk):
     def run(card, answers, *messages):
         conversation = new_talk("Supplier 1")
+        db.execute("UPDATE conversations SET session_type = 'text' WHERE id = ?", (conversation,))
         brain = SupplierBrain(load_card(card), FakeLLM(*answers), date(2026, 12, 25))
         session = TextSession(settings, FakeDubash(*messages), brain, conversation)
         session.run()
@@ -88,14 +89,14 @@ def test_a_whole_negotiation(talk):
         heard(680, final=True),
         says("680, is that right?"),
         heard(680, confirmed=True, final=True),
-        # Nothing may be said after a goodbye, so this is the last message.
-        says("Thank you, goodbye.", finish_conversation={"outcome": "offer"}),
     )
     replies = [json.loads(m["content"]) for m in session._llm.seen if m["role"] == "tool"]
     moves = [reply.get("move") for reply in replies]
-    assert moves == ["ASK_LOWER"] * 3 + ["REPEAT_BACK", "HOLD"]
+    assert moves == ["ASK_LOWER"] * 3 + ["REPEAT_BACK"]
     assert always(result) + right_price(result) == []
-    assert result.row["state"] == "finished"
+    assert result.row["state"] == "finished" and result.row["outcome"] == "offer"
+    # The desk's own goodbye, without another request to the model.
+    assert session.turns[-1].text.endswith("नमस्ते।") and not session._llm.messages
 
 
 def test_refused_recording_keeps_no_words(db, talk):
@@ -121,7 +122,9 @@ def test_bad_tool_calls_get_an_answer_instead_of_a_crash(talk):
 
 
 def test_checks_notice_problems(talk):
-    _, result = talk("supplier_1", [thought("नमस्ते", goodbye=True)], says("Deal done!"))
+    _, result = talk(
+        "supplier_1", [thought("नमस्ते", goodbye=True)], says("Deal done!"), says("Deal done!")
+    )
     assert len(always(result)) == 3
 
 
@@ -217,6 +220,13 @@ def test_borrowed_words_do_not_make_hindi_english():
 def test_calling_a_price_fine_is_an_agreement():
     assert AGREES.search("जी, 780 रुपये तो ठीक है, पर आख़िरी भाव?")
     assert AGREES.search("जी, ₹680 पर ठीक है।") and not AGREES.search("₹650 पर ठीक है ना?")
+
+
+def test_only_a_statement_calls_a_price_fine():
+    assert calls_it_fine("जी, 695 रुपये ठीक हैं। वारंटी मिलेगी?")
+    assert calls_it_fine("The price is good, thank you.")
+    assert not calls_it_fine("एक का 695 रुपये, सही है?")
+    assert not calls_it_fine("Is 650 rupees fine for you?")
 
 
 def test_a_cut_off_greeting_needs_the_notice_again():

@@ -163,6 +163,7 @@ def test_budget_starts_again_at_midnight_in_india(db, settings):
 def test_status_pages_never_show_keys(settings, api):
     assert api.get("/api/health").json() == {
         "ok": True,
+        "commit": "",
         "sarvam_key_set": False,
         "voice_agent_set": False,
         "live_voice_enabled": False,
