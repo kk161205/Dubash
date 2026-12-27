@@ -437,8 +437,8 @@ def test_every_price_of_a_supplier_is_shown_in_order(web, db):
     # The second of these changed only the day.
     for name, day in (("later", "2030-01-02"), ("latest", "2030-01-03")):
         db.execute(
-            "INSERT INTO offers (id, conversation_id, price_paise, delivery_date, valid, created_at)"
-            " VALUES (?, ?, 66000, ?, 0, ?)",
+            "INSERT INTO offers (id, conversation_id, price_paise, delivery_date, valid,"
+            " created_at) VALUES (?, ?, 66000, ?, 0, ?)",
             (name, talk["id"], day, to_text(now())),
         )
     talk = web.get(f"/api/tasks/{task}").json()["conversations"][0]
