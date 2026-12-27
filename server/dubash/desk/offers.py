@@ -759,6 +759,30 @@ def _details_in_hindi(terms: Terms, limits: Limits, goods: bool) -> str:
     return f"जी, {', और '.join(parts)}?"
 
 
+def _details_in_english(terms: Terms, limits: Limits, goods: bool) -> str:
+    asks = questions(terms, limits.needs, goods)
+    parts = []
+    if "gst" in asks and "delivery" in asks and terms.delivery != "extra":
+        parts.append("are GST and delivery included in that")
+    else:
+        if "gst" in asks:
+            parts.append("is GST included in that")
+        if "delivery" in asks:
+            extra = terms.delivery == "extra"
+            parts.append("how much is the delivery" if extra else "is delivery included")
+    parts += [
+        words
+        for topic, words in (
+            ("bill", "do you give a GST bill"),
+            ("warranty", "how long is the warranty"),
+            ("brand", "which brand is it"),
+        )
+        if topic in asks
+    ]
+    joined = ", ".join(parts[:-1]) + ", and " + parts[-1] if len(parts) > 1 else parts[0]
+    return f"All right, {joined}?"
+
+
 def _talk_so_far(
     db: sqlite3.Connection, conversation: sqlite3.Row, offer: Offer
 ) -> tuple[Talk, bool]:
@@ -1013,8 +1037,7 @@ def record_offer(
             )
         elif move is Move.ASK_DETAILS:
             hindi = _details_in_hindi(terms, limits, job is BUY)
-            asks = " and ".join(questions(terms, limits.needs, job is BUY).values())
-            english = f"All right. Could you tell me {asks}?"
+            english = _details_in_english(terms, limits, job is BUY)
         say = _wording(move, limits, offer, task["item"], terms, job, rival)
         return DeskReply(move, say, told, hindi, english)
 
