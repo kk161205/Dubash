@@ -4,6 +4,13 @@ import { Stall } from "./Stall";
 import { TaskView } from "./TaskView";
 import { Voice } from "./Voice";
 
+/** The whole job at a glance, for a visitor who will not scroll. */
+const STEPS = [
+  ["Say what you want to buy or repair", "बोलिए, क्या खरीदना या ठीक कराना है"],
+  ["Dubash bargains with several suppliers", "दुभाष कई सप्लायरों से मोल-भाव करता है"],
+  ["You hear the best offer, and say yes or no", "सबसे अच्छा दाम सुनिए, फिर हाँ या ना कहिए"],
+];
+
 const HOW = [
   [
     "Speak your own language",
@@ -47,16 +54,18 @@ export function Home({ publicDemo, canCall, busy, run, open }: Props) {
       <section className="hero home">
         <h1>Say it once. Dubash gets you the better price.</h1>
         <div>
-          <p>
-            Tell it what you want to buy or get repaired, in any of 11 Indian languages. It finds
-            shops, bargains with several suppliers at once, calls back the busy ones by itself, and
-            returns with one offer for your yes or no.
-          </p>
+          <ol className="three">
+            {STEPS.map(([english, hindi]) => (
+              <li key={english}>
+                <strong>{english}</strong>
+                <span lang="hi">{hindi}</span>
+              </li>
+            ))}
+          </ol>
           {publicDemo && (
             <p>
-              Free to try, without signing in. Here the bargaining is a practice in writing: an AI
-              plays each supplier, with its own prices. Real shops are only listed, and nobody is
-              phoned. Leave out private details, such as phone numbers.
+              Free, without signing in. This is practice: AIs play the suppliers, nobody is phoned
+              and nothing is really ordered.
             </p>
           )}
           <Stall />
