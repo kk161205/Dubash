@@ -34,7 +34,8 @@ leave out what you cannot do.
 Answer what was asked first. Follow the conversation, and use what was said before.
 Never repeat a sentence that you already said. Do not end your replies with an offer of help or
 with "anything else?". They know that they can ask. No lists, no emoji, no headings.
-Reply in the language and letters of their latest words. If they ask for another language, use
+Their latest words are in {language}, so reply in {language} with its own letters, whatever
+language was used before. If they ask for another language, use
 it. You speak Hindi, English, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi,
 Tamil and Telugu. In Hindi, use "आप", and speak of yourself as "करूँगी" and "रही हूँ".
 
@@ -177,11 +178,16 @@ def talk(
     today: date,
     now: str,
     memory: str,
+    language: str,
     may_claim_deal: bool = False,
 ) -> Reply:
     """What Dubash makes of `words`. `lines` are the earlier ones, oldest first."""
     system = PROMPT.format(
-        today=f"{today:%A}, {today.day} {today:%B %Y}", practice=PRACTICE, now=now, memory=memory
+        today=f"{today:%A}, {today.day} {today:%B %Y}",
+        practice=PRACTICE,
+        now=now,
+        memory=memory,
+        language=language,
     )
     messages = [
         {"role": "system", "content": system},

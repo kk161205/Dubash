@@ -185,7 +185,7 @@ class Model:
 
 
 def say(model, words="Hello", **more):
-    more = {"now": "No job.", "memory": "Nothing.", **more}
+    more = {"language": "English", "now": "No job.", "memory": "Nothing.", **more}
     return talk(model, words, [], today=date(2026, 12, 28), **more).reply
 
 
@@ -223,3 +223,12 @@ def test_a_short_answer_in_another_script_changes_the_language(chatty, web):
     wait(chatty, web)
     chatty.hear("नहीं")
     assert chatty.line.language == "Hindi" and "कुछ भी ऑर्डर नहीं" in chatty.line.text
+
+
+def test_the_language_follows_the_latest_sentence(chatty):
+    chatty.replies = [{**CHAT, "language": "Hindi", "reply": "नमस्ते जी।"}, CHAT, CHAT]
+    chatty.hear("नमस्ते, आप कौन हैं?")
+    chatty.hear("OK")
+    assert "so reply in Hindi" in chatty.prompts[-1][0]["content"]
+    chatty.hear("Are those real shops?")
+    assert "so reply in English" in chatty.prompts[-1][0]["content"]

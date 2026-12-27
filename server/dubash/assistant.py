@@ -46,6 +46,7 @@ USUAL_DAYS = 7
 # real visitor waited minutes for one busy supplier and left without any result.
 WAIT_FOR_CALL = timedelta(minutes=1)
 MOST_WORDS = 2000
+WORD = re.compile(r"[A-Za-z][A-Za-z']+")
 # What is kept about a person for the next time.
 MOST_LINES = 200
 MOST_LIKES = 12
@@ -174,9 +175,11 @@ class Assistant:
             if name := MY_NAME.search(words):
                 self.remember(name=(name[1] or name[2]).strip(".,।"))
             language = language_of_request(words, self._language)
-            if re.search(r"[\u0900-\u0d7f]{2}", words):
+            if re.search(r"[\u0900-\u0d7f]{2}", words) or len(WORD.findall(words)) > 2:
                 # Also a short "नहीं" shows the language. A short "OK" does not.
                 self.remember(language=language)
+            else:
+                language = self.about().get("language", language)
             self._write_down("you", words, language)
             if self.state == "deciding":
                 self._decide(words)
@@ -204,6 +207,7 @@ class Assistant:
 
     def _talk(self, words: str) -> Reply | None:
         """What the model makes of the words, or None if it cannot help now."""
+        language = self.about().get("language") or language_of_request(words, "Hindi")
         try:
             self.count("chat")
             reply = talk(
@@ -219,6 +223,7 @@ class Assistant:
                 today=india_today(),
                 now=self._situation(),
                 memory=self._memory_in_words(),
+                language=language,
                 may_claim_deal=self.state == "done",
             )
         except (NotUnderstood, SpendingRefused):
