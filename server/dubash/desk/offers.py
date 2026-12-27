@@ -96,7 +96,12 @@ FOR_ONE = re.compile(
 )
 
 # "One chair is 720" gives a price. "I have only one" gives a quantity.
-ONLY_ONE = re.compile(r"\b(?:only|just|sirf|bas)\b|सिर्फ़|सिर्फ|केवल|बस", re.IGNORECASE)
+ONLY_ONE = re.compile(
+    r"(?:\b(?:only|just|sirf|bas)\b|सिर्फ़|सिर्फ|केवल|बस)\s+(?:have\s+)?(?:1|one|ek|एक)(?![\w\u0900-\u0963])"
+    r"(?!\s*(?:pieces?|pcs?|पीस)?\s*(?:for|ka|ke|ki|का|के|की|at)(?![\w\u0900-\u0963]))"
+    r"|(?<![\w\u0900-\u0963])(?:1|one|ek|एक)\s+(?:hi\b|left|ही|बच|पड़)",
+    re.IGNORECASE,
+)
 
 # A count under 100 that is not in digits, such as "only thirty five" or "पैंतीस हैं".
 COUNT_IN_WORDS = re.compile(
@@ -237,7 +242,11 @@ def best_offers(db: sqlite3.Connection, task_id: str) -> list[dict[str, Any]]:
     def rank(offer: dict[str, Any]) -> tuple[Any, ...]:
         terms: Terms = offer["terms"]
         near = offer["all_in_paise"] <= lowest * NEARLY_THE_SAME
-        more = (-(terms.warranty_months or 0), not terms.bill) if near else (0, False)
+        more = (
+            (len(terms.drawbacks()), -(terms.warranty_months or 0), not terms.bill)
+            if near
+            else (0, 0, False)
+        )
         # A cost that is still open may grow, so a known one comes first.
         open_cost = terms != Terms() and not terms.cost_is_known
         return (
@@ -333,6 +342,17 @@ def rivals_told(offered: list[int], dubash: list[str]) -> list[int]:
     return [price for price in dict.fromkeys(offered) if price in spoken]
 
 
+def _can_do_all(words: str, quantity: int) -> bool:
+    """ "25 pieces का order ठीक है", also if the agent did not send the 25."""
+    return quantity > 1 and any(
+        quantity in numbers_said(clause)
+        and not clause.endswith("?")
+        and not SAID_NO.search(clause)
+        and not NOT_SURE.search(clause)
+        for clause in CLAUSES.findall(words)
+    )
+
+
 def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offer:
     """Check the agent's claims against the supplier's own words."""
     if words is None:
@@ -341,9 +361,11 @@ def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offe
     said, refused = _amounts(words)
     if heard.quantity is not None and heard.quantity < limits.quantity:
         counted = heard.quantity in numbers_said(words) or COUNT_IN_WORDS.search(words)
-        if not counted or (heard.quantity == 1 and said and not ONLY_ONE.search(words)):
+        if not counted or (heard.quantity == 1 and not ONLY_ONE.search(words)):
             # The agent took "720 for one", or a price alone, as an offer of that many pieces.
             heard = replace(heard, quantity=None)
+    if heard.quantity is None and _can_do_all(words, limits.quantity):
+        heard = replace(heard, quantity=limits.quantity)
     price, day = heard.price_paise, heard.delivery_date
     if (
         day == limits.needed_by

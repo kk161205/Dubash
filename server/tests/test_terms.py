@@ -173,3 +173,45 @@ def test_needs_in_words():
         "a GST bill",
         "a warranty of 12 months",
     ]
+
+
+def test_a_drawback_of_the_best_price_is_said_with_the_close_offer(
+    db, task, new_talk, confirmed_offer
+):
+    """From a live job: the cheapest had no bill, no warranty and a local brand, and nobody said."""
+    offer = lambda *what, **terms: make_offer(db, new_talk, confirmed_offer, *what, **terms)  # noqa: E731
+    offer("Verma", 600, **SETTLED, bill=False, warranty_months=0, brand="local")
+    offer("City", 640, **SETTLED)
+    facts = gather_facts(db, task)
+    english, hindi = write_report(facts, "English"), write_report(facts, "Hindi")
+    assert "no GST bill, no warranty and a local brand" in english
+    assert "City comes to ₹640 each with GST and delivery, only ₹40 more each" in english
+    assert "not better" not in english
+    assert "जीएसटी बिल नहीं, वारंटी नहीं, लोकल ब्रांड" in hindi and "City सिर्फ़ ₹40 ज़्यादा" in hindi
+
+
+def test_at_nearly_the_same_price_the_one_with_fewer_drawbacks_wins(
+    db, task, new_talk, confirmed_offer
+):
+    offer = lambda *what, **terms: make_offer(db, new_talk, confirmed_offer, *what, **terms)  # noqa: E731
+    offer("Verma", 640, **SETTLED, bill=False, warranty_months=0)
+    offer("City", 641, **SETTLED)
+    assert gather_facts(db, task)["best offer"]["name"] == "City"
+
+
+def test_the_price_of_one_piece_is_not_how_many_they_have(db, new_talk, say_offer):
+    """From a live job: "Gupta has only 1" was said about a shop that could do the whole order."""
+    talk = new_talk("Gupta")
+    sent = {"final": False, "confirmed": False, "delivery_date": ""}
+
+    def quantity():
+        query = "SELECT quantity FROM offers WHERE conversation_id = ? AND valid = 1"
+        return db.execute(query, (talk,)).fetchone()["quantity"]
+
+    for words in ("बस एक piece का ₹235 लगेगा जी", "एक piece का 235", "हाँ जी, एक पीस का यही है"):
+        say_offer(talk, 235, quantity=1, original_words=words, **sent)
+        assert quantity() is None
+    say_offer(talk, 235, quantity=0, original_words="50 pieces का order ठीक है", **sent)
+    assert quantity() == 50
+    say_offer(talk, 235, quantity=1, original_words="अरे, सिर्फ़ एक ही बचा है", **sent)
+    assert quantity() == 1

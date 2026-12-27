@@ -290,6 +290,33 @@ def only_when_quoting(conversation: sqlite3.Row) -> None:
         raise HTTPException(409, "This tool is not available in this conversation.")
 
 
+HOLD_HINDI = (
+    "बहुत धन्यवाद जी। मैं {buyer} को बताकर आपसे फिर बात करूँगी। नमस्ते।",
+    "ठीक है जी, मैं यही {buyer} को बता देती हूँ और फिर आपसे बात करूँगी। धन्यवाद, नमस्ते।",
+    "जी, समझ गई। {buyer} से पूछकर मैं आपको बताऊँगी। आपके समय के लिए धन्यवाद, नमस्ते।",
+)
+DECIDES_HINDI = (
+    "आपके समय के लिए धन्यवाद। मैं {buyer} को बता दूँगी, फ़ैसला उनका रहेगा। नमस्ते।",
+    "ठीक है जी, मैं {buyer} को आपका दाम बता दूँगी, आगे वे तय करेंगे। धन्यवाद, नमस्ते।",
+    "जी, समझ गई। मैं यह {buyer} तक पहुँचा दूँगी, फ़ैसला वही करेंगे। धन्यवाद, नमस्ते।",
+)
+HOLD_ENGLISH = (
+    "Thank you so much. I will tell {buyer} and come back to you. Goodbye.",
+    "All right, I will pass this on to {buyer} and get back to you. Thank you, goodbye.",
+    "Got it. Let me check with {buyer} and come back to you. Thanks for your time, goodbye.",
+)
+DECIDES_ENGLISH = (
+    "Thank you for your time. I will tell {buyer}, who will decide. Goodbye.",
+    "All right, I will pass your price on to {buyer}, who will decide. Thank you, goodbye.",
+    "Got it. I will tell {buyer} what you said, and the decision is theirs. Thanks, goodbye.",
+)
+
+
+def pick(lines: tuple[str, ...], words: str) -> str:
+    """One of the lines. The same words always get the same line, so tests can be repeated."""
+    return lines[sum(map(ord, words)) % len(lines)]
+
+
 def ready_line(answer: DeskReply, words: str, name: str) -> str | None:
     """The whole next sentence, for the moves that sound the same in every talk."""
     language, move = language_of(words), answer.move
@@ -298,16 +325,16 @@ def ready_line(answer: DeskReply, words: str, name: str) -> str | None:
     if language == "Hindi":
         buyer = "अपने ग्राहक" if name == NOBODY else f"{name} जी"
         if move is Move.HOLD:
-            return f"बहुत धन्यवाद जी। मैं {buyer} को बताकर आपसे फिर बात करूँगी। नमस्ते।"
+            return pick(HOLD_HINDI, words).format(buyer=buyer)
         if move is Move.DECLINE and "will decide" in answer.say:
-            return f"आपके समय के लिए धन्यवाद। मैं {buyer} को बता दूँगी, फ़ैसला उनका रहेगा। नमस्ते।"
+            return pick(DECIDES_HINDI, words).format(buyer=buyer)
         return answer.hindi or HINDI_LINES.get(move)
     buyer = "my customer" if name == NOBODY else name
     if move is Move.HOLD:
-        return f"Thank you so much. I will tell {buyer} and come back to you. Goodbye."
+        return pick(HOLD_ENGLISH, words).format(buyer=buyer)
     if move is Move.DECLINE:
         if "will decide" in answer.say:
-            return f"Thank you for your time. I will tell {buyer}, who will decide. Goodbye."
+            return pick(DECIDES_ENGLISH, words).format(buyer=buyer)
         return "Thank you for your time. It will not work out this time. Goodbye."
     return answer.english
 

@@ -47,6 +47,15 @@ PROBLEMS = {
 }
 
 
+DRAWBACKS = {
+    "no_bill": ("no GST bill", "जीएसटी बिल नहीं"),
+    "no_warranty": ("no warranty", "वारंटी नहीं"),
+    "no_delivery": ("no delivery", "डिलीवरी नहीं"),
+    "local_brand": ("a local brand", "लोकल ब्रांड"),
+}
+LOCAL = re.compile(r"\blocal|\bno brand|\bunbranded|लोकल", re.IGNORECASE)
+
+
 @dataclass(frozen=True)
 class Needs:
     """What the user will not do without."""
@@ -105,6 +114,16 @@ class Terms:
     def cost_is_known(self) -> bool:
         answered = self.gst is not None and self.delivery is not None
         return answered and not self.delivery_cost_is_open
+
+    def drawbacks(self) -> list[str]:
+        """What they said that a buyer would want to know, as keys of DRAWBACKS."""
+        found = {
+            "no_bill": self.bill is False,
+            "no_warranty": self.warranty_months == 0,
+            "no_delivery": self.delivery == "none",
+            "local_brand": bool(self.brand and LOCAL.search(self.brand)),
+        }
+        return [name for name, true in found.items() if true]
 
     def problems(self, needs: Needs) -> list[str]:
         """The needs that are not met, as keys of PROBLEMS. No answer counts as not met."""

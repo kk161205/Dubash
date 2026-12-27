@@ -12,7 +12,7 @@ from ..clock import spoken_time
 from ..desk.follow_ups import next_call
 from ..desk.jobs import JOBS
 from ..desk.offers import best_offers, confirmed_offers
-from ..desk.terms import PROBLEMS, cost_in_words
+from ..desk.terms import DRAWBACKS, PROBLEMS, cost_in_words
 from ..money import with_commas
 
 WRITTEN_BY_CODE = ("Hindi", "English")
@@ -58,6 +58,52 @@ def _why(best: dict[str, Any], others: list[dict[str, Any]], names: dict[str, st
         "problems": one["problems"],
         "in the end": f"₹{with_commas(one['all_in_paise'])}",
     }
+
+
+# Up to this much more is worth a word, if the best price has a drawback.
+CLOSE = 1.10
+
+
+def _instead(good: list[dict[str, Any]], names: dict[str, str]) -> dict[str, Any] | None:
+    """The next offer that costs a little more and has fewer drawbacks than the best one."""
+    best = good[0]
+    for one in good[1:]:
+        fewer = len(one["terms"].drawbacks()) < len(best["terms"].drawbacks())
+        if fewer and one["all_in_paise"] <= best["all_in_paise"] * CLOSE:
+            return {
+                "name": names[one["contact_id"]],
+                "in the end": f"₹{with_commas(one['all_in_paise'])}",
+                "more": one["all_in_paise"] - best["all_in_paise"],
+                "terms": one["terms"],
+            }
+    return None
+
+
+def _drawbacks(facts: dict[str, Any], hindi: bool) -> str:
+    """A low price with something missing is only good news if the user knows it."""
+    best, other = facts["best offer"], facts.get("instead")
+    listed = [DRAWBACKS[name][hindi] for name in best["terms"].drawbacks()] if best else []
+    if not listed:
+        return ""
+    many = len(listed) > 1
+    if hindi:
+        said = f"ध्यान दीजिए: {', '.join(listed)}।"
+    else:
+        start = ", ".join(listed[:-1]) + " and " if many else ""
+        said = f"But that means {start}{listed[-1]}."
+    if not other:
+        return said
+    job = facts.get("job") == "repair"
+    cost = "" if job else cost_in_words(other["terms"], "Hindi" if hindi else "English")
+    more = f"₹{with_commas(other['more'])}"
+    if hindi:
+        gap = f"सिर्फ़ {more} ज़्यादा, " if other["more"] > 0 else ""
+        cost = f", {cost}" if cost else ""
+        return f"{said} {other['name']} {gap}{other['in the end']} में देते हैं{cost}।"
+    gap = f", only {more} more{'' if job else ' each'}" if other["more"] > 0 else ""
+    price = f"{other['in the end']}{'' if job else ' each'}{f' {cost}' if cost else ''}"
+    none = "" if other["terms"].drawbacks() else ", and said none of that"
+    return f"{said} {other['name']} comes to {price}{gap}{none}."
 
 
 def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
@@ -142,6 +188,7 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
         if best["all_in_paise"] != best["price_paise"]:
             facts["best offer"]["in the end"] = f"₹{with_commas(best['all_in_paise'])}"
         facts["passed over"] = _why(best, list(confirmed.values()), names)
+        facts["instead"] = _instead(good, names)
         same = [
             names[row["contact_id"]]
             for row in good[1:]
@@ -235,12 +282,14 @@ def _others(facts: dict[str, Any], language: str) -> str:
             )
         else:
             lines.append(f"{name} से कोई दाम नहीं मिला।" if hindi else f"{name} gave no price.")
-    return " ".join(lines)
+    return " ".join(filter(None, lines))
 
 
 def _passed_over(facts: dict[str, Any], others: int, hindi: bool) -> str:
     """Why the best offer is the best, although another one may sound cheaper."""
     over = facts.get("passed over")
+    if not over and facts.get("instead"):
+        return ""
     if not over:
         if hindi:
             return "बाकी दाम इससे बेहतर नहीं हैं।" if others > 1 else "दूसरा दाम इससे बेहतर नहीं है।"
@@ -329,4 +378,5 @@ def _first_and_last(facts: dict[str, Any], language: str) -> tuple[str, str]:
 def write_report(facts: dict[str, Any], language: str) -> str:
     """In short sentences, because it is also read aloud."""
     first, last = _first_and_last(facts, language)
-    return " ".join(filter(None, (first, _others(facts, language), last)))
+    drawbacks = _drawbacks(facts, language == "Hindi")
+    return " ".join(filter(None, (first, drawbacks, _others(facts, language), last)))
