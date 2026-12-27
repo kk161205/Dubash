@@ -86,6 +86,19 @@ QUESTIONS = {
 }
 
 
+def _words(card: TaskCard) -> set[str]:
+    return set((card.item or "").lower().split()) - {"the", "a", "an", "of", "repair", "new"}
+
+
+def _same(old: TaskCard, card: TaskCard) -> bool:
+    """The model may add a word to the item, which changes nothing."""
+    before, after = _words(old), _words(card)
+    return (before <= after or after <= before) and all(
+        getattr(old, name) == getattr(card, name)
+        for name in ("quantity", "needed_by", "max_price_rupees")
+    )
+
+
 def job_in_words(job: dict[str, Any], only_request: bool = False) -> str:
     each = "for the whole job" if job["job"] == "repair" else "for one"
     parts = [f"{job['quantity']} x {job['item']}"]
@@ -243,7 +256,7 @@ class Assistant:
         if answer is None or (answer is False and len(words.split()) > PLAIN_NO_WORDS):
             # The model may answer, or take a no for a no. Only code can take a yes.
             reply = self._talk(words)
-            if reply and reply.kind != "talk" and self._change(words):
+            if reply and reply.kind != "talk" and self._change(words, reply):
                 return
             if reply and reply.decision == "no":
                 answer = False
@@ -277,7 +290,9 @@ class Assistant:
             # There is an offer already, and only a call back is still to come.
             self._tell_result()
         elif reply := self._talk(words):
-            changed = reply.kind != "talk" and self.state == "working" and self._change(words)
+            changed = (
+                reply.kind != "talk" and self.state == "working" and self._change(words, reply)
+            )
             if not changed:
                 self._reply(reply)
         else:
@@ -300,35 +315,46 @@ class Assistant:
     def _forget_request(self) -> None:
         self.state, self.task, self._offer = "idle", None, None
         self._said, self._asked, self._shops, self._again = [], 0, None, False
-        self._lacking = []
+        self._lacking, self._card = [], None
 
     # A new request
 
-    def _change(self, words: str) -> bool:
+    def _new_job(self, words: str, reply: Reply | None) -> TaskCard | None:
+        """The plan for these words alone, if they ask for something else than the open job."""
+        if not (reply and reply.kind == "job" and self._card and self._card.item):
+            return None
+        self.count("plan")
+        try:
+            card = make_plan(self.llm, f"User: {words}", india_today())
+        except (PlanFailed, SpendingRefused):
+            return None
+        if not card.item or (card.job == self._card.job and _words(card) & _words(self._card)):
+            return None
+        return card
+
+    def _change(self, words: str, reply: Reply) -> bool:
         """Starts the job again with another limit, number, day or kind of thing."""
         old = self._card
         if not old:
             return False
+        if card := self._new_job(words, reply):
+            if self.state == "working":
+                self._say(
+                    "Let us finish this one first. Then I will do the next.",
+                    "पहले यह काम पूरा कर लेते हैं। फिर अगला करूँगी।",
+                )
+            else:
+                self._keep_job("they said no to the offer")
+                self._cancel()
+                self._said.append(f"User: {words}")
+                self._go_on(card, reply)
+            return True
         self.count("plan")
         try:
             card = make_plan(self.llm, "\n".join([*self._said, f"User: {words}"]), india_today())
         except (PlanFailed, SpendingRefused):
             return False
-        before, after = (
-            set((old.item or "").lower().split()),
-            set((card.item or "").lower().split()),
-        )
-        if not before & after:
-            self._say(
-                "Let us finish this one first. Then I will do the next.",
-                "पहले यह काम पूरा कर लेते हैं। फिर अगला करूँगी।",
-            )
-            return True
-        same_thing = before <= after or after <= before
-        if same_thing and all(
-            getattr(old, name) == getattr(card, name)
-            for name in ("quantity", "needed_by", "max_price_rupees")
-        ):
+        if _same(old, card):
             return False
         card.place = card.place or old.place
         if self._missing(card):
@@ -357,6 +383,11 @@ class Assistant:
             self._forget_request()
             self._say("All right, I will leave it.", "ठीक है, रहने देते हैं।")
             return
+        if card := None if self._again else self._new_job(words, reply):
+            self._forget_request()
+            self._said.append(f"User: {words}")
+            self._go_on(card, reply)
+            return
         self.count("plan")
         self._said.append(f"User: {words}")
         try:
@@ -365,6 +396,18 @@ class Assistant:
             self._said.pop()
             self._say(str(problem), "मैं समझ नहीं पाई। कृपया फिर से कहिए।")
             return
+        if self.task and self._card and not self._again and _same(self._card, card):
+            # Nobody could do it on these terms, so asking them all again helps nobody.
+            self._said.pop()
+            self._say(
+                "Nobody could do it for that price. What is the most that you would pay now?",
+                "इस दाम पर कोई तैयार नहीं हुआ। अब आप ज़्यादा से ज़्यादा कितना देंगे?",
+            )
+            return
+        self._go_on(card, reply)
+
+    def _go_on(self, card: TaskCard, reply: Reply | None) -> None:
+        """Asks for what is missing, or starts."""
         if len(self._said) == 1:
             self.remember(language=card.user_language)
         elif self._again and reply:
@@ -375,6 +418,7 @@ class Assistant:
         else:
             card.place = about.get("place")
         missing = self._missing(card)
+        self._card = card
         if reply and (missing == ["item"] or (missing and missing == self._lacking)):
             # Asking the same thing again in the same words sounds like a machine.
             self._said.append(f"Dubash asked: {reply.reply}")

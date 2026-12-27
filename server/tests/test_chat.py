@@ -117,6 +117,33 @@ def test_a_job_restarts_only_if_something_changed(chatty, web):
     wait(chatty, web)
 
 
+def test_a_new_request_after_a_failed_one_starts_clean(chatty, web):
+    """From a live try: chairs asked for after a phone were mixed with the phone."""
+    web.llm.price = 720
+    chatty.plans = [{**WHOLE, "item": "iPhone"}]
+    chatty.hear("an iPhone, 700")
+    wait(chatty, web)
+    assert chatty.state == "asking" and "No offer" in chatty.line.text
+    asked = chatty.task
+    chatty.replies = [{**JOB, "kind": "job"}]
+    chatty.hear("Yes, go ahead")
+    assert chatty.task == asked and "Nobody could do it" in chatty.line.text
+    chatty.plans = [WHOLE]
+    chatty.hear("Then I need 50 chairs, 700")
+    assert chatty.task != asked and "iPhone" not in "".join(chatty._said)
+    wait(chatty, web)
+
+
+def test_a_new_request_leaves_the_offer(chatty, web):
+    chatty.hear("chairs")
+    wait(chatty, web)
+    chatty.plans = [{**WHOLE, "job": "repair", "item": "the repair of a tap"}]
+    chatty.hear("My tap is leaking, get it repaired")
+    assert chatty.state == "working" and chatty._said[0].startswith("User: My tap")
+    assert chatty.memory()["jobs"][-1]["ended"] == "they said no to the offer"
+    wait(chatty, web)
+
+
 def test_the_same_question_is_not_asked_twice(chatty):
     chatty.plans = [{**WHOLE, "max_price_rupees": None}]
     chatty.replies = [JOB, {**JOB, "kind": "details", "reply": "They are AIs. Your limit?"}]
