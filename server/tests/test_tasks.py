@@ -429,6 +429,22 @@ def test_a_voice_follow_up_is_missed_while_voice_is_off(web, db):
     assert web.get(f"/api/tasks/{task}").json()["follow_ups"][0]["state"] == "missed"
 
 
+def test_every_price_of_a_supplier_is_shown_in_order(web, db):
+    task = start(web)
+    web.manager.wait(task)
+    talk = web.get(f"/api/tasks/{task}").json()["conversations"][0]
+    assert talk["prices"] == [68000]
+    # The second of these changed only the day.
+    for name, day in (("later", "2030-01-02"), ("latest", "2030-01-03")):
+        db.execute(
+            "INSERT INTO offers (id, conversation_id, price_paise, delivery_date, valid, created_at)"
+            " VALUES (?, ?, 66000, ?, 0, ?)",
+            (name, talk["id"], day, to_text(now())),
+        )
+    talk = web.get(f"/api/tasks/{task}").json()["conversations"][0]
+    assert talk["prices"] == [68000, 66000]
+
+
 def test_the_moment_a_price_was_said_can_be_heard(web, db, settings):
     task = start(web)
     web.manager.wait(task)

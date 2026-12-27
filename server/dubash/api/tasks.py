@@ -3,6 +3,7 @@
 import secrets
 import sqlite3
 from datetime import timedelta
+from itertools import groupby
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
@@ -334,6 +335,14 @@ def show_conversation(
         " FROM offers WHERE conversation_id = ? AND valid = 1",
         (row["id"],),
     ).fetchone()
+    prices = [
+        row["price_paise"]
+        for row in db.execute(
+            "SELECT price_paise FROM offers WHERE conversation_id = ? AND price_paise IS NOT NULL"
+            " ORDER BY rowid",
+            (row["id"],),
+        )
+    ]
     proof = None
     if offer and offer["confirmed"] and row["recording_path"]:
         proof = proof_of(db, row["id"], offer["price_paise"])
@@ -359,6 +368,8 @@ def show_conversation(
         "problem": manager.problems.get(row["id"]),
         "turns": said,
         "offer": dict(offer) if offer else None,
+        # An offer can change in its day alone, so a price that stays is told once.
+        "prices": [price for price, _ in groupby(prices)],
         "moves": [dict(move) for move in moves],
         "rivals_told": rivals_told(
             [move["rival_price_paise"] for move in moves if move["rival_price_paise"]],

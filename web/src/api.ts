@@ -64,6 +64,8 @@ export type Conversation = {
   problem: string | null;
   turns: Turn[];
   offer: Offer | null;
+  // Every price it gave, in order.
+  prices: number[];
   moves: { move: string; rival_price_paise: number | null }[];
   // Real offers from others that Dubash really spoke about.
   rivals_told: number[];

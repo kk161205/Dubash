@@ -1,19 +1,18 @@
-/* Blue and brick red on white, the colours of the letter D that is the face of Dubash. */
+/* Black on white, with one red for the best offer. In the dark theme it is the other way round. */
 :root {
-  color-scheme: light;
-  --page: #ffffff;
-  --blue: #2c429c;
-  --soft: #cdd5f3;
-  --pale: #e9ecf9;
-  --ink: #17173b;
-  --quiet: #55587a;
-  --line: #cdd5f3;
-  --brick: #c2412d;
-  --edge: max(5vw, 1rem, calc((100vw - 77rem) / 2));
-  --letters: "Anek Latin Variable", "Anek Devanagari Variable", "Noto Sans", "Nirmala UI", system-ui, sans-serif;
-  font: 1.0625rem/1.5 var(--letters);
+  color-scheme: light dark;
+  --page: light-dark(#ffffff, #111214);
+  --ink: light-dark(#111214, #f3f3f1);
+  --soft: light-dark(#f4f4f2, #1d1e21);
+  --line: light-dark(#dededa, #36383d);
+  --quiet: light-dark(#5e6067, #a5a7ae);
+  --red: light-dark(#cf321a, #ff6a50);
+  --stage: light-dark(#111214, #1d1e21);
+  --edge: max(5vw, 1.1rem, calc((100vw - 74rem) / 2));
+  font: 1rem/1.55 "Geist Variable", "Noto Sans Devanagari Variable", "Noto Sans", "Nirmala UI", system-ui, sans-serif;
   background: var(--page);
   color: var(--ink);
+  -webkit-font-smoothing: antialiased;
 }
 * {
   box-sizing: border-box;
@@ -39,54 +38,54 @@ p {
 }
 h1,
 h2,
-h3,
-.brand,
-.price-big {
-  font-family: var(--letters);
-  line-height: 1.06;
-  letter-spacing: -0.015em;
+h3 {
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
   text-wrap: balance;
 }
 h1 {
-  font-size: clamp(2.2rem, 5vw, 3.5rem);
-  font-weight: 700;
+  font-size: clamp(2.3rem, 5vw, 3.75rem);
+  line-height: 1.05;
 }
 h2 {
-  font-size: clamp(1.7rem, 3.4vw, 2.4rem);
-  font-weight: 700;
+  font-size: clamp(1.6rem, 2.8vw, 2.2rem);
 }
 h3 {
-  font-size: 1.25rem;
-  font-weight: 700;
+  font-size: 1.06rem;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
 }
 .quiet,
 small {
   color: var(--quiet);
-  font-size: 0.9375rem;
+  font-size: 0.9rem;
+}
+a {
+  color: inherit;
 }
 [role="alert"] {
-  color: #a80a2f;
-  font-weight: 600;
+  color: var(--red);
+  font-weight: 500;
 }
 .notice {
   padding-block: 0.8rem;
-  background: #fbe3de;
+  background: var(--soft);
 }
 
 /* Buttons and fields */
 button,
-.button,
 .file,
 input,
 select,
 textarea {
   font: inherit;
   color: inherit;
-  background: #fff;
-  border: 2px solid var(--line);
-  border-radius: 0.75rem;
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: 0.625rem;
   padding: 0.5rem 0.9rem;
-  min-height: 2.9rem;
+  min-height: 2.75rem;
 }
 input,
 select,
@@ -97,18 +96,17 @@ textarea {
   resize: vertical;
 }
 button,
-.button,
 .file {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
   cursor: pointer;
-  font-weight: 700;
+  font-weight: 500;
 }
 button:hover:enabled,
 .file:hover {
-  border-color: var(--ink);
+  background: var(--soft);
 }
 button:disabled {
   opacity: 0.5;
@@ -116,25 +114,29 @@ button:disabled {
 }
 :focus-visible,
 .file:focus-within {
-  outline: 3px solid var(--brick);
+  outline: 2px solid var(--red);
   outline-offset: 2px;
 }
 .main {
-  background: var(--brick);
-  border-color: var(--brick);
-  color: #fff;
-  padding-inline: 1.4rem;
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--page);
+  padding-inline: 1.1rem;
 }
-.button {
-  text-decoration: none;
+.main:hover:enabled {
+  background: var(--quiet);
+  border-color: var(--quiet);
 }
-.main:hover:not(:disabled) {
-  background: #96301f;
-  border-color: #96301f;
-}
+.main.recording,
 .recording {
-  background: #fbe3de;
-  border-color: var(--brick);
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--page);
+}
+.bare {
+  background: none;
+  border-color: transparent;
+  font-weight: 400;
 }
 .file {
   position: relative;
@@ -161,74 +163,125 @@ button:disabled {
 .top {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  padding-block: 0.8rem;
+  min-height: 4.25rem;
 }
-.brand {
+.brand,
+.brand:hover:enabled {
+  margin-right: auto;
   display: inline-flex;
   align-items: center;
-  gap: 0.55rem;
-  font-size: 1.75rem;
-  font-weight: 750;
-}
-.logo {
-  width: 2.5rem;
-}
-.top > span {
-  font-weight: 500;
+  gap: 0.6rem;
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 1.13rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
 .top nav {
-  margin-left: auto;
   display: flex;
-  gap: 0.5rem;
-}
-.top nav button:not(.main) {
-  border-color: transparent;
-}
-.top nav button:not(.main):hover {
-  background: var(--pale);
+  gap: 0.25rem;
 }
 
-/* First page of the step-by-step plan */
+/* First page */
 .hero {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-  gap: 1rem clamp(1.5rem, 4vw, 4rem);
-  align-items: center;
-  padding-block: clamp(1rem, 2.5vw, 2.5rem) clamp(2rem, 4vw, 3.5rem);
+  gap: 1.5rem 3.5rem;
+  align-items: end;
+  padding-block: clamp(1.75rem, 4vw, 3.5rem) clamp(1.75rem, 3vw, 2.75rem);
 }
-.hero:not(.home) {
-  background: var(--soft);
-}
-.hero:not(.home) h1 {
-  grid-column: 1 / -1;
-}
-.hero > div:not(.scene) {
+.hero > div {
   display: grid;
   gap: 1.1rem;
+  justify-items: start;
+  font-size: 1.06rem;
 }
-.hero > div > p {
-  max-width: 36rem;
-  font-size: 1.1875rem;
+.stage {
+  background: var(--stage);
+  padding-top: clamp(1rem, 3vw, 2.5rem);
 }
-.hero > .mascot {
-  max-width: 24rem;
+.screen {
+  max-width: 54rem;
   margin-inline: auto;
+  padding: 0.6rem clamp(1rem, 3vw, 2.5rem) 1.5rem;
+  background: var(--page);
+  border-radius: 0.875rem 0.875rem 0 0;
+  display: grid;
+  gap: 1rem;
+}
+.screen > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.screen > header button {
+  flex: none;
+}
+.result {
+  display: grid;
+  gap: 1rem;
+}
+.result[data-shown="false"] {
+  visibility: hidden;
+}
+.part {
+  padding-block: clamp(2.5rem, 4.5vw, 4rem);
+}
+.steps {
+  list-style: none;
+  margin: 1.75rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1.5rem;
+}
+.steps li {
+  border-top: 2px solid var(--ink);
+  padding-top: 0.8rem;
+  display: grid;
+  gap: 0.35rem;
+  align-content: start;
+}
+.install {
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1.75rem 4rem;
+}
+.install > div {
+  display: grid;
+  gap: 0.9rem;
+  align-content: start;
+}
+.install ol {
+  margin: 0;
+  padding-left: 1.5rem;
+  display: grid;
+  gap: 1rem;
+}
+.install li::marker {
+  color: var(--quiet);
+  font-weight: 600;
+}
+
+/* Step-by-step plan */
+.planner {
+  grid-template-columns: minmax(0, 52rem);
+}
+.planner > div {
+  justify-items: stretch;
 }
 .ask {
   display: grid;
   gap: 0.8rem;
-  background: #fff;
-  border-radius: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.875rem;
   padding: clamp(1rem, 2vw, 1.5rem);
 }
 .ask > label {
-  font-weight: 700;
-  font-size: 1.1875rem;
-}
-.ask textarea {
-  font-size: 1.1875rem;
-  border-color: var(--ink);
+  font-weight: 600;
 }
 .examples {
   gap: 0.4rem;
@@ -236,33 +289,31 @@ button:disabled {
 .examples button {
   min-height: 2.4rem;
   padding: 0.2rem 0.75rem;
-  background: var(--pale);
-  border-color: transparent;
-  font-weight: 600;
 }
-.how {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1.75rem clamp(1.25rem, 3vw, 2.5rem);
-  padding-block: clamp(2rem, 4vw, 3.5rem);
-}
-.how h3 {
-  margin-bottom: 0.3rem;
-}
+
 footer {
-  background: var(--ink);
-  color: #e3e8fb;
-  padding-block: 1.1rem;
-  font-size: 0.9375rem;
+  border-top: 1px solid var(--line);
+  color: var(--quiet);
+  padding-block: 1rem;
+  font-size: 0.9rem;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem 2rem;
+  align-items: center;
+  gap: 0.25rem 1.75rem;
 }
 main > footer {
   margin-top: auto;
 }
-footer a {
-  color: inherit;
+footer span:first-child {
+  margin-right: auto;
+}
+footer button {
+  background: none !important;
+  border: 0;
+  padding: 0;
+  font-weight: 400;
+  text-align: left;
+  text-decoration: underline;
 }
 
 /* Checking the plan */
@@ -280,7 +331,7 @@ footer a {
 .fields label {
   display: grid;
   gap: 0.25rem;
-  font-weight: 700;
+  font-weight: 600;
 }
 .fields input,
 .fields select,
@@ -305,7 +356,7 @@ footer a {
   list-style: none;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.6rem 1.25rem;
+  gap: 0.6rem 0.875rem;
 }
 .suppliers li {
   display: grid;
@@ -315,8 +366,8 @@ footer a {
 
 /* Real suppliers from the web */
 .real {
-  background: var(--pale);
-  border-radius: 1.25rem;
+  background: var(--soft);
+  border-radius: 0.875rem;
   padding: 1.1rem 1.25rem 1.25rem;
   display: grid;
   gap: 0.75rem;
@@ -338,10 +389,10 @@ footer a {
   list-style: none;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.6rem 1.25rem;
+  gap: 0.6rem 0.875rem;
 }
 .found li {
-  background: #fff;
+  background: var(--page);
   border-radius: 0.8rem;
   padding: 0.7rem 0.9rem;
   display: grid;
@@ -396,12 +447,12 @@ footer a {
   padding-block: 1.75rem 3rem;
 }
 .agreed {
-  font-size: 1.25rem;
+  font-size: 0.875rem;
 }
 .agreed strong,
 .price-big {
   font-size: clamp(2.6rem, 6vw, 4rem);
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .report {
@@ -427,28 +478,35 @@ footer a {
   align-items: center;
   gap: 0.5rem 1.5rem;
   padding: 0.8rem 1.25rem;
-  border: 2px solid var(--line);
-  border-radius: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.875rem;
 }
 .offers li > strong {
-  font: 700 1.6rem/1 var(--letters);
+  font-weight: 600;
+  font-size: 1.6rem;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 .offers .best {
   background: var(--ink);
   border-color: var(--ink);
-  color: #fff;
-  padding-block: 1.25rem;
+  color: var(--page);
+  padding-block: 0.875rem;
 }
 .offers .best > strong {
   font-size: clamp(2.6rem, 6vw, 4rem);
   color: var(--soft);
 }
+.offers .best .main {
+  background: var(--page);
+  border-color: var(--page);
+  color: var(--ink);
+}
 .offers .best small {
-  color: #cdd5f3;
+  color: var(--soft);
 }
 .offers span {
-  font-weight: 700;
+  font-weight: 600;
   font-size: 1.1875rem;
 }
 .offers small {
@@ -459,11 +517,11 @@ footer a {
 .talks {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
-  gap: 1.25rem;
+  gap: 0.875rem;
 }
 .talk {
-  border: 2px solid var(--line);
-  border-radius: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.875rem;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -472,7 +530,7 @@ footer a {
   margin: 0.75rem 1rem;
 }
 .talk.live {
-  border-color: var(--brick);
+  border-color: var(--red);
 }
 .talk header {
   display: grid;
@@ -481,18 +539,22 @@ footer a {
   gap: 0 1rem;
   padding: 0.8rem 1rem;
   min-height: 4.6rem;
-  background: var(--pale);
+  background: var(--soft);
 }
 .talk header strong {
   grid-column: 2;
   grid-row: 1 / span 2;
-  font: 700 1.75rem/1 var(--letters);
+  font-weight: 600;
+  font-size: 1.75rem;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
 .talk header small {
   display: block;
-  font: 400 0.875rem/1.3 var(--letters);
+  font-weight: 400;
+  font-size: 0.875rem;
+  line-height: 1.3;
 }
 .live .quiet::before {
   content: "";
@@ -501,10 +563,10 @@ footer a {
   height: 0.6rem;
   margin-right: 0.4rem;
   border-radius: 50%;
-  background: var(--brick);
+  background: var(--red);
 }
 .rival {
-  color: var(--brick);
+  color: var(--red);
   font-weight: 600;
   font-size: 0.9375rem;
 }
@@ -521,17 +583,17 @@ footer a {
   max-width: 86%;
   margin-bottom: 0.5rem;
   padding: 0.5rem 0.85rem;
-  border-radius: 1.1rem;
+  border-radius: 0.875rem;
 }
 .words .supplier {
   justify-self: start;
-  background: var(--pale);
+  background: var(--soft);
   border-bottom-left-radius: 0.25rem;
 }
 .words .dubash {
   justify-self: end;
   background: var(--ink);
-  color: #fff;
+  color: var(--page);
   border-bottom-right-radius: 0.25rem;
 }
 .words .switch {
@@ -539,7 +601,7 @@ footer a {
   padding: 0.1rem 0.8rem;
   background: var(--soft);
   font-size: 0.875rem;
-  font-weight: 700;
+  font-weight: 600;
 }
 .game {
   max-width: 46rem;
@@ -566,16 +628,18 @@ audio {
 }
 
 @media (max-width: 56rem) {
-  .hero {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .hero:not(.home) > .mascot {
-    display: none;
-  }
-  .how,
+  .hero,
+  .install,
   .found,
   .suppliers {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .steps {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+  .steps li {
+    border-top: 1px solid var(--line);
   }
   .fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -583,6 +647,9 @@ audio {
   .report {
     grid-template-columns: minmax(0, 1fr);
     justify-items: start;
+  }
+  .top nav .bare {
+    display: none;
   }
 }
 @media (max-width: 34rem) {

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { EXAMPLES } from "./examples";
-import { Mascot } from "./Mascot";
 import {
   read,
   USER_LANGUAGES,
@@ -71,7 +70,7 @@ export function Request({ publicDemo, canSearch, canSpeak, canCall, busy, run, o
 
   return (
     <>
-      <section className="hero">
+      <section className="hero planner">
         <h1>Check each step yourself.</h1>
         <div>
           <p>
@@ -92,7 +91,7 @@ export function Request({ publicDemo, canSearch, canSpeak, canCall, busy, run, o
             />
             <div className="row examples">
               <span className="quiet">Try an example:</span>
-              {EXAMPLES.map((example) => (
+              {EXAMPLES.slice(1).map((example) => (
                 <button key={example.name} disabled={busy} onClick={() => setWords(example.words)}>
                   {example.name}
                 </button>
@@ -133,7 +132,6 @@ export function Request({ publicDemo, canSearch, canSpeak, canCall, busy, run, o
             </p>
           </div>
         </div>
-        <Mascot mood="ask" />
       </section>
 
       {plan && (

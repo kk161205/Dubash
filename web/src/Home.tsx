@@ -1,267 +1,183 @@
-import { useRef, useState } from "react";
-import { read } from "./api";
-import { Mascot, Microphone } from "./Mascot";
-import { TaskView } from "./TaskView";
-import { Voice } from "./Voice";
+import { useEffect, useState } from "react";
+import { JobCard, OfferCard } from "./Job";
+import { labelsFor } from "./labels";
+import { Icon, Mark } from "./Mark";
 
-const JOB = [
-  [
-    "You say it",
-    "आप बोलिए",
-    "“50 chairs in Indiranagar within a week, at most ₹700 each.” Speak, type, or show a photo of an old bill.",
-    "Saaras hears it. Document AI reads the bill.",
-  ],
-  [
-    "Dubash plans and looks",
-    "दुभाष ढूँढती है",
-    "It works out what, how many, where and by when. Then it searches the web for real shops near you.",
-    "Sarvam 105B plans. Tavily searches.",
-  ],
+/** What happened in our test on the website on 28 December 2026: second, supplier, state, rupees.
+ * The replay runs about seven times faster. */
+const TEST: [number, number, string, number?][] = [
+  [5, 0, "live", 720],
+  [6, 0, "live", 700],
+  [8, 0, "live", 680],
+  [41, 0, "offer"],
+  [42, 1, "live", 740],
+  [42, 2, "live", 800],
+  [44, 1, "live", 690],
+  [44, 3, "busy"],
+  [47, 2, "live", 780],
+  [48, 1, "live", 650],
+  [51, 2, "no_offer"],
+  [56, 1, "offer"],
+  [56, 3, "live"],
+  [59, 3, "live", 690],
+  [60, 3, "live", 665],
+  [62, 3, "live", 640],
+  [66, 3, "offer"],
+];
+const NAMES = ["Sharma Store", "City Traders", "Gupta Traders", "Verma Stores"];
+const FASTER = 7;
+const END = 67;
+
+const STEPS = [
+  ["You say it", "Speak, type, or show a photo of an old bill.", "Saaras, Document AI"],
+  ["Dubash looks", "It plans the job and finds real shops near you.", "Sarvam 105B, Tavily"],
   [
     "It bargains",
-    "मोल-भाव करती है",
-    "It talks to several suppliers at once, in Hindi and English, and uses one real offer to improve another.",
-    "Sarvam 105B in text here. Voice Agents for live voice.",
+    "It asks several suppliers at once, and uses one offer to improve another.",
+    "Sarvam 105B",
   ],
   [
-    "Rules check the price",
-    "नियम दाम जाँचते हैं",
-    "Ordinary code, not AI, checks each price against your limit. The Dubash that bargains never learns that limit.",
-    "The offer desk, our own code.",
+    "Rules check it",
+    "Ordinary code checks each price. The AI that bargains never learns your limit.",
+    "Our own code",
   ],
-  [
-    "You decide",
-    "फ़ैसला आपका",
-    "You hear the best offer in your own language. Nothing is agreed until you say yes to it.",
-    "Sarvam Translate writes it. Bulbul says it.",
-  ],
-];
-
-/** One supplier in our voice test of 27 December 2026, on a scale from 600 to 700 rupees. */
-const PRICES: [number, string][] = [
-  [690, "First price"],
-  [665, "Then"],
-  [640, "Last price"],
-];
-
-const PROMISES = [
-  [
-    "Your limit stays secret",
-    "The Dubash that bargains does not know it, so nobody can talk it out of it.",
-  ],
-  [
-    "Your yes comes first",
-    "You approve one exact offer. If any term changes, Dubash comes back to you.",
-  ],
-  ["You can read it all", "Every word that was said is there to check, beside the price it led to."],
+  ["You decide", "Nothing is agreed until you say yes to one exact offer.", "Bulbul, Translate"],
 ];
 
 const INSTALL = [
-  ["Download Dubash.exe", "About 28 MB, for Windows. There is nothing to unpack."],
+  ["Download Dubash.exe", "About 28 MB. There is nothing to unpack."],
   [
     "Let Windows open it",
-    "The app is not signed yet, so Windows warns you. Choose More info, then Run anyway. If Smart App Control blocks it, use this website instead.",
+    "It is not signed yet, so choose More info, then Run anyway. If Smart App Control blocks it, use this website.",
   ],
-  ["Press Ctrl + Alt + D", "Dubash waits beside the clock, and listens when you call."],
-  [
-    "Say the chore, then carry on",
-    "It works out of sight, and comes back when it needs your yes or no.",
-  ],
+  ["Press Ctrl + Alt + D", "Say the chore, then carry on with your work."],
 ];
 
-/** Goes to a part of the page. The address stays, because it names the open request. */
+/** Goes to a part of the page. The address stays, because it names the open page. */
 export function goTo(id: string) {
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   document.getElementById(id)?.scrollIntoView({ behavior: calm ? "auto" : "smooth" });
 }
 
-type Props = {
-  publicDemo: boolean;
-  canCall: boolean;
-  busy: boolean;
-  run: (work: () => Promise<void>) => void;
-  open: (page: string) => void;
-};
-
-/** The website explains Dubash, lets a visitor try it, and offers the Windows app. */
-export function Home({ publicDemo, canCall, busy, run, open }: Props) {
-  const [work, setWork] = useState("");
-  const listening = useRef(false);
-  const speak = () => {
-    goTo("speak");
-    // A second tap would stop listening, so only the first one here starts it.
-    if (!listening.current) window.dubashListen?.();
-    listening.current = true;
-    window.setTimeout(() => (listening.current = false), 2000);
-  };
+/** The website explains Dubash on one short page. The work happens on the page of the agent. */
+export function Home({ open }: { open: (page: string) => void }) {
   return (
     <>
-      <section className="hero home">
+      <section className="hero">
+        <h1>Say what you need. Dubash does the bargaining.</h1>
         <div>
-          <h1>Say what you need. Dubash does the bargaining.</h1>
           <p>
             Ask in any of 11 Indian languages. Dubash talks to several suppliers at once and brings
             you the best offer. You say yes or no.
           </p>
-          <button className="main speak" onClick={speak}>
-            <Microphone />
-            <span>
-              Tap and speak <span lang="hi">दबाइए और बोलिए</span>
-            </span>
+          <button className="main" onClick={() => open("agent")}>
+            Open Dubash <Icon name="next" />
           </button>
-          {publicDemo && (
-            <p className="note">
-              Free, without signing in. This site is for practice: AIs play the suppliers, nobody is
-              phoned and nothing is ordered.
-            </p>
-          )}
-        </div>
-        <div className="scene">
-          <div className="sides">
-            <p>
-              You need <strong>50 chairs</strong>
-            </p>
-            <p>
-              The shop asks{" "}
-              <strong>
-                <s>₹690</s> <b>₹640</b>
-              </strong>
-            </p>
-          </div>
-          <Mascot mood="talk" />
-          <button onClick={() => goTo("how")}>See one job, step by step</button>
         </div>
       </section>
+      <Replay />
 
-      <section className="job" id="how">
-        <h2>From your words to a price you can accept</h2>
-        <ol>
-          {JOB.map(([title, hindi, words, tool]) => (
+      <section className="part" id="how">
+        <h2>How it works</h2>
+        <ol className="steps">
+          {STEPS.map(([title, words, tool]) => (
             <li key={title}>
-              <h3>
-                {title} <span lang="hi">{hindi}</span>
-              </h3>
+              <h3>{title}</h3>
               <p>{words}</p>
-              <p className="tool">{tool}</p>
+              <small>{tool}</small>
             </li>
           ))}
         </ol>
       </section>
 
-      <section className="proof">
+      <section className="part install" id="app">
         <div>
-          <h2>One supplier came down from ₹690 to ₹640</h2>
+          <h2>Keep it on your computer</h2>
           <p>
-            The job was plastic chairs, for at most ₹700 each. Dubash asks again, and can say that
-            another supplier offers less, without giving a name.
+            <strong>The Windows download opens here soon.</strong> We are still trying the app with
+            a real microphone.
           </p>
-          <p className="note">
-            From our voice test on 27 December, with four suppliers played by AIs. No real shop has
-            been called yet.
-          </p>
-        </div>
-        <div className="prices">
-          {PRICES.map(([price, name]) => (
-            <div key={price} style={{ "--at": `${price - 600}%` } as React.CSSProperties}>
-              <p>
-                <strong>₹{price}</strong> {name}
-              </p>
-              <i />
-            </div>
-          ))}
-          <p className="scale">
-            <span>₹600</span>
-            <span>₹700, the limit</span>
-          </p>
-        </div>
-      </section>
-
-      <section className="how">
-        {PROMISES.map(([title, words]) => (
-          <div key={title}>
-            <h3>{title}</h3>
-            <p>{words}</p>
-          </div>
-        ))}
-      </section>
-
-      <section className="try">
-        <div>
-          <h2>Try it with a chore you have been putting off</h2>
-          <p>
-            Say what, how many, your area and your highest price. An offer takes about a minute, and
-            you can say yes or no to it.
-          </p>
-          <p>
-            The shops it finds are real, for you to look up.
-            {publicDemo && " The bargaining is practice, with suppliers played by AIs."}
-          </p>
-          <ul>
-            <li>
-              <button onClick={() => open("plan")}>Start from a photo of an old bill</button>
-            </li>
-            <li>
-              <button onClick={() => open("plan")}>Plan it yourself, step by step</button>
-            </li>
-            <li>
-              <button
-                disabled={busy}
-                onClick={() =>
-                  run(async () => open((await read<{ id: string }>("/game", {})).id))
-                }
-              >
-                Be the shopkeeper and bargain against Dubash
-              </button>
-            </li>
-          </ul>
-        </div>
-        <Voice inPage work={work} seeWork={setWork} />
-      </section>
-
-      {work && (
-        <div className="work">
-          <TaskView
-            key={work}
-            id={work}
-            busy={busy}
-            run={run}
-            canCall={canCall}
-            leave={() => setWork("")}
-          />
-        </div>
-      )}
-
-      <section className="install" id="app">
-        <div>
-          <h2>Keep Dubash on your computer</h2>
-          <ol>
-            {INSTALL.map(([title, words]) => (
-              <li key={title}>
-                <h3>{title}</h3>
-                <p>{words}</p>
-              </li>
-            ))}
-          </ol>
-          <p>
-            <strong>The download opens here soon.</strong> We are still trying the app with a real
-            microphone.
-          </p>
-          <p className="note">
-            Without a key, the app uses this website and its practice suppliers. With{" "}
+          <p className="quiet">
+            Without a key, the app uses this website. With{" "}
             <a href="https://github.com/kk161205/dubash#windows-app">your own Sarvam key</a>, it
-            runs on your computer and on your own credits. The suppliers are still AIs.
+            runs on your computer. The suppliers are AIs in both.
           </p>
         </div>
-        <div className="scene" aria-hidden="true">
-          <div className="window">
-            <p>
-              <strong>Dubash</strong> <span>Hide</span>
-            </p>
-            <Mascot mood="listen" />
-            <h3>I am listening</h3>
-          </div>
-        </div>
+        <ol>
+          {INSTALL.map(([title, words]) => (
+            <li key={title}>
+              <h3>{title}</h3>
+              <p className="quiet">{words}</p>
+            </li>
+          ))}
+        </ol>
       </section>
     </>
+  );
+}
+
+/** The agent's own screen, with a real test played again. */
+function Replay() {
+  const [second, setSecond] = useState(() =>
+    matchMedia("(prefers-reduced-motion: reduce)").matches ? END : 0,
+  );
+  const over = second >= END;
+  useEffect(() => {
+    if (over) return;
+    const timer = window.setTimeout(() => setSecond(second + 1), 1000 / FASTER);
+    return () => window.clearTimeout(timer);
+  }, [second, over]);
+
+  const label = labelsFor("English");
+  const rows = NAMES.map((name, who) => {
+    const past = TEST.filter(([when, one]) => one === who && when <= second);
+    return {
+      name,
+      state: past.at(-1)?.[2] ?? "waiting",
+      prices: past.flatMap(([, , , price]) => (price ? [price * 100] : [])),
+    };
+  });
+  return (
+    <section className="stage" aria-label="A request in Dubash">
+      <div className="screen">
+        <header>
+          <small>A test on this website on 28 December. AIs played the suppliers.</small>
+          <button className="bare" onClick={() => setSecond(0)} disabled={!over}>
+            Play again
+          </button>
+        </header>
+        <p className="mine">
+          I need 50 plastic chairs in Indiranagar by 3 January, at most ₹700 each
+        </p>
+        <div className="hers">
+          <Mark mood={over ? "rest" : "work"} />
+          <div>
+            <JobCard
+              title="50 plastic chairs, at most ₹700 each"
+              shops={second < 15 ? label.looking : label.many.replace("#", "4")}
+              rows={rows}
+              limit={70000}
+              best={over ? NAMES[3] : undefined}
+              label={label}
+            />
+            {/* It keeps its place, so that the page does not jump when it appears. */}
+            <div className="result" data-shown={over}>
+              <p>The best offer is from Verma Stores. Nothing is agreed yet. Shall I go ahead?</p>
+              <OfferCard
+                deal={{
+                  supplier: "Verma Stores",
+                  price_paise: 64000,
+                  quantity: 50,
+                  total_paise: 3200000,
+                  delivery_date: "2027-01-03",
+                  job: "buy",
+                }}
+                label={label}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }
