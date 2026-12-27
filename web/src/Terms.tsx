@@ -1,16 +1,17 @@
-import { rupees, type Offer } from "./api";
+import { rupees, type Terms } from "./api";
 import type { Labels } from "./labels";
 
-/** What an offer includes. A supplier who did not say something has not said no. */
-export function TermsRow({
-  offer,
-  repair,
-  label,
-}: {
-  offer: Offer;
+type Props = {
+  /** An AI's offer, or the quote of a real shop. */
+  offer: { terms?: Terms; all_in_paise?: number | null; missing?: string[] };
   repair: boolean;
+  /** Stands before the needs that it does not meet. */
+  unfit: string;
   label: Labels;
-}) {
+};
+
+/** What an offer includes. A supplier who did not say something has not said no. */
+export function TermsRow({ offer, repair, unfit, label }: Props) {
   const terms = offer.terms!;
   const percent = (share: number) => `${label.extra}, ${share}%`;
   const gst =
@@ -46,9 +47,10 @@ export function TermsRow({
     (!repair &&
       (!terms.delivery ||
         (terms.delivery === "extra" && !terms.delivery_paise && !terms.delivery_percent)));
-  const cost = rupees(offer.all_in_paise!);
+  const known = offer.all_in_paise ? rupees(offer.all_in_paise) : "";
+  const cost = known && open ? label.orMore.replace("#", known) : known || label.unsaid;
   const cells = [
-    [repair ? label.fullWhole : label.full, open ? label.orMore.replace("#", cost) : cost],
+    [repair ? label.fullWhole : label.full, cost],
     [label.gst, gst],
     ...(repair ? [] : [[label.delivery, delivery]]),
     [label.warranty, warranty],
@@ -67,7 +69,7 @@ export function TermsRow({
       </dl>
       {!!offer.missing?.length && (
         <p>
-          {label.unfit}: {offer.missing.join(", ")}
+          {unfit}: {offer.missing.join(", ")}
         </p>
       )}
     </div>

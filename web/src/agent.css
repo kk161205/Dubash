@@ -339,6 +339,60 @@
   background: var(--soft);
   overflow-wrap: anywhere;
 }
+.letter .row {
+  align-items: center;
+}
+.reply {
+  justify-self: start;
+  margin-top: 0.5rem;
+}
+form.reply {
+  width: 100%;
+  display: grid;
+  gap: 0.5rem;
+}
+.reply textarea {
+  width: 100%;
+}
+.quotes {
+  display: grid;
+  gap: 0.35rem;
+}
+.quotes article {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.9rem 0;
+  border-top: 1px solid var(--line);
+}
+.quotes article:first-of-type {
+  margin-top: 0.5rem;
+}
+.quotes article > header {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.quotes .terms {
+  padding: 0;
+}
+.job .quotes details,
+.quotes details {
+  border: 0;
+  padding: 0;
+  background: none;
+}
+.job .quotes summary {
+  display: block;
+  padding: 0;
+  background: none;
+}
+.quotes summary {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.quotes details .letter {
+  margin-top: 0.6rem;
+}
 .letter p {
   white-space: pre-line;
 }

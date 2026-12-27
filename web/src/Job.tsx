@@ -239,7 +239,9 @@ export function LiveJob({ id, active, looking, working, best, label, more }: Liv
           return {
             name,
             cost: offer?.all_in_paise ?? Infinity,
-            terms: offer?.terms && <TermsRow offer={offer} repair={repair} label={label} />,
+            terms: offer?.terms && (
+              <TermsRow offer={offer} repair={repair} unfit={label.unfit} label={label} />
+            ),
             state:
               last.state === "live"
                 ? last.turns.length
