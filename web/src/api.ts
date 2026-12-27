@@ -96,6 +96,24 @@ export type Shop = {
   // Opens WhatsApp with the enquiry filled in. Null for a landline.
   whatsapp: string | null;
 };
+export type RealQuote = {
+  shop_id: string;
+  shop: string;
+  price_paise: number | null;
+  all_in_paise: number | null;
+  all_in_total_paise: number | null;
+  cost_is_known: boolean;
+  delivery_date: string | null;
+  terms: Terms;
+  missing: string[];
+  // The shop's own words, oldest first.
+  words: string[];
+  // For the user to send. Null when there is nothing left to ask.
+  next_message: string | null;
+  next_whatsapp: string | null;
+  go_ahead: string | null;
+  go_ahead_whatsapp: string | null;
+};
 export type Order = {
   title: string;
   practice: boolean;
@@ -115,6 +133,8 @@ export type Task = {
   must_have: string[];
   // A message for real shops, which the user sends. It never holds the highest price.
   enquiry: string;
+  // Real shops that answered, the best first. Never mix them with the practice offers.
+  real_quotes: RealQuote[];
   // Hidden while someone plays the shopkeeper, and null if the user named none.
   max_price_paise: number | null;
   game: { cost_paise: number } | null;

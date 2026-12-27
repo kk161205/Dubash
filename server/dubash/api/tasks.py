@@ -28,6 +28,7 @@ from ..memory import find_or_add
 from ..order import enquiry, order_of, through, whatsapp
 from ..planner.files import MAX_BYTES, FileProblem, read_suppliers
 from ..planner.plan import PlanFailed, TaskCard, make_plan
+from ..replies import add_reply, real_quotes, without_blanks
 from ..reporter.report import closest_offer
 from ..requests import NO_LIMIT_PAISE, NewTask, TaskRefused, add_task
 from ..speech import MAX_LISTEN_SECONDS
@@ -147,6 +148,45 @@ def create_task(task: NewTask, db: Database) -> dict[str, str]:
         return {"id": add_task(db, task)}
     except TaskRefused as refused:
         raise HTTPException(422, str(refused)) from None
+
+
+class ShopReply(BaseModel):
+    text: str = Field(min_length=2, max_length=2000)
+
+
+@router.post("/shops/{shop_id}/reply", dependencies=[share_of("chat")])
+def read_shop_reply(
+    shop_id: str, reply: ShopReply, db: Database, state: Sarvam
+) -> list[dict[str, Any]]:
+    """The user pastes what a real shop answered."""
+    return _add_reply(db, state, shop_id, reply.text)
+
+
+@router.post("/shops/{shop_id}/reply-photo", dependencies=[share_of("document")])
+def read_shop_photo(
+    shop_id: str, file: Annotated[UploadFile, File()], db: Database, state: Sarvam
+) -> list[dict[str, Any]]:
+    """A photo or PDF of a shop's quotation. It is read once and not kept."""
+    try:
+        words = state.documents.read(file.file.read(documents.MAX_BYTES + 1))
+    except SpendingRefused as refused:
+        raise HTTPException(402, str(refused)) from None
+    except DocumentProblem as problem:
+        raise HTTPException(422, str(problem)) from None
+    return _add_reply(db, state, shop_id, words)
+
+
+def _add_reply(
+    db: sqlite3.Connection, state: Any, shop_id: str, words: str
+) -> list[dict[str, Any]]:
+    try:
+        add_reply(db, state.llm, shop_id, without_blanks(words), india_today())
+    except SpendingRefused as refused:
+        raise HTTPException(402, str(refused)) from None
+    except TaskRefused as refused:
+        raise HTTPException(422, str(refused)) from None
+    task = db.execute("SELECT task_id FROM shops WHERE id = ?", (shop_id,)).fetchone()["task_id"]
+    return real_quotes(db, task)
 
 
 class CallShop(BaseModel):
@@ -319,6 +359,8 @@ def show_task(task_id: str, db: Database, manager: Manager) -> dict[str, Any]:
         ],
         # For the user to send to the shops above. Dubash sends nothing.
         "enquiry": message,
+        # Kept apart from the practice offers, and never mixed with them.
+        "real_quotes": real_quotes(db, task_id),
         "real": is_real(db, task_id),
         "good_offers": good,
         "closest_offer": closest["id"] if closest else None,

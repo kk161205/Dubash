@@ -142,7 +142,8 @@ def _starting(card: TaskCard, task: NewTask) -> tuple[str, str]:
     most, needs = card.max_price_rupees, card.needs
     wanted = card.item if repair else f"{task.quantity} {card.item}"
     english = [f"{wanted}, by {day}"]
-    hindi = [f"{wanted}, {in_hindi(day)} तक"]
+    spoken = card.item_spoken or card.item
+    hindi = [f"{spoken if repair else f'{task.quantity} {spoken}'}, {in_hindi(day)} तक"]
     if most:
         english.append(f"at most ₹{most} {'in all' if repair else 'each'}")
         hindi.append(f"{'पूरे काम के' if repair else 'एक के'} ज़्यादा से ज़्यादा ₹{most}")
@@ -892,7 +893,8 @@ class Assistant:
         return [
             f"Real shops that you found on the web: {found}. Nobody contacted them, and you have"
             " no price from them. You may give these names and numbers. The page has a ready"
-            " message for each one, which the person can send themselves."
+            " message for each one, which the person can send themselves, and a place to paste what"
+            " a shop answers. You then compare the real answers there."
         ]
 
     def _called_back(self) -> bool:
