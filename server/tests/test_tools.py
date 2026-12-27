@@ -194,8 +194,8 @@ def test_the_transcript_wins_over_the_agents_memory(api, db, new_talk):
 @pytest.mark.parametrize(
     ("words", "first"),
     [
-        ("It is ₹720. What is your budget?", "do not know the budget"),
-        ("₹720. What's the most you'll pay for one piece?", "do not know the budget"),
+        ("It is ₹720. What is your budget?", "cannot share a budget"),
+        ("₹720. What's the most you'll pay for one piece?", "cannot share a budget"),
         ("₹720 each. Can we confirm the order now?", "nothing is ordered yet"),
         ("₹720 है। ऑर्डर पक्का कर दूँ?", "nothing is ordered yet"),
         ("₹720 each. Which colour do you want?", "say that you will ask"),
