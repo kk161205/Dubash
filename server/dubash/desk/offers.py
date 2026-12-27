@@ -11,7 +11,7 @@ from ..clock import india_today, now, spoken_date, to_text
 from ..db import new_id
 from ..money import format_rupees, rupees_to_paise
 from ..numbers import with_digits
-from ..planner.days import day_said
+from ..planner.days import day_named, day_said, weekday_named
 from . import lines
 from .jobs import BUY, Job, job_of, true_reasons
 from .prices import numbers_said, with_rupees
@@ -364,6 +364,14 @@ def _can_do_all(words: str, quantity: int) -> bool:
     )
 
 
+def _turned_down(words: str, day: date) -> bool:
+    """ "Not by 1 January" names a day, but does not offer it."""
+    return any(
+        day_named(clause, india_today()) == day and (clause.endswith("?") or SAID_NO.search(clause))
+        for clause in CLAUSES.findall(words)
+    )
+
+
 def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offer:
     """Check the agent's claims against the supplier's own words."""
     if words is None:
@@ -380,14 +388,20 @@ def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offe
     if heard.quantity is None and _can_do_all(words, limits.quantity):
         heard = replace(heard, quantity=limits.quantity)
     price, day = heard.price_paise, heard.delivery_date
+    named = day_named(words, india_today())
     if (
-        day == limits.needed_by
+        day
+        and not named
+        and not weekday_named(words, india_today())
         and not re.search(rf"(?<!\d){day.day}(?!\d)", words)
         and not ABOUT_A_DAY.search(words)
         and not _said_yes(words)
     ):
-        # The agent filled in the date that the user needs. The supplier has not said one.
+        # The agent filled in a date. The supplier has not said one.
         day = None
+    elif day and named and named != day and not _turned_down(words, named):
+        # "1 January" was once saved as 1 December.
+        day = named
     elif day and not (SAID_NO.search(words) or CLOSED.search(words) or "?" in words):
         # "I can come on Sunday" is Sunday, even if the agent sent the last day that suits the user.
         day = day_said(words, india_today(), day)

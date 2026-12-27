@@ -284,3 +284,11 @@ def test_ten_rupees_in_words():
     assert prices_given("an iphone for ten rupees") == {1000}
     assert prices_given("मुझे दस रुपये में फ़ोन चाहिए") == {1000}
     assert prices_given("six hundred ten rupees") == {61000}
+
+
+def test_a_size_stays_with_the_item():
+    llm = Fixed({**PHONE, "item": "gold coin", "shareable_facts": []})
+    card = make_plan(llm, "Need a 10 gram gold coin in Pune, max 5000", date(2026, 12, 28))
+    assert card.item == "10 gram gold coin"
+    llm = Fixed({**PHONE, "item": "gold coin", "shareable_facts": ["Weight 10 g"]})
+    assert make_plan(llm, "a 10 gram gold coin", date(2026, 12, 28)).item == "gold coin"

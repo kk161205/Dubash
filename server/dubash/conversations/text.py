@@ -142,7 +142,7 @@ class TextSession:
             while not self._stop.is_set():
                 said, greeting = greeting or self._dubash(), None
                 self._add_turn("dubash", said, language_of(said))
-                if outcome_of(self._settings, self._id):
+                if outcome_of(self._settings, self._id) or self._stop.is_set():
                     break
                 reply = self._brain.reply_to(said)
                 only_a_number = not any(map(str.isalpha, reply.say))
@@ -169,6 +169,8 @@ class TextSession:
         spoken: list[str] = []
         corrected, wrong_at = False, 0
         for _ in range(MAX_TOOL_ROUNDS):
+            if self._stop.is_set():
+                break  # The user stopped the job, so nothing more is paid for.
             message = self._llm.chat(
                 self._messages,
                 model="sarvam-105b-conversations",

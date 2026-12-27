@@ -231,3 +231,15 @@ def test_half_of_the_order_and_a_last_price_in_marathi(db, new_talk, say_offer):
     say_offer(talk, 640, quantity=0, final=True, original_words="शेवटचे ₹640 सांगतो", **sent)
     row = db.execute("SELECT quantity, final FROM offers WHERE valid = 1").fetchone()
     assert tuple(row) == (25, 1)
+
+
+def test_a_day_comes_from_the_suppliers_words(db, new_talk, say_offer):
+    """From a live job: "1 January" was saved as 1 December, and the shop was dropped."""
+    talk = new_talk("Gupta")
+    query = "SELECT delivery_date FROM offers WHERE valid = 1"
+    sent = {"confirmed": False, "final": False, "quantity": 50}
+    words = "₹540 per piece है। 1 January तक delivery हो जाएगी।"
+    say_offer(talk, 540, original_words=words, delivery_date="2027-12-01", **sent)
+    assert db.execute(query).fetchone()[0] == "2027-01-01"
+    say_offer(talk, 530, original_words="₹530 लगेगा", delivery_date="2026-12-29", **sent)
+    assert db.execute(query).fetchone()[0] == "2027-01-01"

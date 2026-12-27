@@ -12,6 +12,7 @@ from ..desk.prices import how_many
 from ..desk.terms import Needs
 from ..languages import LANGUAGES, UserLanguage, language_of_request
 from ..money import format_rupees, rupees_to_paise
+from ..numbers import with_digits
 from .days import day_named, day_relative, day_within, weekday_named
 
 PROMPT = """Read a request for a chore and return its details as JSON.
@@ -196,12 +197,35 @@ USED = re.compile(
 )
 
 
+# "A 10 gram gold coin" costs far more than "a gold coin".
+SIZE = re.compile(
+    r"(?<![\d.,])(\d+(?:\.\d+)?)\s*-?\s*(grams?|gms?|kgs?|kilos?|lit(?:re|er)s?|ml|inch(?:es)?|watts?"
+    r"|tons?|gb|tb|feet|ft|mm|cm|ग्राम|किलो|लीटर|इंच|टन)(?![\w\u0900-\u0963])",
+    re.IGNORECASE,
+)
+IN_ENGLISH = {"ग्राम": "gram", "किलो": "kg", "लीटर": "litre", "इंच": "inch", "टन": "ton"}
+
+
+def _with_size(item: str | None, words: str, facts: list[str], quantity: int | None) -> str | None:
+    """Puts back the one size that was said, if the model left it out."""
+    sizes = {(found[0], found[1].lower()) for found in SIZE.findall(with_digits(words))}
+    if not item or len(sizes) != 1:
+        return item
+    number, unit = sizes.pop()
+    if number == str(quantity) or re.search(
+        rf"(?<!\d){re.escape(number)}(?!\d)", item + " ".join(facts)
+    ):
+        return item
+    return f"{number} {IN_ENGLISH.get(unit, unit)} {item}"
+
+
 def _whole_item(item: str | None, words: str, job: Kind) -> str | None:
     """The model sometimes loses the word that matters most."""
     if not item or job == "repair":
         return item
-    if FAN.search(words) and item.lower().strip() in ("table", "tables", "ceiling", "wall"):
-        item = item.strip().removesuffix("s") + " fan"
+    if FAN.search(words) and "fan" not in item.lower():
+        if re.search(r"\b(?:table|ceiling|wall|stand|pedestal|exhaust)s?\b", item, re.IGNORECASE):
+            item = re.sub(r"\b(table|ceiling|wall|stand|pedestal|exhaust)s?\b", r"\1 fan", item)
     if USED.search(words) and not re.search(r"\bused\b|second|owned|refurbished|old", item, re.I):
         item = f"used {item}"
     return item
@@ -240,6 +264,8 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         or named
     )
     read.item = _whole_item(read.item, words, read.job)
+    if read.job == "buy" and not paper:
+        read.item = _with_size(read.item, words, read.shareable_facts, read.quantity)
     if paper:
         needed_by = None
         if not mentions_price(words, paise):

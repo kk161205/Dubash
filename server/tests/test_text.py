@@ -75,7 +75,7 @@ def test_a_whole_negotiation(talk):
         # The third, fourth and fifth replies of this supplier are in English.
         [
             thought("दो मिनट हैं"),
-            thought("{price}"),
+            thought("{price}, 30 December तक"),
             thought("Fine, {price}"),
             thought("No, {price}"),
             thought("Take it for {price}"),
