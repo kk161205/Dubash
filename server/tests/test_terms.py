@@ -276,12 +276,14 @@ def test_a_size_does_not_grow_with_the_count():
         ("GST bill nahi milega, parchi de denge", None, False, None),
         ("No GST bill, only a plain slip.", None, False, None),
         ("सगळं धरून", "included", None, "included"),
+        ("चारशे ऐंशी, सगळं धरून, उद्या पोचवतो. खरंच घेणार ना?", "included", None, "included"),
+        ("सगळं धरून?", None, None, None),
         ("sab mila ke", "included", None, "included"),
         ("GST alag se nahi, included hai", "included", None, None),
     ],
 )
 def test_what_a_slip_and_everything_mean(words, gst, bill, delivery):
     """From a live try: a slip was saved as a GST bill."""
-    claimed = Terms(gst=gst and "included", bill=True if bill is False else None)
+    claimed = Terms(gst="included" if gst == "none" else None, bill=True if bill is False else None)
     found = only_what_was_said(claimed, words, {"gst", "bill", "delivery"})
     assert (found.gst, found.bill, found.delivery) == (gst, bill, delivery)

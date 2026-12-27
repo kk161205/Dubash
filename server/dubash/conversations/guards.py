@@ -51,7 +51,7 @@ NOT_IN_A_REACTION = re.compile(
     # Praise before "could you do less" makes the request weak.
     r"|\b(?:reasonable|fair|good price|great|nice|excellent|attractive)\b"
     r"|वाजिब|बढ़िया|अच्छ[ाेी] (?:दाम|भाव|रेट|ऑफ़र|ऑफर|लग|है|price|rate)"
-    r"|गंभीर|ज़्यादा|ज्यादा|सीरियस|ज़रूर ले|जरूर ले|पक्के|मिनट"
+    r"|सोचती हूँ|सुनकर|गंभीर|ज़्यादा|ज्यादा|सीरियस|ज़रूर ले|जरूर ले|पक्के|मिनट"
     r"|धन्यवाद|शुक्रिया|बजट|महंग|महँग|सस्त|नमस्ते|सौदा|पक्का|मंज़ूर|मंजूर",
     re.IGNORECASE,
 )

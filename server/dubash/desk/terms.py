@@ -35,6 +35,11 @@ NOT_ON_TOP = re.compile(
     r"\b(?:extra|separate\w*|alag|upar|includ\w*|shamil|on top)\b|अलग|ऊपर|शामिल|एक्स्ट्रा",
     re.IGNORECASE,
 )
+NOTHING_ON_TOP = re.compile(
+    r"(?:gst|tax|जीएसटी|टैक्स)\W+(?:\w+\W+)?(?:extra|alag|upar|अलग|ऊपर|एक्स्ट्रा)(?: (?:se|से))?"
+    r" (?:nahi\w*|नहीं)",
+    re.IGNORECASE,
+)
 ONLY_A_SLIP = re.compile(
     r"\b(?:slip|parchi|kach+a (?:bill|slip)|plain (?:bill|receipt))\b|पर्ची|स्लिप|कच्च[ाी]"
     r"|\b(?:no|without|not? give(?: a)?)(?: \w+)? (?:gst )?bill\b"
@@ -249,7 +254,10 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
     if words is None or UNSURE.search(words):
         return Terms()
     words = with_digits(words)
-    if ALL_INCLUDED.search(words) and "?" not in words:
+    if any(
+        ALL_INCLUDED.search(sentence) and not sentence.endswith("?")
+        for sentence in re.findall(r"[^.।!?]+[.।!?]?", words)
+    ):
         heard = replace(heard, gst="included", delivery="included")
         asked = asked | {"gst", "delivery"}
     no_gst = any(
@@ -263,7 +271,8 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
         heard = replace(heard, bill=False)
         asked = asked | {"bill"}
     if heard.gst is None and PLUS_GST.search(words):
-        heard = replace(heard, gst="extra")
+        # "GST alag se nahi" says that it is in the price.
+        heard = replace(heard, gst="included" if NOTHING_ON_TOP.search(words) else "extra")
     if added := charges(words):
         # "590 plus 600 tempo", also if the agent did not send the tempo.
         heard = replace(heard, delivery="extra", delivery_paise=round(added[0] * 100))

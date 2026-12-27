@@ -190,6 +190,7 @@ def test_private_details_on_a_bill_never_become_facts():
         "Rate ₹720",
         "GSTIN 08ABCDE1234F1Z5",
         "720 each",
+        "It may be available in various colors.",
     ]
     read = {**READ, "max_price_rupees": 720, "shareable_facts": facts}
     model = SimpleNamespace(answer=lambda *a, **k: json.dumps(read))

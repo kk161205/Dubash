@@ -234,6 +234,10 @@ def _with_size(item: str | None, words: str, quantity: int | None) -> str | None
     return f"{number} {IN_ENGLISH.get(unit, unit)} {item}"
 
 
+# "May be available in various colors" was made up for a bill that said nothing about it.
+GUESSED = re.compile(r"\b(?:likely|probably|possibly|perhaps|might be|may be|could be)\b", re.I)
+
+
 def _price_of_one(words: str, paise: int | None, quantity: int | None) -> int | None:
     """From a live try: 40 chairs at 620 make 24,800, and that was read as the price of one."""
     if not paise or not quantity or quantity < 2:
@@ -344,6 +348,7 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
             fact.strip()[:1].upper() + fact.strip()[1:200]
             for fact in read.shareable_facts
             if fact.strip()
+            and not GUESSED.search(fact)
             and not mentions_price(fact, paise)
             and not (paper and PRIVATE.search(fact))
             and not re.fullmatch(r"for \w+\.?", fact.strip(), re.IGNORECASE)
