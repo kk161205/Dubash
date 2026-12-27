@@ -15,7 +15,7 @@ from dubash.suppliers.cards import market_of
 from dubash.translate import as_a_woman
 
 JOB = {
-    "wants_job": True,
+    "kind": "job",
     "again": None,
     "decision": "none",
     "goodbye": False,
@@ -25,7 +25,7 @@ JOB = {
     "language": "English",
     "reply": "All right.",
 }
-CHAT = {**JOB, "wants_job": False}
+CHAT = {**JOB, "kind": "talk"}
 
 
 @pytest.fixture
@@ -95,9 +95,33 @@ def test_other_terms_ask_everybody_again(chatty, web, db):
     chatty.hear("No, I can pay only 690 for one")
     assert chatty.state == "working" and chatty.task != first
     assert "chairs, 700 at most" in chatty.read[-1] and "only 690" in chatty.read[-1]
+    assert "at most ₹690. I am asking the suppliers again" in chatty.line.text
     old = db.execute("SELECT state FROM tasks WHERE id = ?", (first,)).fetchone()[0]
     assert old == "Cancelled"
     wait(chatty, web)
+
+
+def test_a_job_restarts_only_if_something_changed(chatty, web):
+    chatty.hear("chairs, 700 at most")
+    first = chatty.task
+    chatty.replies = [{**JOB, "kind": "details", "reply": "Yes, that is fair."}]
+    chatty.hear("That sounds fair")
+    assert chatty.task == first and chatty.line.text == "Yes, that is fair."
+    chatty.plans = [{**WHOLE, "item": "a table"}]
+    chatty.hear("I also need a table")
+    assert chatty.task == first and "finish this one first" in chatty.line.text
+    chatty.plans = [{**WHOLE, "quantity": 20}]
+    chatty.hear("Make it 20")
+    assert chatty.task != first and "with that change" in chatty.line.text
+    wait(chatty, web)
+
+
+def test_the_same_question_is_not_asked_twice(chatty):
+    chatty.plans = [{**WHOLE, "max_price_rupees": None}]
+    chatty.replies = [JOB, {**JOB, "kind": "details", "reply": "They are AIs. Your limit?"}]
+    chatty.hear("50 chairs in Jaipur")
+    chatty.hear("Are these shops real")
+    assert chatty.line.text == "They are AIs. Your limit?" and chatty.state == "asking"
 
 
 def test_the_whole_conversation_can_be_shown(chatty, web):
