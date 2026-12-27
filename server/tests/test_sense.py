@@ -310,3 +310,17 @@ def test_an_answer_is_not_a_new_job(phones, web):
     phones.hear("75000 for one")
     assert phones.state == "working" and any("10 rupees" in line for line in phones._said)
     wait(phones, web)
+
+
+@pytest.mark.parametrize("words", ["iphone for ten rupees", "an iPhone under 10 rupees"])
+def test_a_thing_and_a_price_are_enough(phones, web, words):
+    phones.plans = [{**PHONE, "max_price_rupees": 10}]
+    reply_with(web, says("I cannot buy that, but I can compare.", "talk"))
+    phones.hear(words)
+    assert phones.state == "asking" and phones.task is None
+
+
+def test_a_story_with_a_price_is_only_talk(phones, web):
+    reply_with(web, says("That was a good price.", "talk"))
+    phones.hear("I sold my old phone for 500 rupees")
+    assert phones.state == "idle" and phones.task is None

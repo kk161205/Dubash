@@ -99,6 +99,12 @@ NAMED_LIMIT = re.compile(
     r"\s*(?:is|of|hai|है)?\s*(?:₹|rs\.?)?\s*((?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d+)?)(?![\d%])",
     re.IGNORECASE,
 )
+# "iPhone for ten rupees" leaves out "I want".
+THING_FOR = re.compile(
+    r"(?!i\b|my\b|he\b|she\b|we\b|they\b|it\b|this\b|that\b)[^?.!,]{3,60}?\s"
+    r"(?:for|under|below|within|at)\s(?:₹|rs\.?|[a-z\d,]+)[^?.!]{0,30}[?.!]?",
+    re.IGNORECASE,
+)
 FOR_EACH = re.compile(
     r"\b(?:each|per|apiece|for one|har ek|ek (?:ka|ke|ki))\b|प्रति|हर एक|एक (?:का|के|की)",
     re.IGNORECASE,
@@ -433,6 +439,8 @@ class Assistant:
         if self.state not in ("idle", "done") or reply.goodbye or HOW_MUCH.search(words):
             return False
         limit = prices_given(words.replace("?", " ")) or NAMED_LIMIT.search(with_digits(words))
+        if limit and self.state == "idle" and THING_FOR.fullmatch(words.strip()):
+            return True
         return bool(limit and WANTS.search(words))
 
     def _only_answers(self, words: str) -> bool:
