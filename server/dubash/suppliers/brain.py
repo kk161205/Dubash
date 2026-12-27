@@ -228,7 +228,7 @@ class SupplierBrain:
             quantity=delivery.quantity_available, delivery=f"{day:%A} {day.day} {day:%B}"
         )
         self._numbers += (
-            "\nSay these only when Dubash asks about them, and then exactly so: "
+            "\nSay these only when Dubash asks about them, as your own words to it: "
             + self.card.includes.in_words(self.card.work)
         )
         self._fallback = {

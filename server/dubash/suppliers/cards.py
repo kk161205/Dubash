@@ -67,17 +67,17 @@ class Includes(Strict):
             if self.warranty_months
             else "There is no warranty."
         )
-        bill = "You give a proper GST bill." if self.bill else "You give no GST bill, only a slip."
+        bill = "We give a proper GST bill." if self.bill else "We give no GST bill, only a slip."
         gst = (
-            "Your price is with GST."
+            "The price is with GST."
             if self.gst == "included"
-            else "GST of 18% comes on top of your price."
+            else "GST of 18% comes on top of the price."
         )
         if work == "repair":
             return f"{gst} {bill} {warranty}"
         delivery = {
-            "included": "Delivery is included in your price.",
-            "none": "You do not deliver. They must collect it.",
+            "included": "Delivery is included in the price.",
+            "none": "We do not deliver. You have to collect it.",
         }.get(self.delivery, f"Delivery costs {self.delivery}% of the price on top.")
         return f"{gst} {delivery} {bill} {warranty} The brand is {self.brand}."
 

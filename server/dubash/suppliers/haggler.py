@@ -414,11 +414,11 @@ class HagglerBrain:
                 lines.append(words)
 
         if heard.asks_gst or (free and plus):
-            tell("gst", "extra" if plus else "included", "GST of 18% comes on top of your price."
-                 if plus else "Your price is with GST.")  # fmt: skip
+            tell("gst", "extra" if plus else "included", "GST of 18% comes on top of the price."
+                 if plus else "The price is with GST.")  # fmt: skip
         if heard.asks_bill or heard.asks_gst:
-            tell("gst_bill", terms.gst_bill, "You give a proper GST bill." if terms.gst_bill
-                 else "You cannot give a GST bill, only a plain slip.")  # fmt: skip
+            tell("gst_bill", terms.gst_bill, "We give a proper GST bill." if terms.gst_bill
+                 else "We cannot give a GST bill, only a plain slip.")  # fmt: skip
         extra = isinstance(terms.delivery, float)
         if heard.asks_delivery_cost or (free and extra):
             tell(
@@ -426,9 +426,9 @@ class HagglerBrain:
                 terms.delivery,
                 f"Delivery costs {terms.delivery:g}% on top of the price."
                 if extra
-                else "Delivery is included in your price."
+                else "Delivery is included in the price."
                 if terms.delivery == "included"
-                else "You do not deliver. They must collect it.",
+                else "We do not deliver. You have to collect it.",
             )
         if heard.asks_warranty:
             months = terms.warranty_months
@@ -467,7 +467,7 @@ class HagglerBrain:
                 heard.asks_day = True
         facts = self._facts(heard)
         if heard.asks_day:
-            facts.append(f"You can deliver all {self.job.quantity} by {day}.")
+            facts.append(f"I can deliver all {self.job.quantity} by {day}.")
         if not action and not facts:
             action = "Answer what Dubash said, in character." + (
                 " If it needs your price, it is {price}." if heard.asks_price else ""
