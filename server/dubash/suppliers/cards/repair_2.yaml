@@ -17,6 +17,7 @@ pricing:
 delivery:
   days: 1
   quantity_available: 1
+includes: {warranty_months: 3}
 behaviour:
   asks_budget: true
   asks:

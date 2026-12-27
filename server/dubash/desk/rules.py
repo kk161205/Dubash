@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
 
+from .terms import Needs
+
 # Two named prices, then once for the last price. Asking for that twice would be rude.
 MAX_PRICE_ASKS = 3
 # After two requests at the same price, the supplier has made up its mind.
@@ -15,6 +17,8 @@ MAX_ASKS_AT_ONE_PRICE = 2
 # The first two requests name a price: this share of the supplier's own price.
 COUNTER_SHARES = (90, 95)
 MAX_TERMS_ASKS = 1
+# GST, delivery and the needs: once after the first price, and once more for what is left.
+MAX_DETAIL_ASKS = 2
 MAX_REPEATS = 3
 
 
@@ -22,6 +26,7 @@ class Move(StrEnum):
     ASK_MISSING = "ASK_MISSING"
     REPEAT_BACK = "REPEAT_BACK"
     ASK_TERMS = "ASK_TERMS"
+    ASK_DETAILS = "ASK_DETAILS"
     MENTION_RIVAL = "MENTION_RIVAL"
     ASK_LOWER = "ASK_LOWER"
     HOLD = "HOLD"
@@ -35,6 +40,7 @@ class Limits:
     quantity: int
     needed_by: date
     max_price_paise: int
+    needs: Needs = Needs()
 
 
 @dataclass(frozen=True)
@@ -44,6 +50,12 @@ class Offer:
     delivery_date: date | None
     confirmed: bool = False
     final: bool = False
+    # One piece with GST and delivery, if that is known to be more.
+    all_in_paise: int | None = None
+    # Something that the user will not do without is missing, or was not answered.
+    lacks_need: bool = False
+    # GST, delivery or a need that nobody has answered yet.
+    open_questions: int = 0
 
     @property
     def has_missing_terms(self) -> bool:
@@ -61,6 +73,8 @@ class Talk:
     asks_at_this_price: int = 0
     # The supplier's price each time that Dubash asked for less, oldest first.
     asked_at: tuple[int, ...] = ()
+    # How often Dubash has asked about GST, delivery and the needs.
+    detail_asks: int = 0
 
 
 def counter_price(price_paise: int, asked_at: tuple[int, ...] = ()) -> int | None:
@@ -107,6 +121,9 @@ def next_move(limits: Limits, talk: Talk, offer: Offer, rival_paise: int | None)
     if bad_terms:
         # They were asked once and cannot. Repeating a useless offer back only annoys.
         return Move.DECLINE
+    if offer.open_questions and not talk.detail_asks and not offer.confirmed:
+        # Before any bargain, because "620" and "620 with everything" are different prices.
+        return Move.ASK_DETAILS
     if (
         rival_paise is not None
         and rival_paise < offer.price_paise
@@ -115,10 +132,13 @@ def next_move(limits: Limits, talk: Talk, offer: Offer, rival_paise: int | None)
         return Move.MENTION_RIVAL
     if still_bargaining(talk, offer):
         return Move.ASK_LOWER
+    if offer.open_questions and talk.detail_asks < MAX_DETAIL_ASKS and not offer.confirmed:
+        return Move.ASK_DETAILS
     if offer.has_missing_terms:
         return Move.ASK_MISSING
     if not offer.confirmed:
         return Move.REPEAT_BACK
-    if offer.price_paise <= limits.max_price_paise:
+    in_the_end = max(offer.price_paise, offer.all_in_paise or 0)
+    if in_the_end <= limits.max_price_paise and not offer.lacks_need:
         return Move.HOLD
     return Move.DECLINE

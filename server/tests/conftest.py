@@ -92,7 +92,7 @@ def task(db: sqlite3.Connection) -> str:
 
 @pytest.fixture
 def new_talk(db: sqlite3.Connection, task: str) -> Callable[[str], str]:
-    def make(name: str) -> str:
+    def make(name: str, terms: bool = True) -> str:
         contact, conversation = new_id("contact"), new_id("conv")
         db.execute("INSERT INTO contacts (id, name) VALUES (?, ?)", (contact, name))
         db.execute(
@@ -101,6 +101,10 @@ def new_talk(db: sqlite3.Connection, task: str) -> Callable[[str], str]:
             " VALUES (?, ?, ?, 'quote', 'replay', 'live', ?)",
             (conversation, task, contact, to_text(now())),
         )
+        if terms:
+            # Most tests are about the price, so GST and delivery are settled already.
+            settled = json.dumps({"gst": "included", "delivery": "included"})
+            db.execute("INSERT INTO offer_terms VALUES (?, ?)", (conversation, settled))
         return conversation
 
     return make
@@ -135,7 +139,7 @@ def confirmed_offer(say_offer) -> Callable[..., dict]:
     def send(conversation: str, price: object, **values: object) -> dict:
         values = {"final": True, **values}
         move = say_offer(conversation, price, **values)["move"]
-        if move in ("MENTION_RIVAL", "ASK_TERMS"):
+        while move in ("MENTION_RIVAL", "ASK_TERMS", "ASK_DETAILS"):
             move = say_offer(conversation, price, **values)["move"]
         assert move == "REPEAT_BACK"
         return say_offer(conversation, price, confirmed=True, **values)

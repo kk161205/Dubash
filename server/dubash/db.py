@@ -102,6 +102,11 @@ CREATE TABLE IF NOT EXISTS offers (
     created_at TEXT NOT NULL,
     confirmed_at TEXT
 );
+-- What an offer includes, such as GST and delivery, as each shop last said it.
+CREATE TABLE IF NOT EXISTS offer_terms (
+    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),
+    terms TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS desk_moves (
     id TEXT PRIMARY KEY,
     conversation_id TEXT NOT NULL REFERENCES conversations(id),
@@ -194,6 +199,10 @@ def create_tables(path: Path) -> None:
         ]:
             # What such a thing usually costs. Only the practice suppliers' prices use it.
             db.execute("ALTER TABLE tasks ADD COLUMN usual_price_paise INTEGER")
+        if "needs" not in [column["name"] for column in db.execute("PRAGMA table_info(tasks)")]:
+            # What the user will not do without, and what they can offer in return.
+            db.execute("ALTER TABLE tasks ADD COLUMN needs TEXT NOT NULL DEFAULT '{}'")
+            db.execute("ALTER TABLE tasks ADD COLUMN can_offer TEXT NOT NULL DEFAULT '[]'")
     finally:
         db.close()
 

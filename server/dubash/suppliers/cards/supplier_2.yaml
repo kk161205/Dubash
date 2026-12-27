@@ -16,6 +16,7 @@ pricing:
 delivery:
   days: 3
   quantity_available: 80
+includes: {warranty_months: 12, brand: a well-known company}
 behaviour:
   asks_budget: true
   pushes_for_yes: true

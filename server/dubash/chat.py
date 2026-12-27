@@ -58,6 +58,9 @@ anything does. In this talk you cannot call anybody or change the job yourself: 
 itself, and NOW says how far it is. So never say that you noted a new limit or are calling somebody,
 unless NOW says so. Never pretend that you did something, and never make up a price, a shop or an
 offer. If you are not sure about a fact, say so.
+What NOW says about a supplier's GST, bill, delivery, warranty and brand is all that anybody knows.
+For "not said", say that this supplier did not say it. Never guess a term, and never say that
+two suppliers both have something unless NOW says yes for both.
 
 NOW
 {now}
@@ -162,6 +165,40 @@ class Reply(BaseModel):
     reply: str = Field(min_length=1)
 
 
+CLAIMS = {
+    "bill": r"\bbill\b|\binvoice\b|बिल",
+    "warranty_months": r"\bwarrant\w*|\bguarant\w*|वारंटी|वॉरंटी|गारंटी",
+    "gst": r"\bgst\b|जीएसटी",
+    "delivery": r"\bdeliver\w*|डिलीवर\S*",
+}
+# A sentence that says that something is unknown, missing or still to be asked claims nothing.
+CLAIMS_NOTHING = re.compile(
+    r"\?|\b(?:not?|nobody|none|never|without|if|whether|unknown|ask|asked|asking|need|needs|want"
+    r"|must|should|check|insist)\b|n't\b|नहीं|नही|बिना|अगर|पूछ|चाहिए|ज़रूरत|जरूरत|किसी ने",
+    re.IGNORECASE,
+)
+
+
+def claims_unknown_terms(text: str, offers: Sequence[dict[str, Any]]) -> bool:
+    """Whether a sentence states a term that no supplier, or not that supplier, has given."""
+    if not offers:
+        return False
+    for sentence in re.split(r"(?<=[.!?।])\s+", text):
+        if CLAIMS_NOTHING.search(sentence):
+            continue
+        named = [one for one in offers if one["who"].lower() in sentence.lower()]
+        for term, words in CLAIMS.items():
+            if not re.search(words, sentence, re.IGNORECASE):
+                continue
+            known = [one["terms"][term] not in (None, False, 0, "none") for one in named or offers]
+            # Without a name, it may speak of the best offer or of all. One yes is then enough,
+            # except for "both" and "all".
+            every = named or re.search(r"\b(?:both|all|each|every)\b|दोनों|सभी|सब", sentence, re.I)
+            if not (all(known) if every else any(known)):
+                return True
+    return False
+
+
 class NotUnderstood(Exception):
     """The model gave no answer that can be used."""
 
@@ -184,6 +221,7 @@ def talk(
     memory: str,
     language: str,
     may_claim_deal: bool = False,
+    offers: Sequence[dict[str, Any]] = (),
 ) -> Reply:
     """What Dubash makes of `words`. `lines` are the earlier ones, oldest first."""
     system = PROMPT.format(
@@ -218,6 +256,11 @@ def talk(
             wrong = "You named an amount that nobody gave you. Say it without any amount."
         elif CLAIMS_DEAL.search(text) and not may_claim_deal:
             wrong = "Nothing was ordered or confirmed. Do not say that it was."
+        elif claims_unknown_terms(text, offers):
+            wrong = (
+                "You said something about GST, a bill, delivery or a warranty that no supplier"
+                " said. Say that it was not confirmed."
+            )
         elif (
             not attempt
             and language_of_request(text, language) != language

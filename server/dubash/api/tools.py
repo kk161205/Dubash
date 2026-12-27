@@ -28,6 +28,7 @@ from ..desk.follow_ups import plan_follow_up
 from ..desk.jobs import BUY, job_of
 from ..desk.offers import SENTENCES, record_offer
 from ..desk.rules import Move, Offer
+from ..desk.terms import Terms
 from ..money import rupees_to_paise
 from ..numbers import with_digits
 from .deps import Config, Database
@@ -77,6 +78,15 @@ class RecordOffer(ToolRequest):
     delivery_date: Any = None
     confirmed: Any = False
     final: Any = False
+    # What the price includes. An empty value means that nobody said it.
+    gst: Any = None
+    gst_percent: Any = None
+    gst_bill: Any = None
+    delivery: Any = None
+    delivery_rupees: Any = None
+    delivery_percent: Any = None
+    warranty_months: Any = None
+    brand: Any = None
     original_words: str | None = Field(default=None, max_length=2000)
     # Sarvam's own record of the conversation so far.
     transcript: Any = None
@@ -120,6 +130,35 @@ def read_date(value: Any) -> date | None:
 def read_yes(value: Any) -> bool:
     """Only a clear yes counts."""
     return value is True or str(value).strip().lower() == "true"
+
+
+def read_terms(body: RecordOffer) -> Terms:
+    """What the agent heard about the terms. The desk checks it against the supplier's words."""
+
+    def one_of(value: Any, *allowed: str) -> str | None:
+        text = str(value).strip().lower()
+        return text if text in allowed else None
+
+    def number(value: Any, most: float) -> float | None:
+        try:
+            found = float(str(value).strip().removesuffix("%"))
+        except ValueError:
+            return None
+        return found if 0 < found <= most else None
+
+    bill = one_of(body.gst_bill, "yes", "no")
+    months = str(body.warranty_months).strip().removesuffix(".0")
+    brand = str(body.brand or "").strip()[:60]
+    return Terms(
+        gst=one_of(body.gst, "included", "extra"),
+        gst_percent=number(body.gst_percent, 50),
+        bill=None if bill is None else bill == "yes",
+        delivery=one_of(body.delivery, "included", "extra", "none"),
+        delivery_paise=rupees_to_paise(number(body.delivery_rupees, 10_000_000)),
+        delivery_percent=number(body.delivery_percent, 100),
+        warranty_months=int(months) if months.isascii() and months.isdigit() else None,
+        brand=brand or None,
+    )
 
 
 def supplier_words(transcript: Any) -> str | None:
@@ -166,7 +205,6 @@ NOTICE_FIRST = {
     "Hindi": "मैं दुभाष, AI असिस्टेंट हूँ, और यह कॉल रिकॉर्ड हो रही है।",
     "English": "I am Dubash, an AI assistant, and this call is recorded.",
 }
-NEXT_PRICE = re.compile(r"(\d+(?:\.\d+)?) rupees for (?:each piece|the whole job)")
 ASKS_BUDGET = re.compile(
     r"\bbudget\b|\bbajat\b|बजट|\b(?:most|maximum|max|highest)\b[^.?!]*\b(?:pay|spend|go)\b"
     r"|कितना (?:दे|खर्च)",
@@ -264,8 +302,8 @@ def record(body: RecordOffer, db: Database) -> Reply:
             confirmed=read_yes(body.confirmed),
             final=read_yes(body.final),
         )
-        reply = record_offer(db, conversation, heard, words).as_json()
-        job = job_of(db, conversation["task_id"])
+        answer = record_offer(db, conversation, heard, words, read_terms(body))
+        reply = answer.as_json()
         if words:
             name = db.execute(
                 "SELECT user_name FROM tasks WHERE id = ?", (conversation["task_id"],)
@@ -277,13 +315,7 @@ def record(body: RecordOffer, db: Database) -> Reply:
                 buyer = "अपने ग्राहक" if name == NOBODY else f"{name} जी"
                 line = f"आपके समय के लिए धन्यवाद। मैं {buyer} को बता दूँगी, फ़ैसला उनका रहेगा। नमस्ते।"
             else:
-                line = HINDI_LINES.get(reply["move"])
-            if "very last price" in reply["say"]:
-                line = job.last_price_in_hindi
-            if reply["move"] == Move.ASK_LOWER and (price := NEXT_PRICE.search(reply["say"])):
-                line = job.asks_in_hindi["Keep" in reply["say"]].format(price=price[1])
-            if reply["move"] == Move.MENTION_RIVAL:
-                line = job.rival_in_hindi.format(price=reply["rival_price_rupees"])
+                line = answer.hindi or HINDI_LINES.get(reply["move"])
             if language_of(words) == "Hindi" and line:
                 reply["say"] += f" Say it like this: {line}"
             reply["say"] = notice_first(db, conversation, reply["say"], words)

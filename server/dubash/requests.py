@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from dataclasses import asdict
 from datetime import date
 from typing import Annotated, Literal
 
@@ -11,11 +12,12 @@ from .clock import now, to_text
 from .conversations.manager import MAX_AT_ONCE
 from .db import new_id, transaction
 from .desk.jobs import Kind
+from .desk.terms import Needs
 from .finder.suppliers import MOST_SUPPLIERS
 from .languages import UserLanguage
 from .memory import find_or_add
 from .money import rupees_to_paise
-from .planner.plan import mentions_price
+from .planner.plan import Offered, mentions_price
 
 # Who plays the people that Dubash talks to.
 CARDS: dict[str, str] = {"buy": "supplier", "repair": "repair"}
@@ -45,6 +47,8 @@ class NewTask(BaseModel):
     quantity: int = Field(gt=0, le=1_000_000)
     needed_by: date
     max_price_rupees: str
+    needs: Needs = Needs()
+    can_offer: list[Offered] = Field(default=[], max_length=3)
     shareable_facts: list[Annotated[str, Field(max_length=200)]] = Field(default=[], max_length=10)
     # Played by an AI. Without them, the task is only for real shops.
     suppliers: list[Supplier] = Field(default=[], max_length=MAX_AT_ONCE)
@@ -78,8 +82,8 @@ def add_task(db: sqlite3.Connection, task: NewTask) -> str:
     with transaction(db):
         db.execute(
             "INSERT INTO tasks (id, state, user_name, user_language, item, quantity, needed_by,"
-            " max_price_paise, shareable_facts, created_at, job)"
-            " VALUES (?, 'AwaitingPlanApproval', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " max_price_paise, shareable_facts, created_at, job, needs, can_offer)"
+            " VALUES (?, 'AwaitingPlanApproval', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 task_id,
                 task.user_name,
@@ -91,6 +95,8 @@ def add_task(db: sqlite3.Connection, task: NewTask) -> str:
                 json.dumps(task.shareable_facts),
                 to_text(now()),
                 task.job,
+                json.dumps(asdict(task.needs), ensure_ascii=False),
+                json.dumps(task.can_offer),
             ),
         )
         for position, supplier in enumerate(task.suppliers, start=1):

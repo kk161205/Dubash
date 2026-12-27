@@ -1,0 +1,259 @@
+"""What an offer really includes: tax, delivery, a bill, a warranty and the brand.
+
+The cheapest first price is often not the cheapest order, so offers are compared by what one
+piece costs in the end. Nothing here is ever guessed: a term that nobody answered is unknown.
+"""
+
+import json
+import re
+import sqlite3
+from dataclasses import asdict, dataclass, replace
+
+# Most goods have this rate. It is used only if a shop says "plus GST" and gives no rate.
+USUAL_GST = 18
+
+TOPICS = {
+    "gst": r"\bgst\b|\btax\b|जीएसटी|जी\.?एस\.?टी|टैक्स",
+    # "The price is with GST" is not yet a promise of a bill.
+    "bill": r"\bbill\b|\binvoice\b|\breceipt\b|\bslip\b|बिल|रसीद|पर्ची",
+    "delivery": r"\bdeliver\w*|\btransport\w*|\bfreight\b|\bpick ?up\b|\bcollect\b|\bbhada\b"
+    r"|डिलीवर|डिलिवर|भाड़ा|पहुँचा|पहुंचा|ट्रांसपोर्ट|उठा|ले जाना",
+    "warranty": r"\bwarrant\w*|\bguarant\w*|वारंटी|वॉरंटी|गारंटी",
+    "brand": r"\bbrand\w*|\bcompany\b|\blocal\b|\bmake\b|ब्रांड|ब्रैंड|कंपनी|लोकल",
+}
+# "It should be fine" is not an answer.
+UNSURE = re.compile(
+    r"\b(?:maybe|perhaps|probably|not sure|don.?t know|should be|have to (?:check|ask)|i think"
+    r"|shayad|pata nahi|dekh\w* (?:lenge|padega|hoga))\b"
+    r"|शायद|पता नहीं|मालूम नहीं|पक्का नहीं (?:कह|बता)|देखना (?:पड़ेगा|होगा)|देख ले|पूछना|पूछकर",
+    re.IGNORECASE,
+)
+
+
+# How the report says each problem, in English and in Hindi. "But it ..."
+PROBLEMS = {
+    "no_bill": ("gives no GST bill", "जीएसटी बिल नहीं देते"),
+    "bill_unknown": ("did not say if there is a GST bill", "जीएसटी बिल के बारे में नहीं बताया"),
+    "no_warranty": ("gives no warranty", "वारंटी नहीं देते"),
+    "short_warranty": ("gives a shorter warranty than you need", "आपकी ज़रूरत से कम वारंटी देते हैं"),
+    "warranty_unknown": ("did not say if there is a warranty", "वारंटी के बारे में नहीं बताया"),
+    "other_brand": ("has another brand", "दूसरा ब्रांड रखते हैं"),
+    "brand_unknown": ("did not name the brand", "ब्रांड नहीं बताया"),
+    "no_delivery": ("does not deliver", "डिलीवरी नहीं करते"),
+    "delivery_unknown": ("did not say if they deliver", "डिलीवरी के बारे में नहीं बताया"),
+}
+
+
+@dataclass(frozen=True)
+class Needs:
+    """What the user will not do without."""
+
+    bill: bool = False
+    warranty_months: int | None = None
+    brand: str | None = None
+    delivery: bool = False
+
+    def in_words(self) -> list[str]:
+        words = ["a GST bill"] if self.bill else []
+        if self.warranty_months:
+            words.append(f"a warranty of {self.warranty_months} months")
+        if self.brand:
+            words.append(f"the brand {self.brand}")
+        if self.delivery:
+            words.append("delivery")
+        return words
+
+
+@dataclass(frozen=True)
+class Terms:
+    # "included" or "extra", and None if nobody said.
+    gst: str | None = None
+    gst_percent: float | None = None
+    bill: bool | None = None
+    # "included", "extra", or "none" if they do not deliver.
+    delivery: str | None = None
+    # For the whole order.
+    delivery_paise: int | None = None
+    delivery_percent: float | None = None
+    # 0 means that there is none.
+    warranty_months: int | None = None
+    brand: str | None = None
+
+    def all_in(self, price_paise: int, quantity: int) -> int:
+        """What one piece costs in the end, as far as it is known."""
+        extra = 0.0
+        if self.gst == "extra":
+            extra += self.gst_percent or USUAL_GST
+        if self.delivery == "extra":
+            extra += self.delivery_percent or 0
+        paise = price_paise + round(price_paise * extra / 100)
+        if self.delivery == "extra" and self.delivery_paise:
+            paise += -(-self.delivery_paise // quantity)
+        return paise
+
+    @property
+    def delivery_cost_is_open(self) -> bool:
+        cost = self.delivery_paise or self.delivery_percent
+        return self.delivery == "extra" and not cost
+
+    @property
+    def cost_is_known(self) -> bool:
+        answered = self.gst is not None and self.delivery is not None
+        return answered and not self.delivery_cost_is_open
+
+    def problems(self, needs: Needs) -> list[str]:
+        """The needs that are not met, as keys of PROBLEMS. No answer counts as not met."""
+        found = []
+        if needs.bill and not self.bill:
+            found.append("no_bill" if self.bill is False else "bill_unknown")
+        if needs.warranty_months and (self.warranty_months or 0) < needs.warranty_months:
+            if self.warranty_months is None:
+                found.append("warranty_unknown")
+            else:
+                found.append("short_warranty" if self.warranty_months else "no_warranty")
+        if needs.brand and not (self.brand and needs.brand.lower() in self.brand.lower()):
+            found.append("brand_unknown" if self.brand is None else "other_brand")
+        if needs.delivery and self.delivery in (None, "none"):
+            found.append("no_delivery" if self.delivery else "delivery_unknown")
+        return found
+
+    def told(self) -> str:
+        """Everything that matters, also what nobody said, so that a model cannot fill it in."""
+        delivery = "not said"
+        if self.delivery == "included":
+            delivery = "included in the price"
+        elif self.delivery == "none":
+            delivery = "not offered"
+        elif self.delivery == "extra":
+            delivery = "costs extra"
+        warranty = "not said"
+        if self.warranty_months is not None:
+            warranty = f"{self.warranty_months} months" if self.warranty_months else "none"
+        gst = {None: "not said", "included": "included in the price", "extra": "costs extra"}
+        bill = {None: "not said", True: "yes", False: "no"}
+        return (
+            f"GST: {gst[self.gst]}. GST bill: {bill[self.bill]}."
+            f" Delivery: {delivery}. Warranty: {warranty}. Brand: {self.brand or 'not said'}."
+        )
+
+    def in_words(self) -> str:
+        """For the repeat, so that the supplier also says yes to these."""
+        parts = []
+        if self.gst:
+            parts.append(
+                "with GST"
+                if self.gst == "included"
+                else f"plus {self.gst_percent or USUAL_GST:g}% GST"
+            )
+        if self.delivery == "included":
+            parts.append("with delivery")
+        elif self.delivery == "none":
+            parts.append("without delivery")
+        elif self.delivery == "extra":
+            cost = (
+                f"{self.delivery_paise // 100} rupees"
+                if self.delivery_paise
+                else f"{self.delivery_percent:g}%"
+                if self.delivery_percent
+                else "something"
+            )
+            parts.append(f"with {cost} extra for delivery")
+        if self.bill is not None:
+            parts.append("with a GST bill" if self.bill else "without a GST bill")
+        if self.warranty_months:
+            parts.append(f"with {self.warranty_months} months of warranty")
+        return ", ".join(parts)
+
+
+def cost_in_words(terms: Terms, language: str) -> str:
+    """What comes with the price or on top of it, for the report."""
+    hindi = language == "Hindi"
+    included = [
+        ("GST", "जीएसटी")[hindi] if terms.gst == "included" else "",
+        ("delivery", "डिलीवरी")[hindi] if terms.delivery == "included" else "",
+    ]
+    extra = [
+        ("GST", "जीएसटी")[hindi] if terms.gst == "extra" else "",
+        ("delivery", "डिलीवरी")[hindi] if terms.delivery == "extra" else "",
+    ]
+    both = " और " if hindi else " and "
+    included, extra = both.join(filter(None, included)), both.join(filter(None, extra))
+    if hindi:
+        return ", ".join(
+            filter(None, (included and f"{included} के साथ", extra and f"{extra} अलग से"))
+        )
+    return ", ".join(filter(None, (included and f"with {included}", extra and f"plus {extra}")))
+
+
+def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Terms:
+    """Check the agent's claims: the words must be about it, or answer Dubash's question."""
+    if words is None or UNSURE.search(words):
+        return Terms()
+
+    def about(topic: str) -> bool:
+        return topic in asked or bool(re.search(TOPICS[topic], words, re.IGNORECASE))
+
+    def named(number: float | None) -> bool:
+        return number is not None and f"{number:g}" in words.replace(",", "")
+
+    if heard.gst_percent is not None and not named(heard.gst_percent):
+        heard = replace(heard, gst_percent=None)
+    if heard.delivery_percent is not None and not named(heard.delivery_percent):
+        heard = replace(heard, delivery_percent=None)
+    if heard.delivery_paise is not None and not named(heard.delivery_paise / 100):
+        heard = replace(heard, delivery_paise=None)
+    if not about("gst"):
+        heard = replace(heard, gst=None, gst_percent=None)
+    if not about("bill"):
+        heard = replace(heard, bill=None)
+    if not about("delivery"):
+        heard = replace(heard, delivery=None, delivery_paise=None, delivery_percent=None)
+    if not about("warranty"):
+        heard = replace(heard, warranty_months=None)
+    if not about("brand"):
+        heard = replace(heard, brand=None)
+    return heard
+
+
+def load_needs(db: sqlite3.Connection, task_id: str) -> Needs:
+    row = db.execute("SELECT needs FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    return Needs(**json.loads(row["needs"]))
+
+
+def load_terms(db: sqlite3.Connection, conversation_id: str) -> Terms:
+    row = db.execute(
+        "SELECT terms FROM offer_terms WHERE conversation_id = ?", (conversation_id,)
+    ).fetchone()
+    return Terms(**json.loads(row["terms"])) if row else Terms()
+
+
+def add_terms(db: sqlite3.Connection, conversation_id: str, heard: Terms) -> Terms:
+    """What a shop says later counts more than what it said before."""
+    new = {name: value for name, value in asdict(heard).items() if value is not None}
+    terms = replace(load_terms(db, conversation_id), **new)
+    if new:
+        db.execute(
+            "INSERT OR REPLACE INTO offer_terms VALUES (?, ?)",
+            (conversation_id, json.dumps(asdict(terms), ensure_ascii=False)),
+        )
+    return terms
+
+
+def questions(terms: Terms, needs: Needs, goods: bool) -> dict[str, str]:
+    """What is still unknown and matters, by topic. The most important comes first."""
+    asks = {}
+    if goods and terms.gst is None:
+        asks["gst"] = "if the price is with GST"
+    if goods and (terms.delivery is None or terms.delivery_cost_is_open):
+        asks["delivery"] = (
+            "how much the delivery costs"
+            if terms.delivery == "extra"
+            else "if delivery is included"
+        )
+    if needs.bill and terms.bill is None:
+        asks["bill"] = "if they give a GST bill"
+    if needs.warranty_months and terms.warranty_months is None:
+        asks["warranty"] = "how long the warranty is"
+    if needs.brand and terms.brand is None:
+        asks["brand"] = "which brand it is"
+    return asks

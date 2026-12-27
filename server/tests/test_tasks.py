@@ -13,6 +13,7 @@ from openpyxl import Workbook
 from dubash.clock import now, to_text
 from dubash.conversations.manager import ConversationManager
 from dubash.db import create_tables, new_id
+from dubash.desk.terms import Terms
 from dubash.main import create_app
 from dubash.memory import find_or_add, remember
 from dubash.money import with_commas
@@ -44,6 +45,9 @@ def reply(text, **calls):
     )
 
 
+SHOP_SAYS = "हाँ, सही है। जीएसटी और डिलीवरी शामिल है। यह आख़िरी दाम है।"
+
+
 class Scripted:
     """Plays every part. Dubash takes the first price and repeats it."""
 
@@ -60,7 +64,7 @@ class Scripted:
         if system.startswith("You know what things cost"):
             self.priced = messages[1]["content"]
             return json.dumps({"like": "it", "low": 650, "high": 750})
-        return json.dumps({"say": "हाँ, सही है। यह आख़िरी दाम है।", "goodbye": False})
+        return json.dumps({"say": SHOP_SAYS, "goodbye": False})
 
     def chat(self, messages, **options):
         if self.gate:
@@ -74,6 +78,7 @@ class Scripted:
         done = [m["tool_calls"][0]["id"] for m in messages if m.get("tool_calls")]
         spoken = sum(m["role"] == "user" for m in messages)
         terms = {"quantity": 50, "delivery_date": "2026-12-30"}
+        terms |= {} if confirming else {"gst": "included", "delivery": "included"}
         if spoken == 1:
             return reply("Namaste, I am an AI and this is recorded.")
         if confirming:
@@ -354,6 +359,13 @@ def test_the_report_mentions_everyone():
             "price": "₹650",
             "total": "₹32,500",
             "delivery": "28 December",
+            "terms": Terms(gst="included", delivery="included"),
+        },
+        "passed over": {
+            "name": "Shop B",
+            "price": "₹600",
+            "in the end": "₹708",
+            "problems": [],
         },
         "suppliers": [
             {"name": "Shop A", "result": "gave an offer", "price": "₹650 for each piece"},
@@ -367,10 +379,12 @@ def test_the_report_mentions_everyone():
         ],
     }
     english = write_report(facts, "English")
-    assert "Shop B offered ₹760 by 29 December, which is above your limit." in english
+    assert "₹650 each with GST and delivery, ₹32,500 in all" in english
+    assert "Shop B said ₹600, but with everything that is ₹708." in english
     assert "Shop C was busy. I will call again at 26 December, 11:00 am." in english
     hindi = write_report(facts, "Hindi")
-    assert "₹760" in hindi and "Shop C के पास समय नहीं था।" in hindi
+    assert "जीएसटी और डिलीवरी के साथ" in hindi and "₹708 पड़ता है" in hindi
+    assert "Shop C के पास समय नहीं था।" in hindi
 
 
 def test_an_unconfirmed_price_is_not_called_no_price(

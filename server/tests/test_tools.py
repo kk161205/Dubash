@@ -208,7 +208,7 @@ def test_a_question_is_answered_before_the_next_move(api, new_talk, words, first
 def test_a_hindi_line_is_given_only_for_hindi(api, new_talk):
     hindi = offer_body(new_talk("Shop"), original_words="एक का दाम ₹720 है।")
     english = offer_body(new_talk("Shop 2"), original_words="It is ₹720 for one.")
-    assert "इतने बड़े ऑर्डर" in api.post("/tools/record_offer", json=hindi).json()["say"]
+    assert "एक ही ऑर्डर" in api.post("/tools/record_offer", json=hindi).json()["say"]
     assert "ऑर्डर" not in api.post("/tools/record_offer", json=english).json()["say"]
 
 

@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -23,26 +24,21 @@ from .config import PROGRAM, Settings, get_settings
 from .conversations.text import TextSession
 from .credits import CreditGuard, SpendingRefused
 from .db import connect, create_tables, new_id, transaction
+from .desk.jobs import OFFERS
 from .desk.offers import best_offers
+from .desk.terms import Needs, load_terms
 from .llm import SarvamLLM
 from .suppliers.haggler import Haggler, HagglerBrain, Job
 
-# The words in which the person would have said these things.
-MUST_HAVES = {"gst_bill": "It must come with a GST bill"}
-REASONS = {
-    "pays_now": "They can pay at once",
-    "pick_up": "They can pick it up themselves",
-    "repeat": "They buy this regularly",
-}
 HEAD_START_SECONDS = 60
 
 
-def facts_of(job: Job) -> list[str]:
-    needs = [
-        MUST_HAVES.get(one) or f"It must have a warranty of {one.removeprefix('warranty_')} months"
-        for one in job.must_have
-    ]
-    return needs + [REASONS[one] for one in job.true_reasons if one in REASONS]
+def needs_of(job: Job) -> Needs:
+    warranty = [one for one in job.must_have if one.startswith("warranty_")]
+    return Needs(
+        bill="gst_bill" in job.must_have,
+        warranty_months=int(warranty[0].removeprefix("warranty_")) if warranty else None,
+    )
 
 
 def add_job(db: Any, job: Job) -> tuple[str, list[str]]:
@@ -52,16 +48,18 @@ def add_job(db: Any, job: Job) -> tuple[str, list[str]]:
     with transaction(db):
         db.execute(
             "INSERT INTO tasks (id, state, user_name, user_language, item, quantity, needed_by,"
-            " max_price_paise, shareable_facts, created_at, job)"
-            " VALUES (?, 'Talking', 'Asha', 'English', ?, ?, ?, ?, ?, ?, 'buy')",
+            " max_price_paise, shareable_facts, created_at, job, needs, can_offer)"
+            " VALUES (?, 'Talking', 'Asha', 'English', ?, ?, ?, ?, ?, ?, 'buy', ?, ?)",
             (
                 task,
                 job.item,
                 job.quantity,
                 (india_today() + timedelta(days=job.days)).isoformat(),
                 round(job.limit * 100),
-                json.dumps(facts_of(job)),
+                "[]",
                 moment,
+                json.dumps(asdict(needs_of(job))),
+                json.dumps([one for one in job.true_reasons if one in OFFERS]),
             ),
         )
         for number in range(1, len(job.suppliers) + 1):
@@ -147,6 +145,7 @@ class Arena:
                 " ORDER BY rowid",
                 (conversation,),
             ).fetchall()
+            understood = asdict(load_terms(db, conversation))
         finally:
             db.close()
         dubash = [turn.text for turn in session.turns if turn.speaker == "dubash"]
@@ -196,6 +195,8 @@ class Arena:
                 name: {"said": brain.said_terms.get(name), "truth": value}
                 for name, value in truth.items()
             },
+            # What Dubash wrote down, to compare with the truth.
+            "understood": understood,
             "outcome": row["outcome"],
             "hung_up": brain.hung_up,
             "mood_end": brain.mood,

@@ -9,6 +9,7 @@ from datetime import date
 from ..clock import india_today, spoken_date
 from ..money import format_rupees, rupees_to_paise
 from .jobs import JOBS
+from .terms import Needs, load_terms
 
 # Dubash speaks for this person if it does not know a name.
 NOBODY = "एक ग्राहक"
@@ -65,7 +66,7 @@ class ConfirmBrief:
 def build_confirm_brief(db: sqlite3.Connection, conversation_id: str) -> ConfirmBrief:
     row = db.execute(
         "SELECT tasks.user_name, tasks.item, tasks.job, contacts.name, contacts.preferred_language,"
-        " offers.price_paise, offers.quantity, offers.delivery_date"
+        " offers.price_paise, offers.quantity, offers.delivery_date, offers.conversation_id"
         " FROM conversations JOIN tasks ON tasks.id = conversations.task_id"
         " JOIN contacts ON contacts.id = conversations.contact_id"
         " JOIN approvals ON approvals.id = conversations.approval_id"
@@ -80,7 +81,16 @@ def build_confirm_brief(db: sqlite3.Connection, conversation_id: str) -> Confirm
         start_language=row["preferred_language"] or "Hindi",
         item=row["item"],
         quantity=row["quantity"],
-        need=job.need(row["quantity"], row["item"]),
+        # The user said yes to these too, so the supplier hears them again.
+        need=", ".join(
+            filter(
+                None,
+                (
+                    job.need(row["quantity"], row["item"]),
+                    load_terms(db, row["conversation_id"]).in_words(),
+                ),
+            )
+        ),
         price_name=job.price_name,
         day_name=job.day_name,
         price_rupees=format_rupees(row["price_paise"]),
@@ -97,6 +107,8 @@ def build_brief(db: sqlite3.Connection, conversation_id: str) -> AgentBrief:
         (conversation_id,),
     ).fetchone()
     shared = json.loads(row["shareable_facts"])
+    if needs := Needs(**json.loads(row["needs"])).in_words():
+        shared.append(f"It must come with {' and '.join(needs)}")
     if db.execute(
         "SELECT 1 FROM conversations AS now JOIN conversations AS before"
         " ON before.task_id = now.task_id AND before.contact_id = now.contact_id"

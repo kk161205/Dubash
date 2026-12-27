@@ -227,6 +227,10 @@ class SupplierBrain:
         self._numbers = (REPAIR_PRICES if self.card.work == "repair" else WITH_PRICES).format(
             quantity=delivery.quantity_available, delivery=f"{day:%A} {day.day} {day:%B}"
         )
+        self._numbers += (
+            "\nSay these only when Dubash asks about them, and then exactly so: "
+            + self.card.includes.in_words(self.card.work)
+        )
         self._fallback = {
             language: line.format(quantity=delivery.quantity_available, day=f"{day.day} {day:%B}")
             for language, line in FALLBACK[self.card.work].items()

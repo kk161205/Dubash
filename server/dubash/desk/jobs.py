@@ -20,9 +20,6 @@ class Job:
     ask_day: str
     can_do: str
     repeat: str
-    first_reason: str
-    second_reason: str
-    asks_in_hindi: tuple[str, str]
     last_price_in_hindi: str
     rival_in_hindi: str
 
@@ -37,13 +34,7 @@ BUY = Job(
     ask_day="what the exact delivery date is",
     can_do="can supply {quantity} pieces by {day} or on any day before that",
     repeat="{price} rupees for each piece, for an order of {quantity} {item}, by {day}",
-    first_reason="this is a bit high for an order of {quantity} {item}",
-    second_reason="all {quantity} {item} are one single order",
-    asks_in_hindi=(
-        "जी, इतने बड़े ऑर्डर के लिए यह थोड़ा ज़्यादा है। एक का {price} रुपये हो पाएगा?",
-        "समझती हूँ जी, पर पूरा ऑर्डर एक साथ है। क्या {price} रुपये तक आ सकते हैं?",
-    ),
-    last_price_in_hindi="अच्छा, तो इस ऑर्डर के लिए आपका आख़िरी भाव क्या होगा?",
+    last_price_in_hindi="इस ऑर्डर के लिए आपका आख़िरी भाव क्या होगा?",
     rival_in_hindi="जी, मेरे पास {price} रुपये का एक और ऑफ़र है। क्या आप इससे बेहतर कर पाएँगे?",
 )
 REPAIR = Job(
@@ -53,16 +44,50 @@ REPAIR = Job(
     ask_day="which day they can come",
     can_do="can come by {day} or on any day before that",
     repeat="{price} rupees for the whole job, with the visit and parts, coming on {day}",
-    first_reason="this is a bit high for this job",
-    second_reason="you would like one price for everything, with the visit and parts",
-    asks_in_hindi=(
-        "जी, इस काम के लिए यह थोड़ा ज़्यादा है। {price} रुपये में हो पाएगा?",
-        "समझती हूँ जी। आने का और सामान का सब मिलाकर {price} रुपये में कर पाएँगे?",
-    ),
-    last_price_in_hindi="अच्छा, तो इस काम के लिए आपका आख़िरी भाव क्या होगा?",
+    last_price_in_hindi="इस काम के लिए आपका आख़िरी भाव क्या होगा?",
     rival_in_hindi="जी, मेरे पास {price} रुपये का एक और ऑफ़र है। क्या आप इससे बेहतर कर पाएँगे?",
 )
 JOBS: dict[str, Job] = {"buy": BUY, "repair": REPAIR}
+
+
+@dataclass(frozen=True)
+class Reason:
+    """A true reason for a lower price. Each one is used once in a talk."""
+
+    english: str
+    hindi: str
+
+
+# What the user can offer in return. It is said as a condition, because nothing is agreed yet.
+OFFERS = {
+    "pays_now": Reason(
+        "if the payment comes at once",
+        "जी, अगर पैसे तुरंत मिल जाएँ, तो",
+    ),
+    "pick_up": Reason(
+        "if the buyer picks it up themselves",
+        "जी, अगर सामान वे ख़ुद उठा लें, तो",
+    ),
+    "repeat": Reason(
+        "as the buyer needs this regularly",
+        "जी, उन्हें यह सामान बार-बार चाहिए होता है, तो",
+    ),
+}
+
+
+def true_reasons(job: Job, quantity: int, can_offer: list[str]) -> list[Reason]:
+    """The strongest first. Dubash does not know if a price is high, so it never says so."""
+    reasons = [OFFERS[one] for one in OFFERS if one in can_offer]
+    if job is REPAIR:
+        everything = "for everything together, with the visit and parts"
+        return [*reasons, Reason(everything, "जी, आने का और सामान का सब मिलाकर")]
+    if quantity > 1:
+        reasons.append(
+            Reason(
+                f"as all {quantity} are one single order", f"जी, पूरे {quantity} एक ही ऑर्डर में हैं, तो"
+            )
+        )
+    return reasons
 
 
 def job_of(db: sqlite3.Connection, task_id: str) -> Job:

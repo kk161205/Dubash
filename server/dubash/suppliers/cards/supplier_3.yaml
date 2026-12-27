@@ -15,6 +15,7 @@ pricing:
 delivery:
   days: 4
   quantity_available: 100
+includes: {gst: extra, delivery: 3}
 behaviour:
   interrupts: often
   cut_ins:

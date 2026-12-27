@@ -11,12 +11,14 @@ from typing import Any
 from ..clock import spoken_time
 from ..desk.follow_ups import next_call
 from ..desk.jobs import JOBS
-from ..desk.offers import best_offers, load_limits
-from ..money import rupees_to_paise, with_commas
+from ..desk.offers import best_offers, confirmed_offers
+from ..desk.terms import PROBLEMS, cost_in_words
+from ..money import with_commas
 
 WRITTEN_BY_CODE = ("Hindi", "English")
 CALL_AGAIN = "I will call them again on my own at"
 ABOVE_LIMIT = "gave an offer above the limit"
+LACKS_NEED = "does not meet every need"
 OUTCOMES = {
     "offer": "gave an offer",
     "no_offer": "gave no offer that works",
@@ -32,19 +34,30 @@ def spoken_day(iso: str) -> str:
     return f"{day.day} {day:%B}"
 
 
-def closest_offer(db: sqlite3.Connection, task_id: str) -> sqlite3.Row | None:
-    """The cheapest confirmed offer that meets the other terms but is above the limit."""
-    limits = load_limits(db, task_id)
-    return db.execute(
-        "SELECT offers.*, contacts.name FROM offers"
-        " JOIN conversations ON conversations.id = offers.conversation_id"
-        " JOIN contacts ON contacts.id = conversations.contact_id"
-        " WHERE conversations.task_id = ? AND conversations.kind = 'quote'"
-        " AND offers.valid = 1 AND offers.confirmed = 1 AND offers.quantity >= ?"
-        " AND offers.delivery_date <= ? AND offers.price_paise > ?"
-        " ORDER BY offers.price_paise LIMIT 1",
-        (task_id, limits.quantity, limits.needed_by.isoformat(), limits.max_price_paise),
-    ).fetchone()
+def closest_offer(db: sqlite3.Connection, task_id: str) -> dict[str, Any] | None:
+    """The cheapest confirmed offer in time, when none meets the limit and every need."""
+    offers = confirmed_offers(db, task_id)
+    # Lacking a need is worse than costing more, because a limit can be raised.
+    return min(offers, key=lambda one: (len(one["problems"]), one["all_in_paise"]), default=None)
+
+
+def _why(best: dict[str, Any], others: list[dict[str, Any]], names: dict[str, str]) -> Any:
+    """A shop that sounded cheaper than the best offer, and what is wrong with it."""
+    cheaper = [
+        one
+        for one in others
+        if one["price_paise"] < best["price_paise"]
+        and (one["all_in_paise"] > best["all_in_paise"] or one["problems"])
+    ]
+    if not cheaper:
+        return None
+    one = min(cheaper, key=lambda offer: offer["price_paise"])
+    return {
+        "name": names[one["contact_id"]],
+        "price": f"₹{with_commas(one['price_paise'])}",
+        "problems": one["problems"],
+        "in the end": f"₹{with_commas(one['all_in_paise'])}",
+    }
 
 
 def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
@@ -60,6 +73,7 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
     }
     good = best_offers(db, task_id)
     closest = None if good else closest_offer(db, task_id)
+    confirmed = {one["conversation_id"]: one for one in confirmed_offers(db, task_id)}
     suppliers = []
     for row in db.execute(
         "SELECT conversations.*, contacts.name, contacts.best_time FROM conversations"
@@ -76,13 +90,21 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
             " WHERE conversation_id = ? AND valid = 1 AND confirmed = 1",
             (row["id"],),
         ).fetchone()
+        offer = offer and dict(offer)
         fact = {"name": row["name"], "result": OUTCOMES[row["outcome"]]}
         if offer:
             fact |= {
                 "price": f"₹{with_commas(offer['price_paise'])} {JOBS[task['job']].each}",
                 "delivery": spoken_day(offer["delivery_date"]),
             }
-            if offer["price_paise"] > task["max_price_paise"]:
+            known = confirmed.get(row["id"])
+            if known and known["all_in_paise"] != offer["price_paise"]:
+                fact["in the end"] = f"₹{with_commas(known['all_in_paise'])}"
+            if known and known["problems"]:
+                fact["result"], fact["problems"] = LACKS_NEED, known["problems"]
+            elif (known or offer | {"all_in_paise": offer["price_paise"]})["all_in_paise"] > task[
+                "max_price_paise"
+            ]:
                 # Dubash told this supplier that the user will decide, so say it clearly.
                 fact["result"] = ABOVE_LIMIT
         elif heard := db.execute(
@@ -108,9 +130,13 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
         facts["best offer"] = {
             "name": names[best["contact_id"]],
             "price": f"₹{with_commas(best['price_paise'])}",
-            "total": f"₹{with_commas(best['price_paise'] * task['quantity'])}",
+            "total": f"₹{with_commas(best['all_in_paise'] * task['quantity'])}",
             "delivery": spoken_day(best["delivery_date"]),
+            "terms": best["terms"],
         }
+        if best["all_in_paise"] != best["price_paise"]:
+            facts["best offer"]["in the end"] = f"₹{with_commas(best['all_in_paise'])}"
+        facts["passed over"] = _why(best, list(confirmed.values()), names)
         same = [
             names[row["contact_id"]]
             for row in good[1:]
@@ -120,11 +146,11 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
         if same:
             facts["equally good"] = same
     if closest:
-        above = closest["price_paise"] - task["max_price_paise"]
-        facts["closest offer above the limit"] = {
-            "name": closest["name"],
-            "price": f"₹{with_commas(closest['price_paise'])}",
-            "above the limit by": f"₹{with_commas(above)}",
+        facts["closest"] = {
+            "name": names[closest["contact_id"]],
+            "price": f"₹{with_commas(closest['all_in_paise'])}",
+            "above": closest["all_in_paise"] > task["max_price_paise"],
+            "problems": closest["problems"],
         }
     return facts
 
@@ -164,94 +190,123 @@ def in_hindi(when: str) -> str:
 
 
 def _others(facts: dict[str, Any], language: str) -> str:
-    """One short sentence for each supplier who did not make the best offer."""
-    best = facts["best offer"]
-    by, until = ("for a visit on", "को आकर") if facts.get("job") == "repair" else ("by", "तक")
+    """The suppliers who did not make the best offer. The table on the screen shows every price."""
+    best, hindi = facts["best offer"], language == "Hindi"
+    priced = [fact for fact in facts["suppliers"] if "price" in fact]
     lines = []
-    priced = sum("price" in fact for fact in facts["suppliers"])
-    # A list of prices is tiring to hear, and the screen shows them all.
-    together = bool(best) and priced > 2
-    if together:
-        lines.append(
-            f"बाकी {priced - 1} दाम इससे बेहतर नहीं हैं।"
-            if language == "Hindi"
-            else f"The other {priced - 1} offers are not better."
-        )
-    asked = [fact for fact in facts["suppliers"] if "price" in fact]
-    all_above = len(asked) > 1 and all(fact["result"] == ABOVE_LIMIT for fact in asked)
-    if all_above:
-        # The user has to choose a new limit, and for that only the lowest price matters.
-        lowest = min(asked, key=lambda fact: rupees_to_paise(fact["price"].split()[0]) or 0)
-        price = lowest["price"].split()[0]
-        lines.append(
-            f"सबसे कम दाम {price} था, {lowest['name']} से।"
-            if language == "Hindi"
-            else f"The lowest price was {price}, from {lowest['name']}."
-        )
+    if best:
+        if len(priced) > 1:
+            lines.append(_passed_over(facts, len(priced) - 1, hindi))
+    elif closest := facts.get("closest"):
+        lines.append(_closest(closest, len(priced), hindi))
     for fact in facts["suppliers"]:
-        name, price, time = fact["name"], fact.get("price"), fact.get(CALL_AGAIN)
-        if best and name == best["name"]:
+        name, time = fact["name"], fact.get(CALL_AGAIN)
+        if fact in priced:
             continue
-        if price and (together or all_above):
-            continue
-        price = price and price.split()[0]
-        above = fact["result"] == ABOVE_LIMIT
-        if language == "Hindi":
-            if price:
-                extra = ", जो आपकी सीमा से ज़्यादा है" if above else ""
-                lines.append(
-                    f"{name} ने {price} का दाम दिया, {in_hindi(fact['delivery'])} {until}{extra}।"
-                )
-            elif fact["result"] == OUTCOMES["busy"]:
+        if fact["result"] == OUTCOMES["busy"]:
+            if hindi:
                 again = f" मैं {in_hindi(time)} फिर बात करूँगी।" if time else ""
                 lines.append(f"{name} के पास समय नहीं था।{again}")
-            elif heard := fact.get("unconfirmed"):
-                lines.append(f"{name} ने {heard} कहा, पर उसे पक्का नहीं किया।")
             else:
-                lines.append(f"{name} से कोई दाम नहीं मिला।")
-        elif price:
-            extra = ", which is above your limit" if above else ""
-            lines.append(f"{name} offered {price} {by} {fact['delivery']}{extra}.")
-        elif fact["result"] == OUTCOMES["busy"]:
-            again = f" I will call again at {time}." if time else ""
-            lines.append(f"{name} was busy.{again}")
+                again = f" I will call again at {time}." if time else ""
+                lines.append(f"{name} was busy.{again}")
         elif heard := fact.get("unconfirmed"):
-            lines.append(f"{name} said {heard} but did not confirm it.")
+            lines.append(
+                f"{name} ने {heard} कहा, पर उसे पक्का नहीं किया।"
+                if hindi
+                else f"{name} said {heard} but did not confirm it."
+            )
         else:
-            lines.append(f"{name} gave no price.")
+            lines.append(f"{name} से कोई दाम नहीं मिला।" if hindi else f"{name} gave no price.")
     return " ".join(lines)
+
+
+def _passed_over(facts: dict[str, Any], others: int, hindi: bool) -> str:
+    """Why the best offer is the best, although another one may sound cheaper."""
+    over = facts.get("passed over")
+    if not over:
+        if hindi:
+            return "बाकी दाम इससे बेहतर नहीं हैं।" if others > 1 else "दूसरा दाम इससे बेहतर नहीं है।"
+        return (
+            "The other offers are not better." if others > 1 else "The other offer is not better."
+        )
+    if over["problems"]:
+        problem = PROBLEMS[over["problems"][0]][hindi]
+        if hindi:
+            return f"{over['name']} का दाम {over['price']} था, पर वे {problem}।"
+        return f"{over['name']} said {over['price']}, but {problem}."
+    if hindi:
+        return (
+            f"{over['name']} ने {over['price']} कहा, पर जीएसटी और डिलीवरी मिलाकर वह"
+            f" {over['in the end']} पड़ता है।"
+        )
+    return f"{over['name']} said {over['price']}, but with everything that is {over['in the end']}."
+
+
+def _closest(closest: dict[str, Any], priced: int, hindi: bool) -> str:
+    name, price = closest["name"], closest["price"]
+    if not closest["problems"]:
+        if hindi:
+            return f"सबसे कम दाम {price} था, {name} से।"
+        return f"The lowest price was {price}, from {name}."
+    problem = PROBLEMS[closest["problems"][0]][hindi]
+    if hindi:
+        return f"सबसे नज़दीक {name} है, {price} पर, लेकिन वे {problem}।"
+    return f"The closest is {name} at {price}, but it {problem}."
 
 
 def _first_and_last(facts: dict[str, Any], language: str) -> tuple[str, str]:
     """The parts that the user decides on. Code writes them, so they are always right."""
     best = facts["best offer"]
-    if language == "Hindi":
-        if not best:
-            return "आपकी सीमा के अंदर कोई दाम नहीं मिला।", "आप क्या करना चाहेंगे?"
-        if facts.get("job") == "repair":
+    hindi = language == "Hindi"
+    if not best:
+        lacking = bool((facts.get("closest") or {}).get("problems"))
+        if hindi:
+            return (
+                "आपकी सारी ज़रूरतें किसी ने पूरी नहीं कीं।"
+                if lacking
+                else "आपकी सीमा के अंदर कोई दाम नहीं मिला।",
+                "आप क्या करना चाहेंगे?",
+            )
+        return (
+            "Nobody could meet all your needs." if lacking else "No offer was within your limit.",
+            "What would you like to do?",
+        )
+    terms = best["terms"]
+    cost = cost_in_words(terms, language)
+    end = best.get("in the end")
+    if facts.get("job") == "repair":
+        if hindi:
             return (
                 f"सबसे अच्छा दाम {best['name']} का है: पूरे काम के {best['price']}, और"
                 f" {in_hindi(best['delivery'])} को आ जाएँगे।",
                 "अभी कुछ पक्का नहीं हुआ है। क्या मैं समय पक्का कर दूँ?",
             )
         return (
-            f"सबसे अच्छा दाम {best['name']} का है: एक का {best['price']}, कुल {best['total']}, "
-            f"{in_hindi(best['delivery'])} तक।",
-            "अभी कुछ पक्का नहीं हुआ है। क्या मैं आगे बढ़ूँ?",
-        )
-    if not best:
-        return "No offer was within your limit.", "What would you like to do?"
-    if facts.get("job") == "repair":
-        return (
             f"The best offer is from {best['name']}: {best['price']} for the whole job,"
             f" with a visit on {best['delivery']}.",
             "Nothing is booked yet. Shall I book it?",
         )
-    return (
-        f"The best offer is from {best['name']}: {best['price']} each, {best['total']} in all,"
-        f" with delivery by {best['delivery']}.",
-        "Nothing is agreed yet. Shall I go ahead?",
-    )
+    open_cost = []
+    if terms.gst is None:
+        open_cost.append(("GST", "जीएसटी")[hindi])
+    if terms.delivery is None or terms.delivery_cost_is_open:
+        open_cost.append(("the cost of delivery", "डिलीवरी का ख़र्च")[hindi])
+    if hindi:
+        first = f"सबसे अच्छा दाम {best['name']} का है: एक का {best['price']}"
+        first += f", {cost}" if cost else ""
+        first += f", यानी सब मिलाकर एक का {end}" if end else ""
+        first += f", कुल {best['total']}, {in_hindi(best['delivery'])} तक।"
+        if open_cost:
+            first += f" {' और '.join(open_cost)} उन्होंने साफ़ नहीं बताया।"
+        return first, "अभी कुछ पक्का नहीं हुआ है। क्या मैं आगे बढ़ूँ?"
+    first = f"The best offer is from {best['name']}: {best['price']} each"
+    first += f" {cost}" if cost else ""
+    first += f", so {end} each in the end" if end else ""
+    first += f", {best['total']} in all, with delivery by {best['delivery']}."
+    if open_cost:
+        first += f" They did not make {' and '.join(open_cost)} clear."
+    return first, "Nothing is agreed yet. Shall I go ahead?"
 
 
 def write_report(facts: dict[str, Any], language: str) -> str:

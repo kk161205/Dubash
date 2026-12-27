@@ -1,7 +1,7 @@
 [
   {
     "name": "record_offer",
-    "description": "Save the supplier's offer. Call it each time you hear a price, a quantity, a day or a change, and again after they answer your repeat. The reply tells you what to do next.",
+    "description": "Save the supplier's offer. Call it each time you hear a price, a quantity, a day, GST, delivery, a bill, a warranty, a brand or a change, and again after they answer your repeat. The reply tells you what to do next.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -9,10 +9,18 @@
         "quantity": { "type": "integer", "description": "Pieces the supplier said they can supply. Send 1 for a repair, and 0 if they have not said it." },
         "delivery_date": { "type": "string", "description": "The delivery date or day of the visit that the supplier said, as YYYY-MM-DD. Send \"\" if they have not said it." },
         "confirmed": { "type": "boolean", "description": "True only after they clearly said yes to your repeat of these terms." },
-        "final": { "type": "boolean", "description": "True only if they said it is their last price." },
+        "final": { "type": "boolean", "description": "True only if they said it is their last price. \"I cannot go lower\" alone is not enough." },
+        "gst": { "type": "string", "enum": ["", "included", "extra"], "description": "What they said about GST. \"\" if they have not said it." },
+        "gst_percent": { "type": "number", "description": "The GST rate that they said, such as 18, or 0." },
+        "gst_bill": { "type": "string", "enum": ["", "yes", "no"], "description": "If they give a GST bill. \"\" if they have not clearly said it." },
+        "delivery": { "type": "string", "enum": ["", "included", "extra", "none"], "description": "What they said about delivery. \"none\" if they do not deliver, \"\" if they have not said it." },
+        "delivery_rupees": { "type": "number", "description": "The extra cost of delivery for the whole order in rupees, or 0." },
+        "delivery_percent": { "type": "number", "description": "The extra cost of delivery as a percentage of the price, or 0." },
+        "warranty_months": { "type": "integer", "description": "The warranty in months, such as 12 for one year. 0 if they said that there is none, and -1 if they have not said it." },
+        "brand": { "type": "string", "description": "The brand that they named, or \"\"." },
         "original_words": { "type": "string", "description": "The supplier's latest words, exactly as they said them." }
       },
-      "required": ["price_rupees", "quantity", "delivery_date", "confirmed", "final", "original_words"]
+      "required": ["price_rupees", "quantity", "delivery_date", "confirmed", "final", "gst", "gst_percent", "gst_bill", "delivery", "delivery_rupees", "delivery_percent", "warranty_months", "brand", "original_words"]
     }
   },
   {

@@ -16,3 +16,4 @@ pricing:
 delivery:
   days: 2
   quantity_available: 1
+includes: {bill: false, warranty_months: 1}

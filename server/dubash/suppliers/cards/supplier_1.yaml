@@ -15,6 +15,7 @@ pricing:
 delivery:
   days: 5
   quantity_available: 200
+includes: {warranty_months: 6}
 behaviour:
   interrupts: never
   accepts_recording: true

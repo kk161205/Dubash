@@ -12,7 +12,7 @@ import secrets
 import sqlite3
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -29,6 +29,7 @@ from .desk.approvals import ApprovalRefused
 from .desk.brief import NOBODY
 from .desk.follow_ups import next_call
 from .desk.offers import best_offers
+from .desk.terms import Needs, load_terms
 from .finder.suppliers import find_suppliers
 from .finder.web import SearchFailed
 from .languages import LANGUAGES, language_of_request
@@ -87,6 +88,10 @@ QUESTIONS = {
 }
 
 
+def load_needs_of(task: sqlite3.Row) -> Needs:
+    return Needs(**json.loads(task["needs"]))
+
+
 def _words(card: TaskCard) -> set[str]:
     return set((card.item or "").lower().split()) - {"the", "a", "an", "of", "repair", "new"}
 
@@ -96,7 +101,7 @@ def _same(old: TaskCard, card: TaskCard) -> bool:
     before, after = _words(old), _words(card)
     return (before <= after or after <= before) and all(
         getattr(old, name) == getattr(card, name)
-        for name in ("quantity", "needed_by", "max_price_rupees")
+        for name in ("quantity", "needed_by", "max_price_rupees", "needs", "can_offer")
     )
 
 
@@ -220,6 +225,7 @@ class Assistant:
                 memory=self._memory_in_words(),
                 language=language,
                 may_claim_deal=self.state == "done",
+                offers=[step for step in self._steps() if step.get("terms")] if self.task else [],
             )
         except (NotUnderstood, SpendingRefused):
             return None
@@ -527,6 +533,8 @@ class Assistant:
             quantity=card.quantity or 1,
             needed_by=needed_by,
             max_price_rupees=card.max_price_rupees.replace(",", ""),
+            needs=card.needs,
+            can_offer=card.can_offer,
             shareable_facts=card.shareable_facts,
             suppliers=[Supplier(name=one, language="Hindi") for one in PRACTICE[card.job]],
         )
@@ -686,6 +694,28 @@ class Assistant:
             " यह AI सप्लायरों के साथ अभ्यास था, इसलिए असल में कुछ ऑर्डर नहीं हुआ है।",
         )
 
+    def _shops_in_words(self) -> list[str]:
+        """Real shops from the web. They have no price here, and nobody contacted them."""
+        db = connect(self.database)
+        try:
+            rows = db.execute(
+                "SELECT name, phone, area FROM shops WHERE task_id = ? ORDER BY position",
+                (self.task,),
+            ).fetchall()
+        finally:
+            db.close()
+        if not rows:
+            return []
+        found = "; ".join(
+            f"{row['name']}{', ' + row['area'] if row['area'] else ''}, phone {row['phone']}"
+            for row in rows
+        )
+        return [
+            f"Real shops that you found on the web: {found}. Nobody contacted them, and you have"
+            " no price from them. You may give these names and numbers. The page has a ready"
+            " message for each one, which the person can send themselves."
+        ]
+
     def _called_back(self) -> bool:
         db = connect(self.database)
         try:
@@ -829,7 +859,14 @@ class Assistant:
                 )
                 continue
             price = f", at ₹{with_commas(step['price_paise'])}" if step["price_paise"] else ""
-            lines.append(f"{step['who']} (an AI supplier): {STEP_WORDS[step['state']]}{price}.")
+            terms = f" {step['told']}" if step.get("told") else ""
+            lines.append(
+                f"{step['who']} (an AI supplier): {STEP_WORDS[step['state']]}{price}.{terms}"
+            )
+        needs = load_needs_of(task)
+        if needs.in_words():
+            lines.insert(1, f"They insist on {' and '.join(needs.in_words())}.")
+        lines += self._shops_in_words()
         lines.append(
             {
                 "working": "You are working on it. The result comes by itself, usually within a"
@@ -990,7 +1027,8 @@ class Assistant:
         db = connect(self.database)
         try:
             rows = db.execute(
-                "SELECT contacts.name, conversations.state, conversations.outcome,"
+                "SELECT conversations.id, contacts.name, conversations.state,"
+                " conversations.outcome,"
                 " (SELECT price_paise FROM offers WHERE conversation_id = conversations.id"
                 " AND valid = 1) AS price FROM conversations"
                 " JOIN contacts ON contacts.id = conversations.contact_id"
@@ -1000,13 +1038,22 @@ class Assistant:
                 " AND newer.rowid > conversations.rowid) ORDER BY conversations.rowid",
                 (self.task,),
             ).fetchall()
+            terms = {row["id"]: load_terms(db, row["id"]) for row in rows}
+            task = db.execute("SELECT * FROM tasks WHERE id = ?", (self.task,)).fetchone()
         finally:
             db.close()
+        needs = load_needs_of(task)
         steps = [
             {
                 "who": row["name"],
                 "state": "live" if row["state"] == "live" else (row["outcome"] or "ended"),
                 "price_paise": row["price"],
+                "all_in_paise": row["price"]
+                and terms[row["id"]].all_in(row["price"], task["quantity"]),
+                "terms": asdict(terms[row["id"]]),
+                "missing": terms[row["id"]].problems(needs) if row["price"] else [],
+                # The same in words, with what was never said, for the model that chats.
+                "told": terms[row["id"]].told() if row["price"] else "",
             }
             for row in rows
         ]

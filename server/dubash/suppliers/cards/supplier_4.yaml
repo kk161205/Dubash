@@ -6,6 +6,7 @@ languages:
 voice:
   model: bulbul:v4-flash
   speaker: amit_hi_conversational
+includes: {bill: false, delivery: 2}
 behaviour:
   scene: >-
     A customer is in front of you, so you have no time now. Never discuss furniture or prices.

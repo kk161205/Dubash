@@ -51,6 +51,37 @@ class Delivery(Strict):
         return today + timedelta(days=self.days)
 
 
+class Includes(Strict):
+    """What comes with this supplier's price. It tells only when Dubash asks."""
+
+    gst: Literal["included", "extra"] = "included"
+    bill: bool = True
+    # "included", "none", or this percentage on top.
+    delivery: Literal["included", "none"] | int = "included"
+    warranty_months: int = Field(default=0, ge=0)
+    brand: str = "an ordinary local make"
+
+    def in_words(self, work: str) -> str:
+        warranty = (
+            f"The warranty is {self.warranty_months} months."
+            if self.warranty_months
+            else "There is no warranty."
+        )
+        bill = "You give a proper GST bill." if self.bill else "You give no GST bill, only a slip."
+        gst = (
+            "Your price is with GST."
+            if self.gst == "included"
+            else "GST of 18% comes on top of your price."
+        )
+        if work == "repair":
+            return f"{gst} {bill} {warranty}"
+        delivery = {
+            "included": "Delivery is included in your price.",
+            "none": "You do not deliver. They must collect it.",
+        }.get(self.delivery, f"Delivery costs {self.delivery}% of the price on top.")
+        return f"{gst} {delivery} {bill} {warranty} The brand is {self.brand}."
+
+
 class Away(Strict):
     """Puts the phone down for a moment, such as to look up the price."""
 
@@ -97,6 +128,7 @@ class RoleCard(Strict):
     voice: Voice
     pricing: Pricing | None = None
     delivery: Delivery | None = None
+    includes: Includes = Includes()
     behaviour: Behaviour = Behaviour()
     later: Later | None = None
 
