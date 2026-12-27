@@ -21,6 +21,8 @@ class Sense(StrEnum):
 
 
 HOPELESS_SHARE = 0.15
+# The estimate for a pen can be the price of a pack, so for cheap things Dubash only asks.
+SURE_FROM_PAISE = 500_00
 VERY_LOW_SHARE = 0.4
 LOW_SHARE = 0.75
 HIGH_SHARE = 3
@@ -32,7 +34,7 @@ def _near(paise: float, usual_paise: int) -> bool:
 
 def judge(limit_paise: int, usual_paise: int, quantity: int) -> Sense:
     share = limit_paise / usual_paise
-    if share < HOPELESS_SHARE:
+    if share < HOPELESS_SHARE and usual_paise >= SURE_FROM_PAISE:
         return Sense.HOPELESS
     if share < VERY_LOW_SHARE:
         return Sense.VERY_LOW

@@ -9,6 +9,7 @@ from test_assistant import WHOLE, dubash, wait
 from test_order import reply_with, says
 from test_tasks import CARD, web
 
+from dubash.assistant import one_of
 from dubash.desk.sense import Sense, judge, meant_thousands, roughly
 from dubash.suppliers.market import PriceUnknown
 
@@ -17,6 +18,7 @@ from dubash.suppliers.market import PriceUnknown
     ("limit", "usual", "count", "sense"),
     [
         (10, 80000, 1, Sense.HOPELESS),
+        (5, 160, 200, Sense.VERY_LOW),
         (20000, 80000, 1, Sense.VERY_LOW),
         (450, 700, 50, Sense.LOW),
         (700, 700, 50, Sense.FINE),
@@ -132,4 +134,59 @@ def test_an_unknown_price_does_not_stop_the_check(dubash, web, monkeypatch):
     monkeypatch.setattr("dubash.assistant.usual_price", unknown)
     dubash.hear("50 chairs in Jaipur, 700 each")
     assert dubash.state == "working"
+    wait(dubash, web)
+
+
+def test_nobody_asks_how_many_when_not_even_one_can_be_bought(phones, web, db):
+    """From a live try: Dubash asked how many iPhones for ₹10, and then forgot the ₹10."""
+    phones.plans = [{**PHONE, "item": "phone", "quantity": None, "max_price_rupees": 10}]
+    phones.hear("Buy me phones in Jaipur for 10 rupees")
+    assert "rough guess" in phones.line.text and "how many" not in phones.line.text
+    phones.plans = [{**PHONE, "item": "phone", "quantity": None, "max_price_rupees": None}]
+    phones.hear("just try it please")
+    assert phones.task is None and nobody_was_called(db)
+    assert "rough guess" in phones.line.text or "most" in phones.line.text
+
+
+def test_an_iphone_is_one_iphone(phones, web):
+    phones.plans = [{**PHONE, "quantity": None, "max_price_rupees": 75000}]
+    phones.hear("Buy me an iPhone in Jaipur, 75000 at most")
+    assert phones.state == "working"
+    wait(phones, web)
+    assert one_of("ek naya iPhone chahiye", "iPhone 15") and not one_of("a few chairs", "chair")
+
+
+@pytest.mark.parametrize(
+    ("words", "item", "one"),
+    [
+        ("Need a refrigerator, 250 litre double door", "double door refrigerator", True),
+        ("mujhe ek iphone 16 chahiye", "iPhone 16", True),
+        ("a 250 litre double door refrigerator", "refrigerator", True),
+        ("chairs, at most 700 for one chair", "chair", False),
+        ("chair chahiye, ek chair ka 700", "chair", False),
+        ("a dozen pens", "pens", False),
+    ],
+)
+def test_a_thing_is_one_thing(words, item, one):
+    assert one_of(words, item) is one
+
+
+def test_a_guessed_slip_is_a_question(phones, web, db):
+    """From a live try: "a phone, max 80" became two phones for ₹80,000, without a word."""
+    phones.plans = [{**PHONE, "quantity": 2, "max_price_rupees": 80000}]
+    phones.hear("Need an iPhone in Jaipur, max 80")
+    assert "Did you mean ₹80,000?" in phones.line.text and nobody_was_called(db)
+    phones.hear("yes")
+    assert phones.state == "working"
+    row = db.execute("SELECT quantity, max_price_paise FROM tasks").fetchone()
+    assert tuple(row) == (1, 80000_00)
+    wait(phones, web)
+
+
+@pytest.mark.parametrize("read", [None, 25000])
+def test_a_total_is_shared_out(dubash, web, db, read):
+    dubash.plans = [{**WHOLE, "quantity": 50, "max_price_rupees": read, "shareable_facts": []}]
+    dubash.hear("50 plastic chairs in Jaipur by 5 January, 25000 total")
+    assert dubash.state == "working"
+    assert db.execute("SELECT max_price_paise FROM tasks").fetchone()["max_price_paise"] == 50000
     wait(dubash, web)

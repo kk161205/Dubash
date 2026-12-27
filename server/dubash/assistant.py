@@ -30,6 +30,7 @@ from .desk.approvals import ApprovalRefused
 from .desk.brief import NOBODY
 from .desk.follow_ups import next_call
 from .desk.offers import best_offers, prices_given
+from .desk.prices import numbers_said
 from .desk.sense import Sense, judge, meant_thousands, roughly
 from .desk.terms import Needs, load_terms
 from .finder.suppliers import find_suppliers
@@ -74,6 +75,11 @@ MOST_PRICE_ASKS = 2
 QUEUE_SECONDS = 5
 FOR_ALL_TOGETHER = re.compile(
     r"\b(?:total|all|together|sab|sabhi|poore|pure|kul|saare)\b|कुल|सब|पूरे|सारे|टोटल", re.IGNORECASE
+)
+IN_TOTAL = re.compile(
+    r"\b(?:in )?total\b|\baltogether\b|\b(?:for|in) all\b|\b(?:kul|total) (?:mila\w*|budget)\b"
+    r"|कुल|टोटल|सब मिला",
+    re.IGNORECASE,
 )
 A_DAY_SAID = re.compile(
     r"\b(?:today|tomorrow|tonight|morning|evening|(?:mon|tues|wednes|thurs|fri|satur|sun)day|aaj|kal"
@@ -130,6 +136,26 @@ def load_needs_of(task: sqlite3.Row) -> Needs:
 
 def _words(card: TaskCard) -> set[str]:
     return set((card.item or "").lower().split()) - {"the", "a", "an", "of", "repair", "new"}
+
+
+def one_of(words: str, *names: str | None) -> bool:
+    """ "An iPhone" is one iPhone. "700 for one chair" and "a few chairs" are not."""
+    things = {
+        re.escape(word)
+        for name in names
+        for word in re.findall(r"[^\W\d_][\w\u0900-\u0963]{2,}", name or "")
+    }
+    return bool(things) and bool(
+        re.search(
+            r"(?<![\w\u0900-\u0963])(?<!for )(?<!per )(?<!price of )(?<!cost of )"
+            r"(?:an?|one|ek|एक)\s+"
+            r"(?!(?:few|lot|dozen|couple|pair|hundred|thousand|pack|box|set|packet|darjan|दर्जन)\b)"
+            rf"(?:[\w\u0900-\u0963]+\s+){{0,4}}?(?:{'|'.join(things)})(?![\w\u0900-\u0963])"
+            r"(?!\s*(?:ka|ke|ki|का|के|की)(?![\w\u0900-\u0963]))",
+            words,
+            re.IGNORECASE,
+        )
+    )
 
 
 def _same(old: TaskCard, card: TaskCard) -> bool:
@@ -617,6 +643,7 @@ class Assistant:
         self._said.append(f"User: {words}")
         try:
             card = make_plan(self.llm, "\n".join(self._said), india_today())
+            self._keep_known(words, card)
             self._price_from(words, card)
         except (PlanFailed, SpendingRefused) as problem:
             self._said.pop()
@@ -631,6 +658,34 @@ class Assistant:
             )
             return
         self._go_on(card, reply)
+
+    def _keep_known(self, words: str, card: TaskCard) -> None:
+        """The model reads the whole request again each time, and sometimes loses a part of it."""
+        said = "\n".join(line for line in self._said if line.startswith("User: "))
+        numbers = numbers_said(said)
+        if card.job == "buy" and card.item and card.quantity != 1:
+            if card.quantity not in numbers and one_of(said, card.item, card.item_spoken):
+                card.quantity = 1
+        if card.max_price_rupees:
+            # "Max 25" for a fridge may mean 25,000, but that is a question and not a fact.
+            thousands = float(card.max_price_rupees.replace(",", "")) / 1000
+            if thousands in numbers and thousands * 1000 not in numbers:
+                card.max_price_rupees = format_rupees(round(thousands * 100))
+        self._share_total(words, card)
+        old = self._card
+        if self._again or self.task or not old or old.item != card.item:
+            return
+        card.quantity = card.quantity or old.quantity
+        card.max_price_rupees = card.max_price_rupees or old.max_price_rupees
+
+    def _share_total(self, words: str, card: TaskCard) -> None:
+        """ "50 chairs, 25,000 in total" is 500 for each."""
+        count, prices = card.quantity or 1, prices_given(words)
+        if count == 1 or len(prices) != 1 or not IN_TOTAL.search(words):
+            return
+        total = prices.pop()
+        if total and card.max_price_rupees in (None, format_rupees(total)):
+            card.max_price_rupees = format_rupees(total // count)
 
     def _price_from(self, words: str, card: TaskCard) -> None:
         """ "800 tak" answers the question about the price, also if the model did not see it."""
@@ -670,7 +725,12 @@ class Assistant:
         self._card = card
         # The model once asked "how many?" about a repair.
         wrong = reply and card.job == "repair" and HOW_MANY.search(reply.reply)
-        if reply and not wrong and (missing == ["item"] or (missing and missing == self._lacking)):
+        if missing and set(missing) <= {"quantity", "place"} and self._makes_no_sense(card):
+            # No reason to ask how many, if nobody would sell even one.
+            self._doubt(card)
+        elif (
+            reply and not wrong and (missing == ["item"] or (missing and missing == self._lacking))
+        ):
             # Asking the same thing again in the same words sounds like a machine.
             self._said.append(f"Dubash asked: {reply.reply}")
             self._price_asks += bool({"price", "job price"} & set(missing))
@@ -679,11 +739,14 @@ class Assistant:
         elif missing:
             self._ask(missing, card)
         elif self._makes_no_sense(card):
-            self._said.append("Dubash asked: what is the most that you will really pay")
-            self._lacking = ["job price" if card.job == "repair" else "price"]
-            self.state = "asking"
+            self._doubt(card)
         else:
             self._start(card, about.get("name"))
+
+    def _doubt(self, card: TaskCard) -> None:
+        self._said.append("Dubash asked: what is the most that you will really pay")
+        self._lacking = ["job price" if card.job == "repair" else "price"]
+        self.state = "asking"
 
     def _makes_no_sense(self, card: TaskCard) -> bool:
         """Asks about a highest price that nobody would sell for, before anybody is called."""
