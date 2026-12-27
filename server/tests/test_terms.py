@@ -225,7 +225,7 @@ def test_half_of_the_order_and_a_last_price_in_marathi(db, new_talk, say_offer):
         640,
         quantity=1,
         final=False,
-        original_words="I have only half of what you want",
+        original_words="640, but I have only half of what you want",
         **sent,
     )
     say_offer(talk, 640, quantity=0, final=True, original_words="शेवटचे ₹640 सांगतो", **sent)
