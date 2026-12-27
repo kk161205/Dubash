@@ -5,8 +5,14 @@ import type { Deal } from "./useDubash";
 
 export type Row = { name: string; state: string; prices: number[]; words?: ReactNode };
 
+type Stage = "done" | "now" | "next";
+/** Plan, search, bargain, compare, decide and confirm. Some of them run side by side. */
+export type Stages = [Stage, Stage, Stage, Stage, Stage, Stage];
+const SAID: Record<Stage, string> = { done: "done", now: "now", next: "not yet" };
+
 type CardProps = {
   title: string;
+  stages: Stages;
   shops: string;
   rows: Row[];
   limit: number;
@@ -16,7 +22,7 @@ type CardProps = {
 };
 
 /** One job in the conversation: each supplier, and how far its price came down. */
-export function JobCard({ title, shops, rows, limit, best, label, more }: CardProps) {
+export function JobCard({ title, stages, shops, rows, limit, best, label, more }: CardProps) {
   const known = [limit, ...rows.flatMap((row) => row.prices)];
   const low = Math.min(...known);
   const high = Math.max(...known);
@@ -28,6 +34,14 @@ export function JobCard({ title, shops, rows, limit, best, label, more }: CardPr
         <h3>{title}</h3>
         <small role="status">{shops}</small>
       </header>
+      <ol className="stages">
+        {label.stages.split("|").map((name, index) => (
+          <li key={name} data-stage={stages[index]}>
+            {name}
+            <span className="who">: {SAID[stages[index]]}</span>
+          </li>
+        ))}
+      </ol>
       {rows.map(({ name, state, prices, words }) => {
         const first = prices[0];
         const last = prices.at(-1);
@@ -111,18 +125,37 @@ export function OfferCard({ deal, label, answer }: OfferProps) {
   );
 }
 
+function stagesOf(task: Task, looking: boolean, working: boolean): Stages {
+  // A busy supplier is called back before the result, so the bargaining is not over yet.
+  const back = working && task.follow_ups.some((call) => call.state === "waiting");
+  const talking = task.state === "Talking" || back;
+  const agreed = task.state === "Agreed";
+  const said = agreed || task.state === "Confirming";
+  const compared = said || (!talking && !working && !!task.report);
+  return [
+    "done",
+    looking ? "now" : "done",
+    talking ? "now" : "done",
+    compared ? "done" : talking ? "next" : "now",
+    said ? "done" : compared && task.state !== "Cancelled" ? "now" : "next",
+    agreed ? "done" : said ? "now" : "next",
+  ];
+}
+
 type LiveProps = {
   id: string;
   /** This job is still going on, so it changes every second. */
   active: boolean;
   looking: boolean;
+  /** The result has not been told yet. */
+  working: boolean;
   best?: string;
   label: Labels;
   more: () => void;
 };
 
 /** The same card for a real job on the server. */
-export function LiveJob({ id, active, looking, best, label, more }: LiveProps) {
+export function LiveJob({ id, active, looking, working, best, label, more }: LiveProps) {
   const [task, setTask] = useState<Task>();
   useEffect(() => {
     let stopped = false;
@@ -156,6 +189,7 @@ export function LiveJob({ id, active, looking, best, label, more }: LiveProps) {
         ? label.mostInAll
         : label.most
       ).replace("#", rupees(task.max_price_paise))}`}
+      stages={stagesOf(task, looking, working)}
       shops={
         looking
           ? label.looking
