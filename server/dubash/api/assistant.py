@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from ..assistant import MOST_JOBS, MOST_LIKES, Assistant
 from ..credits import SpendingRefused
 from ..desk.jobs import Kind
+from ..desk.terms import Needs
 from ..languages import LANGUAGES, UserLanguage
 from ..speech import MAX_LISTEN_SECONDS
 from .deps import assistant, local_only, share_of
@@ -35,6 +36,8 @@ class PastJob(BaseModel):
     supplier: Short = ""
     day: Short = ""
     ended: Short = ""
+    needs: Needs = Needs()
+    facts: list[Annotated[str, Field(max_length=300)]] = Field(default=[], max_length=12)
 
 
 class About(BaseModel):

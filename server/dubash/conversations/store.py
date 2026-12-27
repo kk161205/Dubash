@@ -62,8 +62,8 @@ def language_in_talk(words: str, earlier: Iterable[str]) -> str:
     """ "495 final" shows no language, so the talk goes on as before."""
     if re.search(r"[\u0900-\u0963]", words) or ONLY_ENGLISH.search(words):
         return language_of(words)
-    if language_of(words) == "Hindi" or len(words.split()) > 4:
-        return language_of(words)
+    if language_of(words) == "Hindi":
+        return "Hindi"
     for before in reversed(list(earlier)):
         if ONLY_ENGLISH.search(before) or language_of(before) == "Hindi":
             return language_of(before)

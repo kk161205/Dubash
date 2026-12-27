@@ -228,6 +228,11 @@ class PriceBook:
     def stand_by(self, paise: int) -> None:
         self.current = self._lowest = paise
 
+    def go_on_from(self, paise: int) -> None:
+        """A second call. What was refused before may be possible now, but never below the floor."""
+        self.current, self._lowest = paise, min(self._lowest, paise)
+        self._requests = max(self._pricing.refuses, default=0)
+
     def hear_rival(self, paise: int) -> None:
         pricing = self._pricing
         below = pricing.rival_must_be_below or pricing.opening

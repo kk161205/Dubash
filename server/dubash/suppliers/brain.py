@@ -209,6 +209,7 @@ class SupplierBrain:
         self._history: list[dict[str, str]] = []
         self._vague_price = card.behaviour.vague_price
         self._agreed_before = False
+        self._offered_before = False
         self._gave_price = False
         # Dubash spoke over the last price, so it still has to be said.
         self._owes_price = False
@@ -243,6 +244,14 @@ class SupplierBrain:
         if self.card.delivery:
             self._promise(self.card.delivery, day)
 
+    def called_again(self, paise: int, day: date) -> None:
+        """The same buyer calls a second time. The offer stands, and less may still be possible."""
+        if self.prices:
+            self.prices.go_on_from(paise)
+            self._gave_price = self._offered_before = True
+        if self.card.delivery:
+            self._promise(self.card.delivery, day)
+
     def language_now(self) -> str:
         start = self.card.languages.start
         if self.card.languages.plan == "switch_and_return" and self.turns + 1 in SWITCHED_TURNS:
@@ -259,6 +268,8 @@ class SupplierBrain:
         if self._agreed_before:
             directions.append("You offered {price} earlier, and you still stand by it.")
         elif self.prices:
+            if self._offered_before:
+                directions.append("You gave Dubash an offer earlier today, and it calls again.")
             directions.append(about_price)
         if behaviour.asks_budget and not self._agreed_before:
             directions.append("Ask once what the buyer's budget is.")

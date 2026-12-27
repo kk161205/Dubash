@@ -1,0 +1,338 @@
+"""What the user says about the offers on the table: a wish for less, or a question about them.
+
+The answers are built from the saved offers. A model once named a shop that was not the cheapest.
+"""
+
+import re
+import sqlite3
+from datetime import date
+from typing import Any, Literal, NamedTuple
+
+from .clock import spoken_date
+from .desk.offers import confirmed_offers
+from .desk.prices import numbers_said
+from .desk.terms import DRAWBACKS, PROBLEMS, Terms
+from .money import with_commas
+from .numbers import with_digits
+from .reporter.report import in_hindi
+
+Kind = Literal["cheapest", "why", "why_not", "compare"]
+Said = tuple[str, str]
+
+LESS = re.compile(
+    r"\b(?:less|lower|cheaper|reduce|discount|bargain|negotiat\w*|haggle|come down"
+    r"|bring (?:it )?down"
+    r"|better (?:price|rate|deal|offer)|too (?:expensive|much|high|costly)|kam|sast[aei]"
+    r"|mehe?ng[aei]"
+    r"|mahang[aei]|chhoot|mol ?bhaa?v)\b"
+    r"|(?<![\u0900-\u0963])कम(?![\u0900-\u0963])|सस्त[ाेी]|मह[ँं]ग|छूट|घटा|घटवा|मोल-?\s?भाव|रियायत|डिस्काउंट",
+    re.IGNORECASE,
+)
+# "At least", "in less time" and "a cheaper brand" wish for something else.
+NOT_THE_PRICE = re.compile(
+    r"\bkam se kam\b|कम से कम|\bless (?:time|than \w+ days?)\b|\bfewer\b"
+    r"|\b(?:cheaper|lower|other|another) (?:brand|model|quality|variety|kind|type)\b"
+    r"|\b(?:how|why|kyo?n|kyun?|kaise)\b|क्यों|कैसे",
+    re.IGNORECASE,
+)
+# "Can you get it for 40?" names a price without a rupee sign.
+FOR_SO_MUCH = re.compile(
+    r"(?:\b(?:for|at|to|under|within)\s+(?:₹|rs\.?\s*)?(\d[\d,]*)\b(?!\s*(?:days?|pieces?|pcs|hours?|months?|"
+    r"%|people)))|(?<![\d,])(\d[\d,]*)\s*(?:rupees|rupaye|rs|रुपये|रुपए)?\s*(?:mein|me|main|में|tak|तक|पर|par)\b",
+    re.IGNORECASE,
+)
+WISHES = re.compile(
+    r"\b(?:get|do|make|give|ask|try|bring|can|could|possible|karwa\w*|kar[ao]"
+    r"|kara\w*|mil\w*|ho sakta)\b"
+    r"|कर[वाोे]|मिल|हो सकत|पूछ|कोशिश",
+    re.IGNORECASE,
+)
+
+WHICH = re.compile(
+    r"\b(?:which|who|whose|kaun\w*|kis\w*|konsa)\b|कौन|किस|\?|\btell me\b|बता", re.IGNORECASE
+)
+CHEAPEST = re.compile(
+    r"\b(?:cheapest|lowest|least|sab ?se (?:sast[aei]|kam))\b|सबसे (?:सस्त|कम)", re.IGNORECASE
+)
+FIND_IT = re.compile(r"\b(?:find|get|buy|need|want|chahiye|dila\w*)\b|चाहिए|दिला|ढूँढ", re.IGNORECASE)
+WHY = re.compile(r"\b(?:why|kyo?n|kyun?)\b|क्यों|क्यूँ|क्यूं", re.IGNORECASE)
+NOT = re.compile(r"\b(?:not|didn.?t|nahi\w*|na)\b|नहीं", re.IGNORECASE)
+CHOSEN = re.compile(
+    r"\b(?:this|that|it|him|her|them|these|one|cho\w+|pick\w*|recommend\w*|best|select\w*|yeh?|ye|is\w*"
+    r"|chun\w*|wahi|yahi)\b|यही|यह|इस|इन|चुन|वही|बेहतर",
+    re.IGNORECASE,
+)
+COMPARED = re.compile(
+    r"\bhow (?:did|do|have) you (?:compare|choose|decide|pick)\w*"
+    r"|\bcompare (?:them|the (?:offers|shops|suppliers|prices)|all)\b"
+    r"|\bkaise (?:chuna|compare|tay)\w*|\bcompare k[ai]\w*"
+    r"|\b(?:other|all the|sab(?:hi)? ke|baa?ki) (?:offers?|prices?|daam)\b"
+    r"|कैसे चुन|तुलना|कंपेयर|बाक़?ी (?:के )?(?:सब )?(?:दाम|ऑफ़र|ऑफर)|सबके दाम",
+    re.IGNORECASE,
+)
+# The practice suppliers' names in Hindi letters, as Saaras writes them.
+IN_HINDI = {
+    "sharma": "शर्मा",
+    "city": "सिटी",
+    "gupta": "गुप्ता",
+    "verma": "वर्मा",
+    "raju": "राजू",
+    "homefix": "होमफिक्स|होम फिक्स",
+    "khan": "ख़ान|खान",
+}
+
+
+class Question(NamedTuple):
+    kind: Kind
+    name: str | None = None
+
+
+# A number that counts or measures something is no price.
+COUNTS = re.compile(
+    r"\d\s*(?:%|(?!rupees|rupaye|rs\b|se\b|mein\b|me\b|tak\b|for\b|each\b|final\b|hi\b|per\b|at\b|please\b"
+    r"|bas\b|only\b|max\b|and\b|is\b|dunga\b|doonga\b|dungi\b|denge\b)[a-z]{3,})",
+    re.IGNORECASE,
+)
+
+
+def _only_price(words: str, offer_paise: int) -> int | None:
+    """ "At most 600" and "no, 600", while the offer is 680: one number, and close to the offer."""
+    numbers = numbers_said(words)
+    if len(numbers) != 1 or COUNTS.search(with_digits(words)):
+        return None
+    paise = round(numbers.pop() * 100)
+    return paise if offer_paise / 2 <= paise < offer_paise else None
+
+
+def price_wished(words: str, offer_paise: int = 0) -> int | None:
+    """In paise: 40 rupees in "can you get it for 40?"."""
+    if only := _only_price(words, offer_paise):
+        return only
+    found = FOR_SO_MUCH.search(with_digits(words))
+    number = found and (found[1] or found[2]).replace(",", "")
+    return int(number) * 100 if number else None
+
+
+def wants_less(words: str, offer_paise: int | None) -> bool:
+    """A wish for a lower price, while the offer of `offer_paise` for one waits for a yes or no."""
+    if NOT_THE_PRICE.search(words):
+        return False
+    if LESS.search(words):
+        return True
+    if offer_paise and _only_price(words, offer_paise):
+        return True
+    wished = price_wished(words)
+    return bool(wished and offer_paise and wished < offer_paise and WISHES.search(words))
+
+
+def named(words: str, names: list[str]) -> str | None:
+    for name in names:
+        first = name.split()[0]
+        also = IN_HINDI.get(first.lower(), re.escape(first))
+        if re.search(rf"\b{re.escape(first)}\b|{also}", words, re.IGNORECASE):
+            return name
+    return None
+
+
+def question_about(words: str, names: list[str]) -> Question | None:
+    name = named(words, names)
+    if WHY.search(words) and (name or CHOSEN.search(words) or NOT.search(words)):
+        if len(words.split()) > 14:
+            return None
+        return Question("why_not" if NOT.search(words) and name else "why", name)
+    if CHEAPEST.search(words) and WHICH.search(words) and not FIND_IT.search(words):
+        return Question("cheapest")
+    if COMPARED.search(words):
+        return Question("compare")
+    return None
+
+
+def _comes_with(terms: Terms) -> Said:
+    english, hindi = [], []
+
+    def add(one: str, other: str) -> None:
+        english.append(one)
+        hindi.append(other)
+
+    if terms.bill is not None:
+        add(
+            "a GST bill" if terms.bill else "no GST bill",
+            f"जीएसटी बिल{'' if terms.bill else ' नहीं'}",
+        )
+    if terms.delivery == "included":
+        add("delivery", "डिलीवरी")
+    elif terms.delivery == "none":
+        add(*DRAWBACKS["no_delivery"])
+    if terms.warranty_months is not None:
+        months = terms.warranty_months
+        add(
+            f"{months} months of warranty" if months else "no warranty",
+            f"{months} महीने की वारंटी" if months else "वारंटी नहीं",
+        )
+    if terms.brand:
+        add(f"the brand {terms.brand}", f"ब्रांड {terms.brand}")
+    if not english:
+        return "", ""
+    listed = ", ".join(english[:-1]) + (" and " if english[1:] else "") + english[-1]
+    return f", with {listed}", f", {', '.join(hindi)}"
+
+
+def _in_full(shop: dict[str, Any], each: Said) -> Said:
+    price, terms = with_commas(shop["all_in_paise"]), _comes_with(shop["terms"])
+    day = spoken_date(date.fromisoformat(shop["delivery_date"]))
+    named_less = shop["price_paise"] < shop["all_in_paise"]
+    first = with_commas(shop["price_paise"])
+    return (
+        f"₹{price}{each[0]}{f' in the end (₹{first} before the extras)' if named_less else ''}"
+        f"{terms[0]}, by {day}",
+        f"{'आख़िर में ' if named_less else ''}{each[1]}₹{price}"
+        f"{f' (ऊपर के ख़र्च से पहले ₹{first})' if named_less else ''}{terms[1]}, {in_hindi(day)} तक",
+    )
+
+
+def _against(shop: dict[str, Any], chosen: dict[str, Any] | None, most: int, each: Said) -> Said:
+    """Why this shop is not the first choice."""
+    name, price = shop["name"], with_commas(shop["all_in_paise"])
+    start = f"{name} comes to ₹{price}{each[0]}", f"{name} {each[1]}₹{price} में देते हैं"
+    if shop["problems"]:
+        problems = [PROBLEMS[one] for one in shop["problems"]]
+        return (
+            f"{start[0]}, but {' and '.join(one[0] for one in problems)}, and you need that.",
+            f"{start[1]}, पर {' और '.join(one[1] for one in problems)}, जो आपको ज़रूरी है।",
+        )
+    if shop["all_in_paise"] > most:
+        return f"{start[0]}, which is above your limit.", f"{start[1]}, जो आपकी सीमा से ज़्यादा है।"
+    if chosen is None:
+        return f"{start[0]}.", f"{start[1]}।"
+    more = shop["all_in_paise"] - chosen["all_in_paise"]
+    if more > 0:
+        return (
+            f"{start[0]}, ₹{with_commas(more)} more.",
+            f"{start[1]}, यानी ₹{with_commas(more)} ज़्यादा।",
+        )
+    worse = [
+        DRAWBACKS[one]
+        for one in shop["terms"].drawbacks()
+        if one not in chosen["terms"].drawbacks()
+    ]
+    if worse:
+        return (
+            f"{start[0]}, but with {' and '.join(one[0] for one in worse)}.",
+            f"{start[1]}, पर {', '.join(one[1] for one in worse)}।",
+        )
+    if (shop["terms"].warranty_months or 0) < (chosen["terms"].warranty_months or 0):
+        return f"{start[0]}, but with less warranty.", f"{start[1]}, पर वारंटी कम है।"
+    if not shop["terms"].cost_is_known and chosen["terms"].cost_is_known:
+        return (
+            f"{start[0]}, but did not say all the extra costs.",
+            f"{start[1]}, पर ऊपर का सारा ख़र्च नहीं बताया।",
+        )
+    return f"{start[0]}, about as good.", f"{start[1]}, लगभग उतना ही अच्छा है।"
+
+
+def offers_to_weigh(db: sqlite3.Connection, task_id: str) -> tuple[list[dict[str, Any]], list[str]]:
+    """Every confirmed offer in time with its shop's name, and the shops that gave none."""
+    names = {
+        row["id"]: row["name"]
+        for row in db.execute(
+            "SELECT contacts.id, contacts.name FROM task_contacts JOIN contacts"
+            " ON contacts.id = task_contacts.contact_id WHERE task_id = ? ORDER BY position",
+            (task_id,),
+        )
+    }
+    offers = [{**one, "name": names[one["contact_id"]]} for one in confirmed_offers(db, task_id)]
+    offers.sort(key=lambda one: one["all_in_paise"])
+    gave = {one["name"] for one in offers}
+    return offers, [name for name in names.values() if name not in gave]
+
+
+def answer(
+    question: Question,
+    offers: list[dict[str, Any]],
+    silent: list[str],
+    chosen_id: str | None,
+    most_paise: int,
+    repair: bool,
+) -> Said:
+    """In English and in Hindi. Every price in it is a saved, confirmed offer."""
+    each = ("", "पूरे काम के ") if repair else (" each", "एक के ")
+    chosen = next((one for one in offers if one["id"] == chosen_id), None)
+    if not offers:
+        return (
+            "No supplier has given a price that I could confirm yet.",
+            "अभी तक किसी सप्लायर ने पक्का दाम नहीं दिया है।",
+        )
+
+    def none_from(names: list[str]) -> Said:
+        if not names:
+            return "", ""
+        return (
+            f"{' and '.join(names)} gave no price that I could confirm.",
+            f"{' और '.join(names)} से पक्का दाम नहीं मिला।",
+        )
+
+    others = [one for one in offers if one is not chosen]
+    parts: list[Said] = []
+    if question.kind == "cheapest":
+        lowest = offers[0]
+        full = _in_full(lowest, each)
+        parts.append(
+            (
+                f"The lowest price in the end is from {lowest['name']}: {full[0]}.",
+                f"कुल ख़र्च में सबसे सस्ते {lowest['name']} हैं: {full[1]}।",
+            )
+        )
+        if chosen and chosen is not lowest:
+            parts.append(_against(lowest, chosen, most_paise, each))
+            full = _in_full(chosen, each)
+            parts.append(
+                (
+                    f"So I put {chosen['name']} first: {full[0]}.",
+                    f"इसलिए मैंने {chosen['name']} को पहले रखा: {full[1]}।",
+                )
+            )
+        named_least = min(offers, key=lambda one: one["price_paise"])
+        if named_least["price_paise"] < lowest["price_paise"]:
+            first, end = (with_commas(named_least[one]) for one in ("price_paise", "all_in_paise"))
+            parts.append(
+                (
+                    f"{named_least['name']} named ₹{first}, but with the extras it is ₹{end}.",
+                    f"{named_least['name']} ने ₹{first} कहा था, पर ऊपर का ख़र्च मिलाकर ₹{end} होता है।",
+                )
+            )
+    elif question.name in silent:
+        parts.append(none_from([question.name]))
+    elif question.kind == "why_not" and chosen and question.name != chosen["name"]:
+        shop = next(one for one in offers if one["name"] == question.name)
+        parts.append(_against(shop, chosen, most_paise, each))
+        full = _in_full(chosen, each)
+        parts.append((f"{chosen['name']} gives {full[0]}.", f"{chosen['name']}: {full[1]}।"))
+    else:
+        if question.kind == "compare":
+            parts.append(
+                (
+                    "I compare what it costs in the end, with GST and delivery, and then the bill,"
+                    " the warranty and the day.",
+                    "मैं जीएसटी और डिलीवरी मिलाकर कुल ख़र्च देखती हूँ, फिर बिल, वारंटी और दिन।",
+                )
+            )
+        if chosen:
+            least = all(chosen["all_in_paise"] <= one["all_in_paise"] for one in others)
+            full = _in_full(chosen, each)
+            why = (
+                ("because it costs the least in the end", "क्योंकि कुल ख़र्च सबसे कम है")
+                if least
+                else (
+                    "because it is the best that has what you need",
+                    "क्योंकि आपकी ज़रूरत के हिसाब से यही सबसे अच्छा है",
+                )
+            )
+            parts.append(
+                (
+                    f"I put {chosen['name']} first, {why[0]}: {full[0]}.",
+                    f"मैंने {chosen['name']} को पहले रखा, {why[1]}: {full[1]}।",
+                )
+            )
+        parts += [_against(one, chosen, most_paise, each) for one in others]
+        parts.append(none_from(silent))
+    return " ".join(one[0] for one in parts if one[0]), " ".join(one[1] for one in parts if one[1])

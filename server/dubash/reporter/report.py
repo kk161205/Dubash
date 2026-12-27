@@ -11,7 +11,7 @@ from typing import Any
 from ..clock import spoken_time
 from ..desk.follow_ups import next_call
 from ..desk.jobs import JOBS
-from ..desk.offers import best_offers, confirmed_offers
+from ..desk.offers import best_offers, confirmed_offers, talks_that_count
 from ..desk.terms import DRAWBACKS, PROBLEMS, cost_in_words
 from ..money import with_commas
 
@@ -119,18 +119,17 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
     }
     good = best_offers(db, task_id)
     closest = None if good else closest_offer(db, task_id)
+    counting = talks_that_count(db, task_id)
     confirmed = {one["conversation_id"]: one for one in confirmed_offers(db, task_id)}
     suppliers = []
     for row in db.execute(
         "SELECT conversations.*, contacts.name, contacts.best_time FROM conversations"
         " JOIN contacts ON contacts.id = conversations.contact_id"
-        # Only the newest talk with each supplier counts.
-        " WHERE task_id = ? AND kind = 'quote' AND NOT EXISTS (SELECT 1 FROM conversations AS newer"
-        " WHERE newer.task_id = conversations.task_id AND newer.kind = 'quote'"
-        " AND newer.contact_id = conversations.contact_id AND newer.rowid > conversations.rowid)"
-        " ORDER BY started_at",
+        " WHERE task_id = ? AND kind = 'quote' ORDER BY started_at",
         (task_id,),
-    ):
+    ).fetchall():
+        if row["id"] not in counting:
+            continue
         offer = db.execute(
             "SELECT price_paise, delivery_date FROM offers"
             " WHERE conversation_id = ? AND valid = 1 AND confirmed = 1",

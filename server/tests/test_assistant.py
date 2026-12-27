@@ -175,6 +175,9 @@ def test_a_complaint_confirms_nothing(dubash, web, db, words):
     dubash.hear("chairs")
     wait(dubash, web)
     dubash.hear(words)
+    # It is a wish for less, so the best suppliers are asked once more.
+    assert dubash.state == "working"
+    wait(dubash, web)
     assert dubash.state == "deciding"
     assert db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0
 

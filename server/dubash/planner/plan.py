@@ -291,9 +291,24 @@ TOTAL_BEFORE = re.compile(
 )
 
 
+# "Nal" is a tap, and "nala" or "nali" is a drain.
+TAP = re.compile(
+    r"\bnal\b|(?<![\u0900-\u0963])नल(?![\u0900-\u0963])"
+    r"|(?<![\u0900-\u0963])टैप",
+    re.IGNORECASE,
+)
+DRAIN = re.compile(r"\b(?:nala|naala|nali|naali|drain)\b|नाल[ाी]", re.IGNORECASE)
+
+
 def _whole_item(item: str | None, words: str, job: Kind) -> str | None:
     """The model sometimes loses the word that matters most."""
-    if not item or job == "repair":
+    if not item:
+        return item
+    if TAP.search(words) and not DRAIN.search(words) and not re.search(r"\btaps?\b", item, re.I):
+        # "Mera nal leak ho raha hai" became a "nala leak" and a "टap leak".
+        item = re.sub(r"\b(?:nala|naala|nal|drain|faucet)\b|[\u0900-\u0963]+(?:ap)?\b", "tap", item)
+        item = item if re.search(r"\btaps?\b", item, re.I) else f"tap {item}"
+    if job == "repair":
         return item
     if FAN.search(words) and "fan" not in item.lower():
         if re.search(r"\b(?:table|ceiling|wall|stand|pedestal|exhaust)s?\b", item, re.IGNORECASE):

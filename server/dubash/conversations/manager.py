@@ -17,7 +17,7 @@ from ..credits import CreditGuard, NotConnected, SpendingRefused
 from ..db import connect, new_id, transaction
 from ..desk.approvals import approve_offer, cancel_approvals, start_confirming
 from ..desk.follow_ups import due_follow_ups, keep_promise
-from ..desk.offers import best_offers, is_real
+from ..desk.offers import ask_again_about, best_offers, confirmed_offers, is_real
 from ..desk.sense import Sense, judge, roughly
 from ..llm import SarvamLLM
 from ..memory import find_or_add_shop, remember
@@ -44,6 +44,14 @@ HEAD_START_SECONDS = 15.0
 LOOK_SECONDS = 5.0
 # On the website a practice supplier's "five minutes" are cut short. Visitors do not wait so long.
 PRACTICE_BREAK = timedelta(seconds=10)
+# When the user wishes for less, this many of the best shops are called a second time.
+MOST_SECOND_CALLS = 2
+# A shop's first call, or its call back when it was busy. Only this one uses the later card.
+WAS_BUSY = (
+    "(SELECT COUNT(*) FROM conversations AS talk WHERE talk.task_id = conversations.task_id"
+    " AND talk.kind = 'quote' AND talk.contact_id = conversations.contact_id"
+    " AND talk.improves_offer IS NULL) > 1"
+)
 
 
 class NotPossible(Exception):
@@ -359,6 +367,85 @@ class ConversationManager:
 
         self._work[task_id] = [self._pool.submit(run)]
 
+    def bargain_again(self, task_id: str) -> list[str]:
+        """The user wishes for less. The best shops are asked once more, and every offer stays.
+
+        Returns their names, or nothing if they were all asked twice already."""
+        db = connect(self._settings.database_path)
+        try:
+            with transaction(db):
+                offers = best_offers(db, task_id) or sorted(
+                    (one for one in confirmed_offers(db, task_id) if not one["problems"]),
+                    key=lambda one: one["all_in_paise"],
+                )
+                calls = []
+                for offer in offers:
+                    before = db.execute(
+                        "SELECT conversations.session_type, card_id, contacts.name,"  # noqa: S608
+                        f" {WAS_BUSY} AS was_busy FROM conversations"
+                        " JOIN contacts ON contacts.id = conversations.contact_id"
+                        " JOIN task_contacts ON task_contacts.task_id = conversations.task_id"
+                        " AND task_contacts.contact_id = conversations.contact_id"
+                        " WHERE conversations.id = ?",
+                        (offer["conversation_id"],),
+                    ).fetchone()
+                    asked = db.execute(
+                        "SELECT 1 FROM conversations WHERE task_id = ? AND contact_id = ?"
+                        " AND improves_offer IS NOT NULL",
+                        (task_id, offer["contact_id"]),
+                    ).fetchone()
+                    if before is None or asked or before["card_id"] == PERSON:
+                        continue
+                    calls.append((offer, before))
+                    if len(calls) == MOST_SECOND_CALLS:
+                        break
+                if not calls:
+                    return []
+                self._check_ready(calls[0][1]["session_type"])
+                self._move(db, task_id, ("AwaitingDealApproval", "NoGoodOffer"), "Talking")
+                started = []
+                for offer, before in calls:
+                    conversation = new_id("conv")
+                    db.execute(
+                        "INSERT INTO conversations (id, task_id, contact_id, kind, session_type,"
+                        " state, started_at, improves_offer)"
+                        " VALUES (?, ?, ?, 'quote', ?, 'live', ?, ?)",
+                        (
+                            conversation,
+                            task_id,
+                            offer["contact_id"],
+                            before["session_type"],
+                            to_text(now()),
+                            offer["id"],
+                        ),
+                    )
+                    ask_again_about(db, offer["id"], conversation)
+                    started.append((conversation, offer, before))
+        finally:
+            db.close()
+        stop = self._stops[task_id] = threading.Event()
+        left = [len(started)]
+
+        def run(conversation: str, offer: dict[str, Any], before: sqlite3.Row) -> None:
+            try:
+                self._talk(
+                    conversation,
+                    before["card_id"],
+                    before["session_type"],
+                    stop,
+                    offered=(offer["price_paise"], date.fromisoformat(offer["delivery_date"])),
+                    again=bool(before["was_busy"]),
+                )
+            finally:
+                with self._lock:
+                    left[0] -= 1
+                    last = left[0] == 0
+                if last:
+                    self._finish_quotes(task_id)
+
+        self._work[task_id] = [self._pool.submit(run, *one) for one in started]
+        return [before["name"] for _, _, before in started]
+
     # Real shops
 
     def call_shop(self, shop_id: str, last_four: str) -> str:
@@ -427,12 +514,10 @@ class ConversationManager:
         try:
             with transaction(db):
                 row = db.execute(
-                    "SELECT conversations.task_id, offers.price_paise, offers.delivery_date,"
+                    "SELECT conversations.task_id, offers.price_paise,"  # noqa: S608 (fixed words)
+                    " offers.delivery_date,"
                     " task_contacts.card_id"
-                    ", EXISTS (SELECT 1 FROM conversations AS before"
-                    " WHERE before.task_id = conversations.task_id AND before.kind = 'quote'"
-                    " AND before.contact_id = conversations.contact_id"
-                    " AND before.rowid < conversations.rowid) AS called_before"
+                    f", {WAS_BUSY} AS called_before"
                     " FROM offers JOIN conversations ON conversations.id = offers.conversation_id"
                     " JOIN task_contacts ON task_contacts.task_id = conversations.task_id"
                     " AND task_contacts.contact_id = conversations.contact_id"
@@ -519,6 +604,7 @@ class ConversationManager:
         stop: threading.Event,
         agreed: tuple[int, date] | None = None,
         again: bool = False,
+        offered: tuple[int, date] | None = None,
     ) -> None:
         try:
             if card_id == PERSON:
@@ -529,6 +615,8 @@ class ConversationManager:
                 brain = SupplierBrain(card, self._llm, self._today(), conversation)
             if agreed:
                 brain.already_offered(*agreed)
+            elif offered:
+                brain.called_again(*offered)
             if session_type == "voice":
                 voice = VoiceSession(
                     self._settings,

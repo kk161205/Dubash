@@ -30,7 +30,7 @@ from .desk.approvals import ApprovalRefused
 from .desk.brief import NOBODY
 from .desk.follow_ups import next_call
 from .desk.jobs import count_of
-from .desk.offers import best_offers, prices_given
+from .desk.offers import best_offers, prices_given, talks_that_count
 from .desk.prices import numbers_said
 from .desk.sense import Sense, judge, meant_thousands, roughly
 from .desk.terms import TOPICS, Needs, load_terms
@@ -52,6 +52,7 @@ from .requests import (
     add_task,
 )
 from .suppliers.market import estimate
+from .weigh import answer, offers_to_weigh, price_wished, question_about, wants_less
 
 logger = logging.getLogger(__name__)
 
@@ -313,8 +314,10 @@ def job_in_words(job: dict[str, Any], only_request: bool = False) -> str:
         parts.append(f"in {job['place']}")
     if job["limit"]:
         parts.append(f"at most {job['limit']} rupees {each}")
+    if needs := Needs(**(job.get("needs") or {})).in_words():
+        parts.append(f"with {' and '.join(needs)}")
     if only_request:
-        return ", ".join(parts)
+        return ", ".join([*parts, *(job.get("facts") or [])])
     if job["best"]:
         parts.append(f"best offer {job['best']} rupees from {job['supplier']}")
     return ", ".join(parts) + f". On {job['day']}, {job['ended']}."
@@ -369,6 +372,10 @@ class Assistant:
     _tried_at: float = 0.0
     # The user asked for an earlier job again, so Dubash says what that means.
     _again: bool = False
+    # The price before the user wished for less, the price that they wished, and who is asked.
+    _wished: tuple[int, int | None, list[str]] | None = None
+    # The earlier job that the user wants again.
+    _repeats: dict[str, Any] | None = None
     # A job that a restart stopped. A yes starts it again.
     _lost: list[str] = field(default_factory=list)
     _report_at: str | None = None
@@ -394,6 +401,8 @@ class Assistant:
             else:
                 language = self.about().get("language", language)
             self._write_down("you", words, language)
+            if self.state in ("deciding", "asking", "done") and self.task and self._weigh(words):
+                return
             if self.state == "deciding":
                 self._decide(words)
             elif self.state in ("working", "confirming"):
@@ -481,6 +490,13 @@ class Assistant:
             if not reply.reply.endswith("?"):
                 self._proposal = proposal
             return
+        if reply and reply.again is not None and says_yes(words) and not proposal:
+            # "Yes, go ahead" once started an earlier job again, with nobody asking for it.
+            self._say(
+                "Nothing is waiting for a yes right now. What do you need?",
+                "अभी ऐसा कुछ नहीं है जिसे पक्का करना हो। आपको क्या चाहिए?",
+            )
+            return
         if reply and reply.again is not None:
             jobs = self.memory()["jobs"]
             if 1 <= reply.again <= len(jobs):
@@ -488,7 +504,7 @@ class Assistant:
                     self._forget_request()
                 job = jobs[reply.again - 1]
                 self._said.append(f"The user means this earlier job: {job_in_words(job, True)}")
-                self._again = True
+                self._again, self._repeats = True, job
         self._request(words, reply)
 
     def _is_a_request(self, words: str, reply: Reply) -> bool:
@@ -571,6 +587,90 @@ class Assistant:
         self._said = request
         self._go_on(card, None)
 
+    def _weigh(self, words: str) -> bool:
+        """ "Why this one?" and "which was the cheapest?" are answered from the saved offers."""
+        db = connect(self.database)
+        try:
+            offers, silent = offers_to_weigh(db, self.task)
+            task = db.execute("SELECT * FROM tasks WHERE id = ?", (self.task,)).fetchone()
+        finally:
+            db.close()
+        asked = question_about(words, [one["name"] for one in offers] + silent)
+        if not asked:
+            return False
+        most, repair = task["max_price_paise"], task["job"] == "repair"
+        english, hindi = answer(asked, offers, silent, self._offer, most, repair)
+        if self.state == "deciding":
+            chosen = next((one["name"] for one in offers if one["id"] == self._offer), None)
+            english += f" Shall I go ahead with {chosen}?" if chosen else ""
+            hindi += f" क्या मैं {chosen} के साथ आगे बढ़ूँ?" if chosen else ""
+        elif self.state == "asking":
+            english += " What is the most that you would pay now?"
+            hindi += " अब आप ज़्यादा से ज़्यादा कितना देंगे?"
+        self._say(english, hindi)
+        return True
+
+    def _wishes_for_less(self, words: str) -> bool:
+        """The best shops are called once more. No offer is given up for it."""
+        offer = self._offer_facts(self._offer)
+        if not offer or not wants_less(words, offer["price_paise"]):
+            return False
+        price = with_commas(offer["price_paise"])
+        wished = price_wished(words, offer["price_paise"])
+        stays = (
+            f"The offer from {offer['supplier']} at ₹{price} is still open. Shall I go ahead?",
+            f"{offer['supplier']} का ₹{price} वाला ऑफ़र अभी खुला है। क्या मैं आगे बढ़ूँ?",
+        )
+        try:
+            self.count("talk")
+            names = self.manager.bargain_again(self.task)
+        except Busy:
+            self._say(
+                f"I am helping others right now, so I cannot call again this minute. {stays[0]}",
+                f"अभी मैं औरों की मदद कर रही हूँ, इसलिए इस पल फिर कॉल नहीं कर सकती। {stays[1]}",
+            )
+            return True
+        except HTTPException as refused:
+            self._say(f"{refused.detail} {stays[0]}", f"{refused.detail} {stays[1]}")
+            return True
+        except NotPossible as problem:
+            self._say(f"{problem} {stays[0]}", f"{problem} {stays[1]}")
+            return True
+        if not names:
+            self._say(
+                "I have already asked the best suppliers a second time, and they will not go lower."
+                f" {stays[0]}",
+                f"मैं सबसे अच्छे सप्लायरों से दोबारा पूछ चुकी हूँ, वे और कम नहीं करेंगे। {stays[1]}",
+            )
+            return True
+        self._wished = (offer["price_paise"], wished, names)
+        self.state, self._report_at = "working", None
+        self._say(
+            f"All right, I am asking {' and '.join(names)} once more for less. The ₹{price} offer"
+            f" from {offer['supplier']} stays open.",
+            f"ठीक है, मैं {' और '.join(names)} से एक बार और कम करने को पूछ रही हूँ।"
+            f" {offer['supplier']} का ₹{price} वाला ऑफ़र बना रहेगा।",
+        )
+        return True
+
+    def _after_wish(self, offer: str | None) -> dict[str, str]:
+        """What the second calls brought, before the result itself."""
+        before, wished, names = self._wished
+        now_paise = (self._offer_facts(offer) or {}).get("price_paise", before)
+        asked, asked_hindi = " and ".join(names), " और ".join(names)
+        if now_paise < before:
+            english = (
+                f"I asked {asked} again, and it is ₹{with_commas(before - now_paise)} less now."
+            )
+            hindi = f"मैंने {asked_hindi} से फिर पूछा, और दाम ₹{with_commas(before - now_paise)} कम हुआ।"
+        else:
+            english = f"I asked {asked} again, but the best price stays the same."
+            hindi = f"मैंने {asked_hindi} से फिर पूछा, पर सबसे अच्छा दाम वही रहा।"
+        if wished and wished < now_paise:
+            english += f" Nobody will do it for ₹{with_commas(wished)}."
+            hindi += f" ₹{with_commas(wished)} में कोई तैयार नहीं है।"
+        return {"English": english + " ", "Hindi": hindi + " "}
+
     def _decide(self, words: str) -> None:
         answer = says_yes(words)
         if answer and self._proposal and not ABOUT_THE_DEAL.search(self._proposal):
@@ -584,6 +684,8 @@ class Assistant:
             return
         if not answer and (topic := asks_shops_about(words)):
             self._tell_term(topic)
+            return
+        if not answer and self._wishes_for_less(words):
             return
         if answer is None or (answer is False and len(words.split()) > PLAIN_NO_WORDS):
             # The model may answer, or take a no for a no. Only code can take a yes.
@@ -677,6 +779,7 @@ class Assistant:
         self._proposal, self._queued = None, None
         self._doubted_card: TaskCard | None = None
         self._doubted, self._usual = None, None
+        self._wished, self._repeats = None, None
 
     @property
     def in_line(self) -> bool:
@@ -878,6 +981,8 @@ class Assistant:
             self.remember(language=card.user_language)
         elif self._again and reply:
             self.remember(language=reply.language)
+        if self._again and self._repeats:
+            self._same_needs(card, self._repeats)
         about = self.about()
         if card.place:
             self.remember(place=card.place)
@@ -904,6 +1009,24 @@ class Assistant:
             self._doubt(card)
         else:
             self._start(card, about.get("name"))
+
+    def _same_needs(self, card: TaskCard, job: dict[str, Any]) -> None:
+        """ "The same as last time" keeps every must-have, unless they now speak of it."""
+        said = " ".join(line for line in self._said if line.startswith("User: "))
+        old, new = job.get("needs") or {}, asdict(card.needs)
+        for name, topic in (
+            ("bill", "bill"),
+            ("warranty_months", "warranty"),
+            ("brand", "brand"),
+            ("delivery", "delivery"),
+        ):
+            if old.get(name) and not new[name] and not re.search(TOPICS[topic], said, re.I):
+                new[name] = old[name]
+        card.needs = Needs(**new)
+        known = {fact.lower() for fact in card.shareable_facts}
+        card.shareable_facts += [
+            fact for fact in job.get("facts") or [] if fact.lower() not in known
+        ]
 
     def _doubt(self, card: TaskCard) -> None:
         self._said.append("Dubash asked: what is the most that you will really pay")
@@ -1280,7 +1403,7 @@ class Assistant:
             return bool(
                 db.execute(
                     "SELECT 1 FROM conversations WHERE task_id = ? AND kind = 'quote'"
-                    " GROUP BY contact_id HAVING COUNT(*) > 1",
+                    " AND improves_offer IS NULL GROUP BY contact_id HAVING COUNT(*) > 1",
                     (self.task,),
                 ).fetchone()
             )
@@ -1289,7 +1412,9 @@ class Assistant:
 
     def _tell_result(self) -> None:
         text, language, offer, written = self._result()
-        if self._called_back():
+        if self._wished:
+            intro, self._wished = self._after_wish(offer), None
+        elif self._called_back():
             intro = {
                 "English": "I have called back the AI supplier who was busy. ",
                 "Hindi": "जो AI सप्लायर व्यस्त थे, उनसे मैंने फिर बात की। ",
@@ -1442,8 +1567,8 @@ class Assistant:
                 " need, or let it go. If they change something, you ask all suppliers again.",
                 "deciding": "You have told them the best offer. You are waiting for THEIR yes or"
                 " no, not for a supplier."
-                " Nothing is agreed yet. You have already bargained as far as you could. If they"
-                " want other terms, they can say so, and you ask everybody again.",
+                " Nothing is agreed yet. If they want a lower price, you ask the best suppliers"
+                " once more. If they want other terms, you ask everybody again.",
                 "confirming": "They said yes, and you are confirming it with the supplier now.",
                 "done": "It is agreed, in practice with an AI supplier. Nothing real was ordered.",
             }[self.state]
@@ -1532,6 +1657,8 @@ class Assistant:
             "supplier": offer["name"] if offer else "",
             "day": india_today().isoformat(),
             "ended": ended,
+            "needs": json.loads(task["needs"]),
+            "facts": json.loads(task["shareable_facts"]),
         }
         self._keep("jobs", [*self.memory()["jobs"], job][-MOST_JOBS:])
 
@@ -1595,18 +1722,18 @@ class Assistant:
     def _steps(self) -> list[dict[str, str]]:
         db = connect(self.database)
         try:
+            counting = talks_that_count(db, self.task)
             rows = db.execute(
                 "SELECT conversations.id, contacts.name, conversations.state,"
                 " conversations.outcome,"
                 " (SELECT price_paise FROM offers WHERE conversation_id = conversations.id"
                 " AND valid = 1) AS price FROM conversations"
                 " JOIN contacts ON contacts.id = conversations.contact_id"
-                " WHERE task_id = ? AND kind = 'quote' AND NOT EXISTS (SELECT 1 FROM conversations"
-                " AS newer WHERE newer.task_id = conversations.task_id AND newer.kind = 'quote'"
-                " AND newer.contact_id = conversations.contact_id"
-                " AND newer.rowid > conversations.rowid) ORDER BY conversations.rowid",
+                " WHERE task_id = ? AND kind = 'quote' ORDER BY conversations.rowid",
                 (self.task,),
             ).fetchall()
+            again = {row["name"] for row in rows if row["state"] == "live"}
+            rows = [row for row in rows if row["id"] in counting]
             terms = {row["id"]: load_terms(db, row["id"]) for row in rows}
             task = db.execute("SELECT * FROM tasks WHERE id = ?", (self.task,)).fetchone()
         finally:
@@ -1615,7 +1742,7 @@ class Assistant:
         steps = [
             {
                 "who": row["name"],
-                "state": "live" if row["state"] == "live" else (row["outcome"] or "ended"),
+                "state": "live" if row["name"] in again else (row["outcome"] or "ended"),
                 "price_paise": row["price"],
                 "all_in_paise": row["price"]
                 and terms[row["id"]].all_in(row["price"], task["quantity"]),

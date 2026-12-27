@@ -196,6 +196,15 @@ ASKS_AGAIN = re.compile(
 )
 
 
+# The model once answered a note from code, which the person never saw.
+ANSWERS_NOTE = re.compile(
+    r"\b(?:did not|didn't) mean to\b|\bmy mistake\b|\bi (?:misspoke|was wrong to|should not have)\b"
+    r"|\b(?:sorry|apologi[sz]e)[^.?!]*\b(?:said|named|mistake|confus|earlier)"
+    r"|(?:ग़लती|गलती) से (?:कह|बता|बोल)|(?:ग़लत|गलत) (?:कह|बता|बोल) (?:दिया|दी|गई)",
+    re.IGNORECASE,
+)
+
+
 def claims_work(text: str) -> bool:
     """ "I compared the suppliers", when nobody was called."""
     return bool(ASKS_AGAIN.search(text)) or any(
@@ -288,6 +297,8 @@ def talk(
                 " or found anything, or that you will ask anybody again. Say what you need to know"
                 " before you can call."
             )
+        elif attempt and ANSWERS_NOTE.search(text):
+            break  # Nobody heard what was wrong, so an excuse for it would be odd.
         elif claims_unknown_terms(text, offers):
             wrong = (
                 "You said something about GST, a bill, delivery or a warranty that no supplier"
@@ -312,6 +323,11 @@ def talk(
         messages = [
             *messages,
             {"role": "assistant", "content": answer},
-            {"role": "user", "content": f"(Note, not from the person: {wrong})"},
+            {
+                "role": "user",
+                "content": f"(Note, not from the person: {wrong} They did not hear"
+                " your last answer, so do not apologise for it or mention it. Answer their words"
+                " afresh.)",
+            },
         ]
     raise NotUnderstood

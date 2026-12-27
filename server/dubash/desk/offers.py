@@ -280,10 +280,51 @@ def is_real(db: sqlite3.Connection, task_id: str) -> bool:
 NEARLY_THE_SAME = 1.03
 
 
+def talks_that_count(db: sqlite3.Connection, task_id: str) -> set[str]:
+    """One talk for each shop: the newest one, or the newest with a confirmed offer.
+
+    A second call that brings nothing must not lose the offer from the first."""
+    counting: dict[str, sqlite3.Row] = {}
+    for row in db.execute(
+        "SELECT id, contact_id, state, EXISTS (SELECT 1 FROM offers WHERE conversation_id ="
+        " conversations.id AND valid = 1 AND confirmed = 1) AS confirmed"
+        " FROM conversations WHERE task_id = ? AND kind = 'quote' ORDER BY rowid",
+        (task_id,),
+    ):
+        before = counting.get(row["contact_id"])
+        if row["confirmed"] or not (before and before["confirmed"]):
+            counting[row["contact_id"]] = row
+    return {row["id"] for row in counting.values()}
+
+
+def ask_again_about(db: sqlite3.Connection, offer_id: str, conversation_id: str) -> None:
+    """The second call begins where the first ended. The first offer stays valid by itself."""
+    old = db.execute("SELECT * FROM offers WHERE id = ?", (offer_id,)).fetchone()
+    db.execute(
+        "INSERT INTO offers (id, conversation_id, price_paise, quantity, delivery_date,"
+        " original_words, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            new_id("offer"),
+            conversation_id,
+            old["price_paise"],
+            old["quantity"],
+            old["delivery_date"],
+            old["original_words"],
+            to_text(now()),
+        ),
+    )
+    db.execute(
+        "INSERT INTO offer_terms SELECT ?, terms FROM offer_terms WHERE conversation_id = ?",
+        (conversation_id, old["conversation_id"]),
+    )
+    # They have already bargained once, so one kind question is all.
+    db.execute("UPDATE conversations SET impatient_after = 0 WHERE id = ?", (conversation_id,))
+
+
 def confirmed_offers(db: sqlite3.Connection, task_id: str) -> list[dict[str, Any]]:
     """Each with its terms, what one piece costs in the end, and the needs that it does not meet."""
     limits = load_limits(db, task_id)
-    offers = []
+    offers, counting = [], talks_that_count(db, task_id)
     for row in db.execute(
         "SELECT offers.*, conversations.contact_id FROM offers"
         " JOIN conversations ON conversations.id = offers.conversation_id"
@@ -292,6 +333,8 @@ def confirmed_offers(db: sqlite3.Connection, task_id: str) -> list[dict[str, Any
         " AND offers.delivery_date <= ? ORDER BY offers.confirmed_at",
         (task_id, limits.quantity, limits.needed_by.isoformat()),
     ).fetchall():
+        if row["conversation_id"] not in counting:
+            continue
         terms = load_terms(db, row["conversation_id"])
         offers.append(
             {

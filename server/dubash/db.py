@@ -228,6 +228,11 @@ def create_tables(path: Path) -> None:
         ]:
             # How often they were asked for less when they lost patience.
             db.execute("ALTER TABLE conversations ADD COLUMN impatient_after INTEGER")
+        if "improves_offer" not in [
+            column["name"] for column in db.execute("PRAGMA table_info(conversations)")
+        ]:
+            # The user wished for less, so this shop is asked again about this earlier offer.
+            db.execute("ALTER TABLE conversations ADD COLUMN improves_offer TEXT")
     finally:
         db.close()
 

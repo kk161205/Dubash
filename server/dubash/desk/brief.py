@@ -99,6 +99,26 @@ def build_confirm_brief(db: sqlite3.Connection, conversation_id: str) -> Confirm
     )
 
 
+def _second_call(db: sqlite3.Connection, conversation_id: str, task: sqlite3.Row) -> str:
+    """What Dubash needs to know when it asks a shop once more about the offer it already gave."""
+    offer = db.execute(
+        "SELECT offers.price_paise FROM conversations JOIN offers"
+        " ON offers.id = conversations.improves_offer WHERE conversations.id = ?",
+        (conversation_id,),
+    ).fetchone()
+    if offer is None:
+        return ""
+    price = f"{format_rupees(offer['price_paise'])} rupees {JOBS[task['job']].each}"
+    terms = load_terms(db, conversation_id).in_words()
+    return (
+        f"This is your second call today. You already have their offer: {price}"
+        f"{', ' + terms if terms else ''}. Do not ask for the price, the number, the day or the"
+        " terms again. After the greeting, say that your customer is choosing now, and ask kindly"
+        f" if they can do a little better than {price}. Whatever they answer, call record_offer"
+        " with their price. If they say no, that is the old price"
+    )
+
+
 def build_brief(db: sqlite3.Connection, conversation_id: str) -> AgentBrief:
     row = db.execute(
         "SELECT tasks.*, contacts.name, contacts.preferred_language, contacts.last_price_paise"
@@ -109,12 +129,16 @@ def build_brief(db: sqlite3.Connection, conversation_id: str) -> AgentBrief:
     shared = json.loads(row["shareable_facts"])
     if needs := Needs(**json.loads(row["needs"])).in_words():
         shared.append(f"It must come with {' and '.join(needs)}")
-    if db.execute(
-        "SELECT 1 FROM conversations AS now JOIN conversations AS before"
-        " ON before.task_id = now.task_id AND before.contact_id = now.contact_id"
-        " AND before.kind = 'quote' AND before.rowid < now.rowid WHERE now.id = ?",
-        (conversation_id,),
-    ).fetchone():
+    improves = _second_call(db, conversation_id, row)
+    if (
+        not improves
+        and db.execute(
+            "SELECT 1 FROM conversations AS now JOIN conversations AS before"
+            " ON before.task_id = now.task_id AND before.contact_id = now.contact_id"
+            " AND before.kind = 'quote' AND before.rowid < now.rowid WHERE now.id = ?",
+            (conversation_id,),
+        ).fetchone()
+    ):
         shared.append(
             "You called them earlier, they had no time, and they asked you to call again. Begin"
             " with that in a few natural words, such as आपने थोड़ी देर बाद फ़ोन करने को कहा था"
@@ -124,6 +148,9 @@ def build_brief(db: sqlite3.Connection, conversation_id: str) -> AgentBrief:
         numbers = re.findall(r"\d[\d,]*(?:\.\d+)?", text)
         if row["max_price_paise"] in {rupees_to_paise(number) for number in numbers}:
             raise LimitInText("The item or shared facts mention your maximum price. Remove it.")
+    if improves:
+        # After the check, because their own earlier price may well be the user's highest one.
+        facts = "; ".join([*shared, improves])
     last = row["last_price_paise"]
     job = JOBS[row["job"]]
     return AgentBrief(
