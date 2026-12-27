@@ -261,7 +261,8 @@ button.brand {
 .voice .speak {
   justify-self: center;
   font-size: 1.2rem;
-  padding: 0.7rem 1.5rem;
+  padding: 0.7rem 1.3rem;
+  white-space: nowrap;
 }
 .voice .speak span {
   font-weight: 400;
@@ -312,5 +313,19 @@ button.brand {
   .home > div {
     order: 2;
     padding-bottom: 1.5rem;
+  }
+}
+@media (max-width: 34rem) {
+  .voice.in-page {
+    height: 39rem;
+  }
+  .in-page .orb {
+    width: 7rem;
+    height: 7rem;
+    margin-block: 0.4rem;
+  }
+  .voice .speak {
+    font-size: 1.05rem;
+    padding-inline: 0.9rem;
   }
 }
