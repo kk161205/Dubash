@@ -31,7 +31,8 @@ NO_LIMIT_PAISE = 10**11
 class Busy(HTTPException):
     """Too many jobs run at this moment. The assistant waits for its turn."""
 
-    def __init__(self) -> None:
+    def __init__(self, ahead: int = 0) -> None:
+        self.ahead = ahead
         super().__init__(429, "Dubash is busy for others. Try again in a minute.")
 
 

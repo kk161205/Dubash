@@ -675,6 +675,10 @@ class Assistant:
         self._doubted_card: TaskCard | None = None
         self._doubted, self._usual = None, None
 
+    @property
+    def in_line(self) -> bool:
+        return self._queued is not None
+
     # A new request
 
     def _new_job(self, words: str, reply: Reply | None) -> TaskCard | None:
@@ -1027,13 +1031,15 @@ class Assistant:
         if not counted:
             try:
                 self.count("talk")
-            except Busy:
+            except Busy as busy:
                 if not self._queued:
+                    # Three jobs run at once. On the live site they take 1 to 2 minutes then.
+                    minutes = 2 * (1 + busy.ahead // 3)
                     self._say(
-                        "Several others are using Dubash right now. Your job is next in line, and I"
-                        " will start it by myself.",
-                        "अभी कई और लोग दुभाष का इस्तेमाल कर रहे हैं। आपका काम कतार में है, और मैं उसे"
-                        " अपने आप शुरू कर दूँगी।",
+                        "Several others are using Dubash right now. Your job is in line, and I will"
+                        f" start it by myself in about {minutes} minutes or less.",
+                        "अभी कई और लोग दुभाष का इस्तेमाल कर रहे हैं। आपका काम कतार में है। मैं उसे क़रीब"
+                        f" {minutes} मिनट में या उससे पहले अपने आप शुरू कर दूँगी।",
                     )
                 self.state, self._card = "working", card
                 self._queued, self._tried_at = (card, name), time.monotonic()
@@ -1044,6 +1050,8 @@ class Assistant:
                 self.state = "asking"
                 self._say(str(refused.detail), str(refused.detail))
                 return
+        # When people wait, three suppliers are enough. The last one is always busy at first.
+        asked = PRACTICE[card.job][: 3 if self._queued else None]
         self._queued = None
         needed_by = card.needed_by or india_today() + timedelta(days=USUAL_DAYS)
         task = NewTask(
@@ -1058,7 +1066,7 @@ class Assistant:
             needs=card.needs,
             can_offer=card.can_offer,
             shareable_facts=card.shareable_facts,
-            suppliers=[Supplier(name=one, language="Hindi") for one in PRACTICE[card.job]],
+            suppliers=[Supplier(name=one, language="Hindi") for one in asked],
         )
         try:
             db = connect(self.database)
@@ -1276,9 +1284,10 @@ class Assistant:
                 "Hindi": "जो AI सप्लायर व्यस्त थे, उनसे मैंने फिर बात की। ",
             }
         else:
+            three = sum(one["who"] != "shops" for one in self._steps()) == 3
             intro = {
-                "English": "I spoke to four AI suppliers. ",
-                "Hindi": "मैंने चार AI सप्लायरों से बात की। ",
+                "English": f"I spoke to {'three' if three else 'four'} AI suppliers. ",
+                "Hindi": f"मैंने {'तीन' if three else 'चार'} AI सप्लायरों से बात की। ",
             }
         self._report_at, self._offer = written, offer
         self._speak(intro.get(language, "") + text, language, offer=self._offer_facts(offer))

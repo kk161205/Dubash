@@ -164,10 +164,10 @@ def test_a_job_waits_for_its_turn(dubash, web, monkeypatch):
     dubash.count = count
     monkeypatch.setattr("dubash.assistant.QUEUE_SECONDS", -1)
     dubash.hear("50 chairs in Jaipur, at most 700 each")
-    assert dubash.state == "working" and "next in line" in dubash.line.text
+    assert dubash.state == "working" and "in about 2 minutes" in dubash.line.text
     dubash.look()
     assert dubash.task is None
     dubash.look()
     assert dubash.task
     wait(dubash, web)
-    assert dubash.state == "deciding"
+    assert dubash.state == "deciding" and "three AI suppliers" in dubash.line.text

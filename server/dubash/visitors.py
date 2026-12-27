@@ -144,7 +144,13 @@ class Visitors:
                     if other != name
                 )
                 if running >= MAX_TASKS_AT_ONCE:
-                    raise Busy
+                    raise Busy(
+                        ahead=sum(
+                            visitor.assistant.in_line
+                            for other, visitor in self._visitors.items()
+                            if other != name
+                        )
+                    )
             for who, limit in ((name, A_DAY[what]), (address, A_DAY[what] * SAME_ADDRESS)):
                 if self._used[today, what, who] >= limit:
                     raise HTTPException(
