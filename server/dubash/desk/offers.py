@@ -71,17 +71,18 @@ CLAUSES = re.compile(r"(?:[^.।!?\n,]|(?<=\d)[.,](?=\d))+[.।!?\n,]?")
 SAID_FINAL = re.compile(
     r"\b(?:final|last|lowest|best|less|lower|aakhri|akhri)\b"
     r"|\bfixed (?:price|rate)|\b(?:price|rate) is fixed\b"
-    r"|आख़िरी|आखिरी|आख़री|अंतिम|फ़ाइनल|फाइनल|लास्ट|कम नहीं|कम नही",
+    r"|आख़िरी|आखिरी|आख़री|अंतिम|शेवटच\S*|फ़ाइनल|फाइनल|लास्ट|कम नहीं|कम नही",
     re.IGNORECASE,
 )
 # Said together with a price, these leave no doubt. "Best" and "less" can mean other things.
 CLEARLY_FINAL = re.compile(
-    r"\b(?:final|last|aakhri|akhri)\b|आख़िरी|आखिरी|आख़री|अंतिम|फ़ाइनल|फाइनल|लास्ट", re.IGNORECASE
+    r"\b(?:final|last|aakhri|akhri)\b|आख़िरी|आखिरी|आख़री|अंतिम|शेवटच\S*|फ़ाइनल|फाइनल|लास्ट", re.IGNORECASE
 )
 # "₹760 ही लगेगा। यह आख़िरी दाम है।" says it in the next sentence.
 LAST_PRICE = re.compile(
     r"\b(?:final|last|aakhri|akhri) (?:price|rate|offer|daam|dam|bhav|bhaav)\b"
-    r"|(?:आख़िरी|आखिरी|आख़री|अंतिम|फ़ाइनल|फाइनल|लास्ट) (?:दाम|भाव|क़ीमत|कीमत|रेट|प्राइस|price|rate)",
+    r"|(?:आख़िरी|आखिरी|आख़री|अंतिम|शेवटच\S*|फ़ाइनल|फाइनल|लास्ट)"
+    r" (?:दाम|भाव|क़ीमत|कीमत|रेट|प्राइस|price|rate)",
     re.IGNORECASE,
 )
 # Dubash speaks about an offer from someone else.
@@ -130,7 +131,7 @@ CLEAR_YES = re.compile(r"\b(?:correct|right|exactly|sahi)\b|सही|पक्�
 CALLS_IT_FINAL = re.compile(
     r"\b(?:final|last|lowest|aakhri|akhri)\b|\bfixed (?:price|rate)"
     r"|\b(?:price|rate) (?:is |ek ?dum )?fix(?:ed)?\b|रेट फ़?िक्स"
-    r"|आख़िरी|आखिरी|आख़री|अंतिम|फ़ाइनल|फाइनल|लास्ट",
+    r"|आख़िरी|आखिरी|आख़री|अंतिम|शेवटच\S*|फ़ाइनल|फाइनल|लास्ट",
     re.IGNORECASE,
 )
 
@@ -342,6 +343,15 @@ def rivals_told(offered: list[int], dubash: list[str]) -> list[int]:
     return [price for price in dict.fromkeys(offered) if price in spoken]
 
 
+# "I have only half of what you want". Not "half an hour" and not "half the price".
+HALF = re.compile(
+    r"\bhalf (?:of )?(?:what|that|this|it|them|the (?:order|quantity|pieces|stock|number))\b"
+    r"|\b(?:only|just) half\b(?! an?\b)|\baadh[ae] (?:hi|pieces?|maal|stock)\b"
+    r"|आधे? (?:ही|पीस|माल|स्टॉक|हैं)|आधा (?:ही|माल|स्टॉक)|अर्धे",
+    re.IGNORECASE,
+)
+
+
 def _can_do_all(words: str, quantity: int) -> bool:
     """ "25 pieces का order ठीक है", also if the agent did not send the 25."""
     return quantity > 1 and any(
@@ -364,6 +374,8 @@ def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offe
         if not counted or (heard.quantity == 1 and not ONLY_ONE.search(words)):
             # The agent took "720 for one", or a price alone, as an offer of that many pieces.
             heard = replace(heard, quantity=None)
+    if HALF.search(words) and limits.quantity > 1 and not numbers_said(words) & {heard.quantity}:
+        heard = replace(heard, quantity=limits.quantity // 2)
     if heard.quantity is None and _can_do_all(words, limits.quantity):
         heard = replace(heard, quantity=limits.quantity)
     price, day = heard.price_paise, heard.delivery_date

@@ -215,3 +215,19 @@ def test_the_price_of_one_piece_is_not_how_many_they_have(db, new_talk, say_offe
     assert quantity() == 50
     say_offer(talk, 235, quantity=1, original_words="अरे, सिर्फ़ एक ही बचा है", **sent)
     assert quantity() == 1
+
+
+def test_half_of_the_order_and_a_last_price_in_marathi(db, new_talk, say_offer):
+    talk = new_talk("Gupta")
+    sent = {"confirmed": False, "delivery_date": "2026-12-30"}
+    say_offer(
+        talk,
+        640,
+        quantity=1,
+        final=False,
+        original_words="I have only half of what you want",
+        **sent,
+    )
+    say_offer(talk, 640, quantity=0, final=True, original_words="शेवटचे ₹640 सांगतो", **sent)
+    row = db.execute("SELECT quantity, final FROM offers WHERE valid = 1").fetchone()
+    assert tuple(row) == (25, 1)

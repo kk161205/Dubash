@@ -37,6 +37,7 @@ from .finder.suppliers import find_suppliers
 from .finder.web import SearchFailed
 from .languages import LANGUAGES, language_of_request
 from .money import format_rupees, rupees_to_paise, with_commas
+from .numbers import with_digits
 from .planner.plan import PlanFailed, TaskCard, make_plan
 from .reporter.report import closest_offer, in_hindi
 from .requests import (
@@ -79,6 +80,15 @@ FOR_ALL_TOGETHER = re.compile(
 IN_TOTAL = re.compile(
     r"\b(?:in )?total\b|\baltogether\b|\b(?:for|in) all\b|\b(?:kul|total) (?:mila\w*|budget)\b"
     r"|कुल|टोटल|सब मिला",
+    re.IGNORECASE,
+)
+NAMED_LIMIT = re.compile(
+    r"(?:\b(?:budget|max(?:imum)?|at most|limit|up ?to|not more than)\b|बजट|ज़्यादा से ज़्यादा|अधिकतम)"
+    r"\s*(?:is|of|hai|है)?\s*(?:₹|rs\.?)?\s*((?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d+)?)(?![\d%])",
+    re.IGNORECASE,
+)
+FOR_EACH = re.compile(
+    r"\b(?:each|per|apiece|for one|har ek|ek (?:ka|ke|ki))\b|प्रति|हर एक|एक (?:का|के|की)",
     re.IGNORECASE,
 )
 A_DAY_SAID = re.compile(
@@ -672,11 +682,23 @@ class Assistant:
             if thousands in numbers and thousands * 1000 not in numbers:
                 card.max_price_rupees = format_rupees(round(thousands * 100))
         self._share_total(words, card)
+        self._limit_said(words, card)
         old = self._card
         if self._again or self.task or not old or old.item != card.item:
             return
         card.quantity = card.quantity or old.quantity
         card.max_price_rupees = card.max_price_rupees or old.max_price_rupees
+
+    def _limit_said(self, words: str, card: TaskCard) -> None:
+        """The model leaves out a price that makes no sense, and the user hears no reason."""
+        if card.max_price_rupees or self._doubted or IN_TOTAL.search(words):
+            return
+        prices = prices_given(words)
+        if named := NAMED_LIMIT.search(with_digits(words)):
+            prices = {rupees_to_paise(named[1])}
+        one = card.job == "repair" or card.quantity == 1 or named or FOR_EACH.search(words)
+        if one and len(prices) == 1 and (price := prices.pop()):
+            card.max_price_rupees = format_rupees(price)
 
     def _share_total(self, words: str, card: TaskCard) -> None:
         """ "50 chairs, 25,000 in total" is 500 for each."""
@@ -766,7 +788,7 @@ class Assistant:
         self._usual = usual
         sense = judge(limit, usual, count)
         before, self._doubted = self._doubted, None
-        if sense not in (Sense.HOPELESS, Sense.VERY_LOW, Sense.LOOKS_LIKE_TOTAL):
+        if sense not in (Sense.HOPELESS, Sense.VERY_LOW, Sense.LOOKS_LIKE_TOTAL, Sense.UNSURE):
             return False
         same = before is not None and before[:2] == (card.item, card.max_price_rupees)
         if same and sense is not Sense.HOPELESS:
@@ -782,6 +804,13 @@ class Assistant:
                 f" ₹{about}, as a rough guess.",
                 f"₹{most} एक के लिए है, या सब {count} के लिए? मेरे अंदाज़े से एक का दाम आम तौर पर"
                 f" क़रीब ₹{about} होता है।",
+            )
+        elif sense is Sense.UNSURE:
+            self._say(
+                f"₹{most} for one sounds low to me, but I am not sure. Shall I ask the suppliers"
+                " at that price, or would you pay more?",
+                f"एक के ₹{most} मुझे कम लग रहे हैं, पर मुझे पक्का नहीं पता। क्या मैं इसी दाम पर पूछूँ, या आप"
+                " कुछ ज़्यादा दे सकते हैं?",
             )
         elif sense is Sense.VERY_LOW:
             self._say(
@@ -800,7 +829,7 @@ class Assistant:
         else:
             other = (
                 ("", "")
-                if repair
+                if repair or usual < 2000_00
                 else (
                     " I can also look for a used or a cheaper one.",
                     " मैं पुराना या कोई सस्ता भी ढूँढ सकती हूँ।",

@@ -15,6 +15,8 @@ class Sense(StrEnum):
     # The user is asked once, and may insist.
     VERY_LOW = "VERY_LOW"
     LOOKS_LIKE_TOTAL = "LOOKS_LIKE_TOTAL"
+    # The estimate may be for a pack, so it is not shown.
+    UNSURE = "UNSURE"
     # The job starts, with a word about it.
     LOW = "LOW"
     HIGH = "HIGH"
@@ -23,6 +25,7 @@ class Sense(StrEnum):
 HOPELESS_SHARE = 0.15
 # The estimate for a pen can be the price of a pack, so for cheap things Dubash only asks.
 SURE_FROM_PAISE = 500_00
+PACKS = (10, 12, 20, 24, 30, 50, 100, 500, 1000)
 VERY_LOW_SHARE = 0.4
 LOW_SHARE = 0.75
 HIGH_SHARE = 3
@@ -32,10 +35,20 @@ def _near(paise: float, usual_paise: int) -> bool:
     return 0.4 <= paise / usual_paise <= 2.5
 
 
+def _price_of_a_pack(limit_paise: int, usual_paise: int, quantity: int) -> bool:
+    """300 eggs at 8 rupees, and an estimate of 300: that is the price of a tray."""
+    return quantity > 1 and any(
+        _near(limit_paise * pack, usual_paise) for pack in (*PACKS, quantity)
+    )
+
+
 def judge(limit_paise: int, usual_paise: int, quantity: int) -> Sense:
     share = limit_paise / usual_paise
-    if share < HOPELESS_SHARE and usual_paise >= SURE_FROM_PAISE:
-        return Sense.HOPELESS
+    if share < HOPELESS_SHARE:
+        if _price_of_a_pack(limit_paise, usual_paise, quantity):
+            return Sense.UNSURE
+        if usual_paise >= SURE_FROM_PAISE:
+            return Sense.HOPELESS
     if share < VERY_LOW_SHARE:
         return Sense.VERY_LOW
     if share < LOW_SHARE:

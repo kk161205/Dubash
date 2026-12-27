@@ -74,3 +74,13 @@ def test_a_total_and_a_short_stock(web, shops):
     [quote] = web.post(f"/api/shops/{first}/reply", json=text).json()
     assert quote["price_paise"] == 60000 and quote["missing"][0] == "has only 30 of 50"
     assert "before I pay" in quote["go_ahead"]
+
+
+def test_what_the_model_misses_is_read_by_code(web, shops):
+    """From two live jobs: no price, no day, and "does not deliver" for free delivery."""
+    _, [first, _] = shops
+    reads(web, gst="extra", delivery="none")
+    words = "Sir 580 per piece, GST extra 18%, delivery free, 30 December tak mil jayega"
+    [quote] = web.post(f"/api/shops/{first}/reply", json={"text": words}).json()
+    assert quote["price_paise"] == 58000 and quote["all_in_paise"] == 68440
+    assert quote["terms"]["delivery"] == "included" and quote["delivery_date"] == "2026-12-30"

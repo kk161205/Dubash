@@ -18,7 +18,13 @@ from dubash.suppliers.market import PriceUnknown
     ("limit", "usual", "count", "sense"),
     [
         (10, 80000, 1, Sense.HOPELESS),
-        (5, 160, 200, Sense.VERY_LOW),
+        (5, 160, 200, Sense.UNSURE),
+        (8, 300, 300, Sense.UNSURE),
+        (9, 6500, 2000, Sense.UNSURE),
+        (15, 180, 100, Sense.UNSURE),
+        (2, 280, 500, Sense.UNSURE),
+        (10, 80000, 5, Sense.HOPELESS),
+        (5, 160, 1, Sense.VERY_LOW),
         (20000, 80000, 1, Sense.VERY_LOW),
         (450, 700, 50, Sense.LOW),
         (700, 700, 50, Sense.FINE),
@@ -114,14 +120,16 @@ def test_a_change_to_a_hopeless_limit_keeps_the_job(dubash, web):
     dubash.hear("50 chairs in Jaipur, 700 each")
     wait(dubash, web)
     task = dubash.task
-    dubash.plans = [{**WHOLE, "max_price_rupees": 5}]
+    dubash.plans = [{**WHOLE, "quantity": 1, "max_price_rupees": 5}]
     reply_with(web, says("All right.", "details"))
     dubash.hear("Actually pay only 5 rupees for each one please")
     assert dubash.task == task and "nobody" in dubash.line.text.lower()
 
 
 def test_the_form_refuses_it_too(web, db):
-    task = web.post("/api/tasks", json={**CARD, "max_price_rupees": "5"}).json()["id"]
+    task = web.post("/api/tasks", json={**CARD, "quantity": 1, "max_price_rupees": "5"}).json()[
+        "id"
+    ]
     reply = web.post(f"/api/tasks/{task}/approve-plan", json={})
     assert reply.status_code == 409 and "usually costs about ₹700" in reply.json()["detail"]
     assert nobody_was_called(db)
@@ -190,3 +198,24 @@ def test_a_total_is_shared_out(dubash, web, db, read):
     assert dubash.state == "working"
     assert db.execute("SELECT max_price_paise FROM tasks").fetchone()["max_price_paise"] == 50000
     wait(dubash, web)
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Buy me an iPhone in Jaipur for 10 rupees",
+        "I want an iPhone 16 for 10 rupees",
+        "Get me one iPhone, max ₹10",
+        "an iPhone please, my budget is 10",
+        "mujhe ek iPhone 16 chahiye 10 rupaye mein",
+        "मुझे 10 रुपये में एक iPhone 16 चाहिए",
+        "मुझे एक iPhone चाहिए, बजट 10 रुपये",
+    ],
+)
+@pytest.mark.parametrize("read", [{"quantity": None, "max_price_rupees": None}, {}])
+def test_an_iphone_for_ten_rupees_in_many_words(phones, db, words, read):
+    """From a live try. The model sometimes leaves out a price that makes no sense."""
+    phones.plans = [{**PHONE, "max_price_rupees": 10, "place": "Jaipur", **read}]
+    phones.hear(words)
+    assert phones.task is None and nobody_was_called(db)
+    assert "80,000" in phones.line.text
