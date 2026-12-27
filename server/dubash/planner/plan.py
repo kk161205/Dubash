@@ -8,7 +8,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, Field, ValidationError
 
 from ..desk.jobs import Kind
-from ..desk.prices import how_many
+from ..desk.prices import how_many, numbers_said
 from ..desk.terms import Needs
 from ..languages import LANGUAGES, UserLanguage, language_of_request
 from ..money import format_rupees, rupees_to_paise
@@ -153,12 +153,13 @@ things are listed, take the one with the highest total. Call it what a buyer wou
 quantity: how many pieces of that thing, or null. For "repair", always 1.
 needed_by: null.
 max_price_rupees: the price of ONE piece of that thing as printed, or null. For "repair", the
-total for the whole job as printed.
-place: null.
+total for the whole job as printed. Many bills have a rate and an amount. The rate is for one piece,
+and the amount is the rate times the quantity, so never give the amount.
+place: the area and town in the shop's address, such as "Baner, Pune", or null.
 user_language: the main language of the paper.
 item_spoken: null.
 shareable_facts: at most 3 facts about the thing itself, in English, such as its size, colour
-or brand. No price, name, address, phone number, tax number or bill number.
+or brand. No price, name, street, phone number, tax number or bill number.
 
 needs_bill, needs_delivery: false. warranty_months, brand: null. can_offer: [].
 
@@ -200,14 +201,29 @@ USED = re.compile(
 
 # "A 10 gram gold coin" costs far more than "a gold coin".
 SIZE = re.compile(
-    r"(?<![\d.,])(\d+(?:\.\d+)?)\s*-?\s*(grams?|gms?|kgs?|kilos?|lit(?:re|er)s?|ml|inch(?:es)?|watts?"
-    r"|tons?|gb|tb|feet|ft|mm|cm|ग्राम|किलो|लीटर|इंच|टन)(?![\w\u0900-\u0963])",
+    r"(?<![\d.,])(\d+(?:\.\d+)?)\s*-?\s*(grams?|gms?|kgs?|kilos?|lit(?:re|er)s?|ml|inch(?:es)?|watts?|w"
+    r"|tons?|gb|tb|feet|ft|mm|cm|ग्राम|किलो|लीटर|इंच|टन|वाट|वॉट|वॅट)(?![\w\u0900-\u0963])",
     re.IGNORECASE,
 )
 IN_ENGLISH = {"ग्राम": "gram", "किलो": "kg", "लीटर": "litre", "इंच": "inch", "टन": "ton"}
+IN_ENGLISH |= dict.fromkeys(("w", "वाट", "वॉट", "वॅट"), "watt")
+# Nobody buys by these, so "750 watt mixer" is never 750 mixers. "5 kg rice" can be a count.
+ONLY_A_SIZE = re.compile(r"inch|इंच|w|वा|वॉ|वॅ|gb|tb|ml|feet|ft|mm|cm", re.IGNORECASE)
 
 
-def _with_size(item: str | None, words: str, facts: list[str], quantity: int | None) -> str | None:
+def _not_a_size(count: int | None, words: str, item: str | None) -> int | None:
+    """From a live try: "a 750 watt mixer" became an order for 750 mixers."""
+    text = with_digits(words)
+    if count is None or not any(
+        one[0] == str(count) and ONLY_A_SIZE.match(one[1]) for one in SIZE.findall(text)
+    ):
+        return count
+    if count in numbers_said(SIZE.sub(" ", text)):
+        return count
+    return None if re.search(r"[^s]s$", item or "") else 1
+
+
+def _with_size(item: str | None, words: str, quantity: int | None) -> str | None:
     """Puts back the one size that was said, if the model left it out."""
     sizes = {(found[0], found[1].lower()) for found in SIZE.findall(with_digits(words))}
     if not item or len(sizes) != 1:
@@ -216,6 +232,25 @@ def _with_size(item: str | None, words: str, facts: list[str], quantity: int | N
     if number == str(quantity) or re.search(rf"(?<!\d){re.escape(number)}(?!\d)", item):
         return item
     return f"{number} {IN_ENGLISH.get(unit, unit)} {item}"
+
+
+def _price_of_one(words: str, paise: int | None, quantity: int | None) -> int | None:
+    """From a live try: 40 chairs at 620 make 24,800, and that was read as the price of one."""
+    if not paise or not quantity or quantity < 2:
+        return paise
+    printed, price = numbers_said(words), paise / 100
+    if price * quantity in printed:
+        return paise
+    if price / quantity in printed or TOTAL_BEFORE.search(words):
+        totals = {float(one.replace(",", "")) for one in TOTAL_BEFORE.findall(words)}
+        if price / quantity in printed or price in totals:
+            return round(paise / quantity)
+    return paise
+
+
+TOTAL_BEFORE = re.compile(
+    r"(?:total|amount|कुल|योग|टोटल|राशि)\W*(?:₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d+)?)", re.IGNORECASE
+)
 
 
 def _whole_item(item: str | None, words: str, job: Kind) -> str | None:
@@ -264,9 +299,13 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
     )
     read.item = _whole_item(read.item, words, read.job)
     if read.job == "buy" and not paper:
-        read.item = _with_size(read.item, words, read.shareable_facts, read.quantity)
+        count = how_many(words, read.quantity) if (read.quantity or 0) > 0 else None
+        read.quantity = _not_a_size(count, words, read.item)
+        read.item = _with_size(read.item, words, read.quantity)
     if paper:
         needed_by = None
+        if read.job == "buy":
+            paise = _price_of_one(words, paise, read.quantity)
         if not mentions_price(words, paise):
             # The model worked it out, or made it up. The user fills it in.
             paise = None
@@ -286,7 +325,7 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         item_spoken=None if re.search(r"\d", spoken) else spoken or None,
         **values,
         # Without it Dubash cannot look for suppliers, but the user may know some already.
-        place=None if paper else (read.place or "").strip()[:80] or None,
+        place=(read.place or "").strip()[:80] or None,
         # The words themselves show the language better than the model does.
         user_language=language_of_request(words, read.user_language),
         # A bill shows what was bought, not what the user insists on.

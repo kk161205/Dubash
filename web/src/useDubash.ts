@@ -352,6 +352,7 @@ export function useDubash(app: boolean, busy: boolean) {
             "#",
             `₹${plan.max_price_rupees}`,
           ),
+        plan.place,
       ];
       const text = `${label.fromBill}: ${parts.filter(Boolean).join(", ")}`;
       setSent(text);

@@ -37,8 +37,9 @@ WRONG_NUMBER = (
 
 
 ACTS_HUMAN = (
-    "(Nobody heard that. You are an AI, not a person or a buyer. You have not eaten and have no"
-    " family. Say it again in the same language, and say kindly that you are an AI.)"
+    "(Nobody heard that. You are an AI, not a person or a buyer. Answer what they"
+    " really asked, in the same language. Only if they asked about you, say kindly that you are an"
+    " AI. If they asked how serious the buyer is, say that they will decide after comparing.)"
 )
 ORDERS_NOTHING = (
     "(Nobody heard that. Nothing is being ordered. You are only asking for the price. Say it again"

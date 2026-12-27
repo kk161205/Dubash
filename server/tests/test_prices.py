@@ -1,14 +1,19 @@
 """Prices the way people say them. Most have no "rupees", and many have no digits."""
 
 import re
+from datetime import date
 
 import pytest
 
+from dubash.conversations.guards import safe_reaction
+from dubash.conversations.store import language_of
 from dubash.conversations.text import HUMAN_CLAIM
 from dubash.desk.offers import loses_patience, prices_given
 from dubash.desk.prices import charges, how_many, with_rupees
 from dubash.numbers import with_digits
 from dubash.suppliers.spoken import in_english_words, in_hindi_words
+
+NEEDED_BY = "2027-01-01"
 
 
 def found(words: str) -> list[float]:
@@ -110,7 +115,7 @@ def test_the_tempo_and_the_tax_count(db, new_talk, say_offer):
         ("Yes, I have eaten.", True),
         ("मैं AI असिस्टेंट हूँ, मैं इंसान नहीं हूँ।", False),
         ("I am an AI, not a person, so I don't eat.", False),
-        ("Asha जी serious buyer हैं।", False),
+        ("Asha जी serious buyer हैं।", True),
     ],
 )
 def test_dubash_never_acts_as_a_person(words, human):
@@ -189,3 +194,26 @@ def test_a_shop_in_a_hurry_is_asked_once_more(new_talk, say_offer, words):
 def test_quick_delivery_is_no_hurry():
     assert not loses_patience("जल्दी डिलीवरी कर दूँगा")
     assert not loses_patience("I will send it quickly")
+
+
+@pytest.mark.parametrize(
+    ("words", "day"),
+    [
+        ("480, delivery khud le jao", None),
+        ("480, delivery extra lagegi", None),
+        ("480, delivery free hai", None),
+        ("480, I will deliver by then", NEEDED_BY),
+        ("480, डिलीवरी हो जाएगी", NEEDED_BY),
+        ("480, उद्या मिळेल", "2026-12-28"),
+    ],
+)
+def test_a_day_that_nobody_said_is_not_saved(db, new_talk, say_offer, words, day, monkeypatch):
+    """From a live try: "take the delivery yourself" was saved with the user's own last day."""
+    monkeypatch.setattr("dubash.desk.offers.india_today", lambda: date(2026, 12, 27))
+    say_offer(new_talk("Supplier 1"), 480, original_words=words)
+    assert db.execute("SELECT delivery_date FROM offers").fetchone()[0] == day
+
+
+@pytest.mark.parametrize("words", ["That sounds reasonable.", "Asha जी गंभीर हैं।", "अच्छा दाम है।"])
+def test_a_reaction_neither_praises_nor_knows_the_buyer(words):
+    assert safe_reaction(words, language_of(words)) is None

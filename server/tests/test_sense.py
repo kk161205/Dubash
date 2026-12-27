@@ -335,3 +335,19 @@ def test_a_limit_said_as_not_more(dubash, web):
     assert dubash.state != "asking" or "900" in dubash.line.text
     if dubash.task:
         wait(dubash, web)
+
+
+@pytest.mark.parametrize(
+    ("words", "item", "quantity", "expected"),
+    [
+        ("मुझे 750 watt का mixer grinder चाहिए", "mixer grinder", 750, ("750 watt mixer grinder", 1)),
+        ("a 750W mixer grinder", "mixer grinder", 750, ("750 watt mixer grinder", 1)),
+        ("48 inch ceiling fans in Pune", "ceiling fans", 48, ("48 inch ceiling fans", None)),
+        ("12 ceiling fans of 48 inch", "ceiling fans", 12, ("48 inch ceiling fans", 12)),
+        ("5 kg rice", "rice", 5, ("rice", 5)),
+    ],
+)
+def test_a_size_is_not_a_number_of_pieces(words, item, quantity, expected):
+    llm = Fixed({**PHONE, "item": item, "quantity": quantity, "shareable_facts": []})
+    card = make_plan(llm, words, date(2026, 12, 28))
+    assert (card.item, card.quantity) == expected

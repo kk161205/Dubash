@@ -11,7 +11,7 @@ from ..clock import india_today, now, spoken_date, to_text
 from ..db import new_id
 from ..money import format_rupees, rupees_to_paise
 from ..numbers import with_digits
-from ..planner.days import day_named, day_said, weekday_named
+from ..planner.days import day_named, day_relative, day_said, weekday_named
 from . import lines
 from .jobs import BUY, Job, count_of, job_of, together, true_reasons
 from .prices import numbers_said, with_rupees
@@ -154,8 +154,13 @@ COUNT_IN_WORDS = re.compile(
 
 # Words about a day. Without them, the user's own date must not be saved as the supplier's.
 ABOUT_A_DAY = re.compile(
-    r"\b(?:by|until|till|deliver\w*|within|days?|weeks?|tomorrow|today|come|coming|visit|tak|din|hafte|kal)\b"
-    r"|तक|डिलीवर|डिलिवर|पहुँच|पहुंच|भेज|दिन|हफ|कल|परसों|आज|आऊँ|आऊं|आएँ|आएं|आ जा",
+    r"\b(?:by|until|till|within|days?|weeks?|tomorrow|today|come|coming|visit|tak|din|hafte|kal)\b"
+    r"|तक|दिन|हफ|कल|परसों|आज|आऊँ|आऊं|आएँ|आएं|आ जा|उद्या|परवा"
+    # "I will deliver" agrees to the day that was asked. "Delivery is extra" says nothing about it.
+    r"|\b(?:will|can|we|i)(?:'ll)?\b[^.?!]*\bdeliver\w*"
+    r"|\bdeliver\w* (?:is |will be )?(?:possible|done|on time)"
+    r"|\bdeliver\w* (?:ho|kar|kr|mil|de)\b"
+    r"|(?:डिलीवर\S*|डिलिवर\S*|भेज|पहुँच|पहुंच|पोहोच|पाठव)[^।?!]*(?:हो|कर|मिल|द[ेूी]|जाए|जाऊ)",
     re.IGNORECASE,
 )
 
@@ -435,6 +440,19 @@ def _turned_down(words: str, day: date) -> bool:
     )
 
 
+GETS_IT = re.compile(
+    r"\b(?:deliver\w*|you.?ll get|will get|mil jay\w*|bhej d\w*|send)\b|डिलीवर|मिल जा"
+    r"|भेज|मिळ|पोहोच|पाठव",
+    re.IGNORECASE,
+)
+
+
+def _tomorrow(words: str) -> date | None:
+    """ "उद्या" in an offer. "Open today" and "today's price" are no delivery day."""
+    day = day_relative(words, india_today())
+    return day if day and day > india_today() and not CLOSED.search(words) else None
+
+
 def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offer:
     """Check the agent's claims against the supplier's own words."""
     if words is None:
@@ -451,7 +469,11 @@ def _only_what_was_said(heard: Offer, words: str | None, limits: Limits) -> Offe
     if heard.quantity is None and _can_do_all(words, limits.quantity):
         heard = replace(heard, quantity=limits.quantity)
     price, day = heard.price_paise, heard.delivery_date
-    named = day_named(words, india_today())
+    if day is None and GETS_IT.search(words):
+        day = _tomorrow(words)
+    named = day_named(words, india_today()) or (
+        None if weekday_named(words, india_today()) else _tomorrow(words)
+    )
     if (
         day
         and not named

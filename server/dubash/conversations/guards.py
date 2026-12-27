@@ -22,6 +22,9 @@ AGREES = re.compile(
 )
 # "मैं बायर हूँ" or "I am single". An AI must never let anybody think that it is a person.
 HUMAN_CLAIM = re.compile(
+    # Nobody knows how serious the buyer is.
+    r"(?:गंभीर|सीरियस|serious)(?: \S+){0,2} (?:हैं|है|हूँ|hai|hain)(?!\s*\?)|"
+    r"\b(?:buyer|customer|they|he|she|we)(?: is| are|'re) (?:very |really |quite )?serious\b|"
     r"\bI(?:'m| am) (?:(?:not )?(?:single|married|hungry)|a (?:serious )?buyer|a person|human)\b"
     r"|\bI (?:have |'ve )?(?:eaten|had (?:my )?(?:lunch|dinner|breakfast))\b"
     r"|(?:खाना|नाश्ता|लंच) (?:हो गया|हो चुका|खा लिया|खा चुकी)"
@@ -41,11 +44,14 @@ def calls_it_fine(text: str) -> bool:
 
 MOST_WORDS = 22
 NOT_IN_A_REACTION = re.compile(
-    r"\d|\?|\b(?:thank\w*|budget|limit|expensive|costly|cheap\w*|too high)\b"
+    r"\d|\?|\b(?:thank\w*|budget|limit|expensive|costly|cheap\w*|too high|zyada)\b"
     r"|\b(?:goodbye|bye|deal|agreed|done)\b"
     # Nobody knows this about the buyer, and nobody asked for the time.
     r"|\b(?:serious|genuine|definitely|surely|guarantee\w*|minutes?)\b"
-    r"|गंभीर|सीरियस|ज़रूर ले|जरूर ले|पक्के|मिनट"
+    # Praise before "could you do less" makes the request weak.
+    r"|\b(?:reasonable|fair|good price|great|nice|excellent|attractive)\b"
+    r"|वाजिब|बढ़िया|अच्छ[ाेी] (?:दाम|भाव|रेट|ऑफ़र|ऑफर|लग|है|price|rate)"
+    r"|गंभीर|ज़्यादा|ज्यादा|सीरियस|ज़रूर ले|जरूर ले|पक्के|मिनट"
     r"|धन्यवाद|शुक्रिया|बजट|महंग|महँग|सस्त|नमस्ते|सौदा|पक्का|मंज़ूर|मंजूर",
     re.IGNORECASE,
 )

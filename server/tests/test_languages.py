@@ -315,3 +315,13 @@ def test_two_weekdays_are_not_guessed():
 )
 def test_a_translation_fits_the_voice(language, translated, said):
     assert as_a_woman(translated, language) == said
+
+
+def test_the_amount_on_a_bill_is_not_the_price_of_one():
+    """From a live try: 40 chairs at 620, amount 24,800."""
+    bill = "SHOP, Baner, Pune. Item Qty Rate Amount. Chair 40 620 24,800. TOTAL Rs 25,300"
+    for read_price in (24800, 620):
+        read = {**READ, "quantity": 40, "max_price_rupees": read_price, "place": "Baner, Pune"}
+        model = SimpleNamespace(answer=lambda *a, read=read, **k: json.dumps(read))
+        card = make_plan(model, bill, TODAY, paper=True)
+        assert (card.max_price_rupees, card.place) == ("620", "Baner, Pune")
