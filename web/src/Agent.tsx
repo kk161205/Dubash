@@ -141,6 +141,7 @@ export function Agent({ app = false, publicDemo, home, open }: Props) {
                         line.task === now!.task &&
                         now!.steps.some((step) => step.who === "shops" && step.state === "live")
                       }
+                      working={line.task === now!.task && now!.state === "working"}
                       best={bestOf(line.task)}
                       label={label}
                       more={() => more(line.task!)}

@@ -125,11 +125,13 @@ export function OfferCard({ deal, label, answer }: OfferProps) {
   );
 }
 
-function stagesOf(task: Task, looking: boolean): Stages {
-  const talking = task.state === "Talking";
+function stagesOf(task: Task, looking: boolean, working: boolean): Stages {
+  // A busy supplier is called back before the result, so the bargaining is not over yet.
+  const back = working && task.follow_ups.some((call) => call.state === "waiting");
+  const talking = task.state === "Talking" || back;
   const agreed = task.state === "Agreed";
   const said = agreed || task.state === "Confirming";
-  const compared = said || (!talking && !!task.report);
+  const compared = said || (!talking && !working && !!task.report);
   return [
     "done",
     looking ? "now" : "done",
@@ -145,13 +147,15 @@ type LiveProps = {
   /** This job is still going on, so it changes every second. */
   active: boolean;
   looking: boolean;
+  /** The result has not been told yet. */
+  working: boolean;
   best?: string;
   label: Labels;
   more: () => void;
 };
 
 /** The same card for a real job on the server. */
-export function LiveJob({ id, active, looking, best, label, more }: LiveProps) {
+export function LiveJob({ id, active, looking, working, best, label, more }: LiveProps) {
   const [task, setTask] = useState<Task>();
   useEffect(() => {
     let stopped = false;
@@ -185,7 +189,7 @@ export function LiveJob({ id, active, looking, best, label, more }: LiveProps) {
         ? label.mostInAll
         : label.most
       ).replace("#", rupees(task.max_price_paise))}`}
-      stages={stagesOf(task, looking)}
+      stages={stagesOf(task, looking, working)}
       shops={
         looking
           ? label.looking
