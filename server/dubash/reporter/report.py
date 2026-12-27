@@ -85,6 +85,13 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
             if offer["price_paise"] > task["max_price_paise"]:
                 # Dubash told this supplier that the user will decide, so say it clearly.
                 fact["result"] = ABOVE_LIMIT
+        elif heard := db.execute(
+            "SELECT price_paise FROM offers WHERE conversation_id = ? AND valid = 1",
+            (row["id"],),
+        ).fetchone():
+            # The screen shows this price too, so "gave no price" would be wrong.
+            if heard["price_paise"]:
+                fact["unconfirmed"] = f"₹{with_commas(heard['price_paise'])}"
         if not offer and (due := next_call(db, task_id, row["contact_id"])):
             fact[CALL_AGAIN] = spoken_time(due)
         suppliers.append(fact)
@@ -187,6 +194,8 @@ def _others(facts: dict[str, Any], language: str) -> str:
             elif fact["result"] == OUTCOMES["busy"]:
                 again = f" मैं {in_hindi(time)} फिर बात करूँगा।" if time else ""
                 lines.append(f"{name} के पास समय नहीं था।{again}")
+            elif heard := fact.get("unconfirmed"):
+                lines.append(f"{name} ने {heard} कहा, पर उसे पक्का नहीं किया।")
             else:
                 lines.append(f"{name} से कोई दाम नहीं मिला।")
         elif price:
@@ -195,6 +204,8 @@ def _others(facts: dict[str, Any], language: str) -> str:
         elif fact["result"] == OUTCOMES["busy"]:
             again = f" I will call again at {time}." if time else ""
             lines.append(f"{name} was busy.{again}")
+        elif heard := fact.get("unconfirmed"):
+            lines.append(f"{name} said {heard} but did not confirm it.")
         else:
             lines.append(f"{name} gave no price.")
     return " ".join(lines)

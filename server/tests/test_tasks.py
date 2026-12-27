@@ -370,6 +370,18 @@ def test_the_report_mentions_everyone():
     assert "₹760" in hindi and "Shop C के पास समय नहीं था।" in hindi
 
 
+def test_an_unconfirmed_price_is_not_called_no_price(
+    db, task, new_talk, say_offer, confirmed_offer
+):
+    """From the website: the screen showed ₹91, and the report said "gave no price"."""
+    confirmed_offer(new_talk("Supplier 1"), 650)
+    say_offer(new_talk("Supplier 2"), 910)
+    db.execute("UPDATE conversations SET state = 'ended', outcome = 'no_offer'")
+    facts = gather_facts(db, task)
+    assert "Supplier 2 said ₹910 but did not confirm it." in write_report(facts, "English")
+    assert "Supplier 2 ने ₹910 कहा, पर उसे पक्का नहीं किया।" in write_report(facts, "Hindi")
+
+
 def test_large_amounts_have_commas():
     assert [with_commas(paise) for paise in (65000, 3250000, 12345600)] == [
         "650",
