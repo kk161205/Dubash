@@ -939,7 +939,11 @@ def record_offer(
         elif move is Move.ASK_MISSING:
             count = limits.quantity if offer.quantity is None else None
             english, hindi = lines.missing(
-                offer.price_paise is None, count, offer.delivery_date is None, job
+                offer.price_paise is None,
+                count,
+                offer.delivery_date is None,
+                job,
+                pick_up=terms.delivery == "none",
             )
         elif move is Move.ASK_TERMS:
             english, hindi = lines.terms_wanted(limits.quantity, limits.needed_by, job)

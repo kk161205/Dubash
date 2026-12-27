@@ -26,7 +26,7 @@ class Turn:
 ROMAN_HINDI = re.compile(
     r"\b(?:hai|hain|hoon|haan|nahi|nahin|kya|aap|aapka|aapke|aapko|mera|mere|mujhe|main|yeh|"
     r"ka|ki|ke|ko|se|mein|kar|raha|rahi|sakte|sakta|bilkul|sahi|theek|dhanyavaad|namaste|chahiye|liye|unse|unko|dobara|pucho|puchho|poocho|karo"
-    r"|kitn[aei]|batao|bolo|lagega|milega|hoga|kal|wal[aei]|zyada|kam|mang\w*|rupaye|theek)\b",
+    r"|kitn[aei]|batao|bolo|lagega|milega|hoga|kal|wal[aei]|zyada|ek|milegi|lagegi|dunga|doonga|denge|deta|dete|hum|tak|bhi|abhi|jao|lelo|bhai|khud|kam|mang\w*|rupaye|theek)\b",
     re.IGNORECASE,
 )
 

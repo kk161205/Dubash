@@ -1488,6 +1488,8 @@ class Assistant:
             finally:
                 db.close()
             self._chat = []
+            if self._queued:
+                self._forget_request()  # Nobody who left should hold a place in the line.
 
     def _keep_likes(self, new: list[str]) -> None:
         likes = self.memory()["likes"]

@@ -68,7 +68,9 @@ def rival(price: int, job: Job, count: int = 2) -> str:
     return RIVAL_ENGLISH.format(price=format_rupees(price), each=_each(job, count))
 
 
-def missing(price: bool, count: int | None, day: bool, job: Job) -> tuple[str, str]:
+def missing(
+    price: bool, count: int | None, day: bool, job: Job, pick_up: bool = False
+) -> tuple[str, str]:
     """`count` is the number of pieces to ask about, or None."""
     english, hindi = [], []
     if price:
@@ -79,7 +81,10 @@ def missing(price: bool, count: int | None, day: bool, job: Job) -> tuple[str, s
     if count:
         english.append(f"could you supply all {count} pieces")
         hindi.append(f"पूरे {count} पीस मिल जाएँगे")
-    if day:
+    if day and pick_up:
+        english.append("which date can it be picked up")
+        hindi.append("सामान किस तारीख़ को उठा सकते हैं")
+    elif day:
         english.append("which date would you deliver" if job is BUY else "which day could you come")
         hindi.append("डिलीवरी किस तारीख़ को हो जाएगी" if job is BUY else "आप किस दिन आ पाएँगे")
     return _starts(f"{', and '.join(english)}?"), f"जी, {', और '.join(hindi)}?"
@@ -102,10 +107,11 @@ def repeat(
 ) -> tuple[str, str]:
     """`order` is the English repeat, as the desk has always written it."""
     amount = format_rupees(price)
+    ready = "उठाने के लिए तैयार" if terms.delivery == "none" else "डिलीवरी"
     parts = (
-        [f"{amount} रुपये", "एक पीस का ऑर्डर", f"{day_in_hindi(day)} तक डिलीवरी"]
+        [f"{amount} रुपये", "एक पीस का ऑर्डर", f"{day_in_hindi(day)} तक {ready}"]
         if job is BUY and count == 1
-        else [f"एक का {amount} रुपये", f"पूरे {count} का ऑर्डर", f"{day_in_hindi(day)} तक डिलीवरी"]
+        else [f"एक का {amount} रुपये", f"पूरे {count} का ऑर्डर", f"{day_in_hindi(day)} तक {ready}"]
         if job is BUY
         else [f"पूरे काम के {amount} रुपये", f"{day_in_hindi(day)} को आना"]
     )

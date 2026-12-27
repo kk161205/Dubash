@@ -28,7 +28,7 @@ build-backend = "setuptools.build_meta"
 include = ["dubash*"]
 
 [tool.setuptools.package-data]
-dubash = ["suppliers/cards/*.yaml"]
+dubash = ["suppliers/cards/*.yaml", "suppliers/*.csv"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

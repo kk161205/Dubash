@@ -11,10 +11,13 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date
+from math import sqrt
 from statistics import median_low
 from typing import Any, Protocol
 
 from pydantic import BaseModel, Field, ValidationError
+
+from . import common
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +126,10 @@ def estimate(
     llm: Thinker, job: str, item: str, quantity: int, facts: list[str], today: date
 ) -> Usual:
     """The same all day for the same thing, whoever asks and whatever they want to pay."""
+    if known := common.find(job, item, facts):
+        # The table has shop prices for one. Whoever takes many pays less.
+        price = known.low if quantity >= MANY else sqrt(known.low * known.high)
+        return Usual(_paise(price), _paise(known.cheapest))
     words = sorted(word.removesuffix("s") for word in re.findall(r"[^\W_]+", item.lower()))
     thing = (today, job, *words, quantity >= MANY, *sorted(fact.lower() for fact in facts))
     with _lock:
