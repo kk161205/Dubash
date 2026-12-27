@@ -323,6 +323,7 @@
   text-align: left;
 }
 .job .found li {
+  align-content: start;
   padding: 0.25rem 0;
 }
 .job .shops {

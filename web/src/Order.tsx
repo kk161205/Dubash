@@ -67,7 +67,13 @@ export function AskShops({ task, label, children }: AskProps) {
             <strong>{shop.name}</strong>
             <span>{shop.area}</span>
             <a href={`tel:${shop.phone}`}>{shop.phone}</a>
-            {shop.through && <span>{label.through.replace("#", shop.through)}</span>}
+            {shop.through && (
+              <span>
+                {shop.through === "a forwarding service"
+                  ? label.forwarded
+                  : label.through.replace("#", shop.through)}
+              </span>
+            )}
             {shop.whatsapp && (
               <a href={shop.whatsapp} target="_blank" rel="noreferrer noopener">
                 {label.open}
