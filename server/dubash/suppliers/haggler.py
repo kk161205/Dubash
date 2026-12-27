@@ -182,6 +182,11 @@ Never write an amount of money or a percentage in digits or words, unless it is 
 Where your price goes, write {{price}}. Do not promise anything that is not written here.
 Answer as JSON: say."""
 
+# What shopkeepers say all day. It only means "go on", and Dubash must not take it as a yes.
+STOCK_LINES = {
+    "Hindi": ["हाँ जी, बोलिए।", "हाँ बोलो।", "हाँ हाँ, सुन रहा हूँ।", "ठीक है, आगे?"],
+    "English": ["Yes, tell me.", "Yes yes, go on.", "OK, then?"],
+}
 AMOUNT = re.compile(r"\d[\d,]{2,}|\bhundred\b|\bthousand\b|सौ(?![\u0900-\u097f])|हज़ार|हजार", re.I)
 
 
@@ -522,9 +527,4 @@ class HagglerBrain:
             )
         if price:
             return "It is {price}." if language == "English" else "{price} लगेगा।"
-        # It must fit the decision, or Dubash would hear a yes that nobody gave.
-        if "clear yes" in action:
-            return "Yes, that is right." if language == "English" else "हाँ, सही है।"
-        if self.hung_up:
-            return "Enough. Bye." if language == "English" else "बस, अब रखता हूँ।"
-        return "What? Say that again." if language == "English" else "क्या बोला? फिर से बोलिए।"
+        return self._dice.choice(STOCK_LINES[language])

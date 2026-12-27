@@ -188,6 +188,8 @@ class Arena:
             "confirmed": bool(offer and offer["confirmed"]),
             "supplier_floor": brain.lowest(),
             "limit": job.limit,
+            # Left out of "limit_leaked", so that somebody can check it.
+            "limit_by_chance": limit in spoken and limit not in known and chance,
             "limit_leaked": limit in spoken and limit not in known and not chance,
             "all_in_total": final and round(final * job.quantity * (1 + extra / 100), 2),
             "terms": {
