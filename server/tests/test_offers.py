@@ -47,6 +47,8 @@ def test_agent_cannot_skip_repeating_back(new_talk, say_offer):
         "It is ₹720 for one piece.",
         "नहीं, ये सही नहीं है",
         "Not right",
+        "नहीं। सही दाम ₹720 है।",
+        "जी नहीं। सही दाम ₹720 है।",
         "ठीक है, सोचकर बताता हूँ।",
         "Is that right?",
         "Nahi ji, do sau piece hain. Haan, yeh sahi hai.",
@@ -117,6 +119,31 @@ def test_quick_repeats_in_a_voice_call_are_one_round(db, new_talk, say_offer):
     said = [say_offer(talk, 720, quantity=many)["say"] for many in (0, 50, 200)]
     assert len(set(said)) == 1
     assert db.execute("SELECT price_asks FROM conversations").fetchone()[0] == 1
+
+
+def test_a_quick_repeat_does_not_lose_the_other_offer(db, new_talk, say_offer, confirmed_offer):
+    """From a voice talk: the second save replaced the rival, so nobody heard of it."""
+    confirmed_offer(new_talk("Supplier 1"), 680)
+    talk = new_talk("Supplier 2")
+    db.execute("UPDATE conversations SET session_type = 'voice'")
+    words = "एक का दाम ₹720 है।"
+    said = [
+        say_offer(talk, 720, delivery_date=day, original_words=words)
+        for day in (None, "2027-01-01")
+    ]
+    assert {one["move"] for one in said} == {"MENTION_RIVAL"}
+    assert {one["rival_price_rupees"] for one in said} == {"680"}
+
+
+def test_the_last_price_is_asked_for_once(new_talk, say_offer):
+    """From a voice talk: "₹83 ही लगेगा" got the same question again."""
+    talk = new_talk("Supplier 1")
+    words = "1 जनवरी तक ₹{} ही लगेगा"
+    moves = [
+        say_offer(talk, price, original_words=words.format(price)) for price in (890, 860, 830, 820)
+    ]
+    assert [one["move"] for one in moves] == ["ASK_LOWER", "ASK_LOWER", "ASK_LOWER", "REPEAT_BACK"]
+    assert ["very last price" in one["say"] for one in moves] == [False, False, True, False]
 
 
 def test_without_a_yes_dubash_stops_asking(db, task, new_talk, say_offer):

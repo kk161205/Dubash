@@ -39,7 +39,11 @@ SAID_YES = re.compile(
 SAID_NO = re.compile(
     r"\b(?:no|not|wrong|incorrect|nahi|nahin|galat)\b|n't\b|नहीं|नही|ग़लत|गलत", re.IGNORECASE
 )
-STARTS_WITH_NO = re.compile(r"\W*(?:no|nahi|nahin|नहीं|नही)(?![\w\u0900-\u097f])", re.IGNORECASE)
+# "जी नहीं। सही दाम ₹98 है।" is a no. The full stop "।" is \u0964, so it must end the word.
+STARTS_WITH_NO = re.compile(
+    r"\W*(?:(?:ji|arre|sorry|जी|अरे|सॉरी)\W+)*(?:no|nahi|nahin|नहीं|नही)(?![\w\u0900-\u0963])",
+    re.IGNORECASE,
+)
 # "OK, let me think" is not a yes, and "yes, but" changes something.
 NOT_SURE = re.compile(
     r"\b(?:but|maybe|perhaps|think|later|check|lekin|magar|shayad|soch\w*|baad mein|pooch\w*)\b"
@@ -472,6 +476,23 @@ def _just_asked_terms(db: sqlite3.Connection, conversation: sqlite3.Row) -> bool
     )
 
 
+def _just_told_rival(db: sqlite3.Connection, conversation: sqlite3.Row, offer: Offer) -> bool:
+    last = db.execute(
+        "SELECT desk_moves.move, desk_moves.created_at, offers.price_paise FROM desk_moves"
+        " JOIN offers ON offers.id = desk_moves.offer_id"
+        " WHERE desk_moves.conversation_id = ? ORDER BY desk_moves.rowid DESC LIMIT 1",
+        (conversation["id"],),
+    ).fetchone()
+    return (
+        conversation["session_type"] == "voice"
+        and last is not None
+        and last["move"] == Move.MENTION_RIVAL
+        and last["price_paise"] == offer.price_paise
+        and now() - datetime.fromisoformat(last["created_at"])
+        < timedelta(seconds=SAME_ROUND_SECONDS)
+    )
+
+
 def record_offer(
     db: sqlite3.Connection,
     conversation: sqlite3.Row,
@@ -498,6 +519,13 @@ def record_offer(
             Move.ASK_LOWER, _wording(Move.ASK_LOWER, limits, offer, None, item, asks, job)
         )
     rival = best_rival_paise(db, conversation["task_id"], conversation["contact_id"], limits)
+    if rival is not None and _just_told_rival(db, conversation, offer):
+        # The agent saved the same sentence twice, and has not said the other offer yet.
+        return DeskReply(
+            Move.MENTION_RIVAL,
+            _wording(Move.MENTION_RIVAL, limits, offer, rival, item, talk.price_asks, job),
+            rival,
+        )
     move = next_move(limits, talk, offer, rival)
     if move is Move.DECLINE and _just_asked_terms(db, conversation):
         # The same sentence again. They have not answered yet.

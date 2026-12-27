@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
 
-MAX_PRICE_ASKS = 4
+# Two named prices, then once for the last price. Asking for that twice would be rude.
+MAX_PRICE_ASKS = 3
 # After two requests at the same price, the supplier has made up its mind.
 MAX_ASKS_AT_ONE_PRICE = 2
 # The first two requests name a price: this share of the supplier's own price.
