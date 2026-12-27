@@ -314,12 +314,12 @@ def test_the_usual_price_is_found_without_the_limit():
 
 def test_the_middle_guess_counts_and_stays_for_the_day():
     guesses = [{"one_low": price, "one_high": price} for price in (1400, 430, 450)]
-    assert usual_price(FakeLLM(*guesses), "buy", "plastic chairs", 50, [], DAY) == 450_00
+    assert usual_price(FakeLLM(*guesses), "buy", "bean bags", 50, [], DAY) == 450_00
     # The same thing in other words, asked for by somebody else.
     nobody = FakeLLM(*["no idea"] * 6)
-    assert usual_price(nobody, "buy", "Plastic chair", 20, [], DAY) == 450_00
+    assert usual_price(nobody, "buy", "Bean bag", 20, [], DAY) == 450_00
     with pytest.raises(PriceUnknown):
-        usual_price(nobody, "buy", "plastic chair", 20, [], DAY + timedelta(1))
+        usual_price(nobody, "buy", "bean bag", 20, [], DAY + timedelta(1))
 
 
 def test_a_repairer_talks_about_a_job_not_pieces():

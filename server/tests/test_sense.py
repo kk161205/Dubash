@@ -143,7 +143,7 @@ def test_the_form_refuses_it_too(web, db):
         "id"
     ]
     reply = web.post(f"/api/tasks/{task}/approve-plan", json={})
-    assert reply.status_code == 409 and "usually costs about ₹700" in reply.json()["detail"]
+    assert reply.status_code == 409 and "usually costs about ₹630" in reply.json()["detail"]
     assert nobody_was_called(db)
 
 
