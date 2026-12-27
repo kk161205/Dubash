@@ -344,9 +344,9 @@ def _terms(offer: Offer) -> tuple[int | None, int | None, date | None]:
     return offer.price_paise, offer.quantity, offer.delivery_date
 
 
-def _ask_lower(limits: Limits, offer: Offer, asks: int, item: str, job: Job) -> str:
+def _ask_lower(limits: Limits, offer: Offer, asked_at: tuple[int, ...], item: str, job: Job) -> str:
     """Each request has a new, honest reason."""
-    counter = counter_price(offer.price_paise, asks)
+    counter = counter_price(offer.price_paise, asked_at)
     calm = " Do not thank them for the price, repeat it back or accept it."
     if counter is None:
         return (
@@ -354,7 +354,7 @@ def _ask_lower(limits: Limits, offer: Offer, asks: int, item: str, job: Job) -> 
             + calm
         )
     price = f"{format_rupees(counter)} rupees {job.each}"
-    if asks == 0:
+    if not asked_at:
         return (
             f"Bargain. Say that {job.first_reason.format(quantity=limits.quantity, item=item)},"
             f" and ask if {price} is possible." + calm
@@ -369,7 +369,7 @@ def _wording(
     offer: Offer,
     rival_paise: int | None,
     item: str,
-    asks: int,
+    asked_at: tuple[int, ...],
     job: Job,
 ) -> str:
     """What the agent is told. It must never hint at the user's limit."""
@@ -405,7 +405,7 @@ def _wording(
             " them for the price."
         )
     if move is Move.ASK_LOWER:
-        return _ask_lower(limits, offer, asks, item, job)
+        return _ask_lower(limits, offer, asked_at, item, job)
     if move is Move.HOLD:
         return (
             "Thank them, say you will tell the user and come back to them, and say goodbye."
@@ -438,10 +438,7 @@ def _talk_so_far(
         " ORDER BY desk_moves.rowid",
         (conversation["id"],),
     ).fetchall()
-    counter = None
     lower = [ask["price_paise"] for ask in asks if ask["move"] == Move.ASK_LOWER]
-    if lower:
-        counter = counter_price(lower[-1], len(lower) - 1)
     same_round = (
         conversation["session_type"] == "voice"
         and bool(asks)
@@ -456,7 +453,7 @@ def _talk_so_far(
         price_asks=conversation["price_asks"],
         lowest_rival_told=conversation["lowest_rival_told"],
         asks_at_this_price=sum(ask["price_paise"] == offer.price_paise for ask in asks),
-        last_counter=counter,
+        asked_at=tuple(lower),
     )
     return talk, same_round
 
@@ -514,23 +511,23 @@ def record_offer(
     ]
     talk, same_round = _talk_so_far(db, conversation, offer)
     if same_round:
-        asks = talk.price_asks - 1
+        asked_at = talk.asked_at[:-1]
         return DeskReply(
-            Move.ASK_LOWER, _wording(Move.ASK_LOWER, limits, offer, None, item, asks, job)
+            Move.ASK_LOWER, _wording(Move.ASK_LOWER, limits, offer, None, item, asked_at, job)
         )
     rival = best_rival_paise(db, conversation["task_id"], conversation["contact_id"], limits)
     if rival is not None and _just_told_rival(db, conversation, offer):
         # The agent saved the same sentence twice, and has not said the other offer yet.
         return DeskReply(
             Move.MENTION_RIVAL,
-            _wording(Move.MENTION_RIVAL, limits, offer, rival, item, talk.price_asks, job),
+            _wording(Move.MENTION_RIVAL, limits, offer, rival, item, talk.asked_at, job),
             rival,
         )
     move = next_move(limits, talk, offer, rival)
     if move is Move.DECLINE and _just_asked_terms(db, conversation):
         # The same sentence again. They have not answered yet.
         return DeskReply(
-            Move.ASK_TERMS, _wording(Move.ASK_TERMS, limits, offer, None, item, 0, job)
+            Move.ASK_TERMS, _wording(Move.ASK_TERMS, limits, offer, None, item, (), job)
         )
     if move is Move.REPEAT_BACK:
         repeats = db.execute(
@@ -550,4 +547,4 @@ def record_offer(
         "INSERT INTO desk_moves VALUES (?, ?, ?, ?, ?, ?)",
         (new_id("move"), conversation["id"], offer_id, move.value, told, to_text(now())),
     )
-    return DeskReply(move, _wording(move, limits, offer, rival, item, talk.price_asks, job), told)
+    return DeskReply(move, _wording(move, limits, offer, rival, item, talk.asked_at, job), told)

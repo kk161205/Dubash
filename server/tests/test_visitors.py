@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from test_tasks import CARD, Scripted
 
@@ -123,6 +124,17 @@ def test_only_a_few_tasks_run_at_once(site, monkeypatch):
     monkeypatch.setattr("dubash.visitors.MAX_TASKS_AT_ONCE", 0)
     _, reply = start(visit(site))
     assert reply.status_code == 429 and "busy for others" in reply.json()["detail"]
+
+
+def test_a_visitors_own_job_never_blocks_a_change(site, monkeypatch):
+    monkeypatch.setattr("dubash.visitors.MAX_TASKS_AT_ONCE", 1)
+    visitors = site.state.visitors
+    one, other = visitors.get("one"), visitors.get("other")
+    monkeypatch.setattr(type(one.manager), "busy_alone", property(lambda self: self is one.manager))
+    visitors.count("talk", "one", "here")
+    with pytest.raises(HTTPException, match="busy for others"):
+        visitors.count("talk", "other", "there")
+    assert other.manager is not one.manager
 
 
 def test_old_visitors_are_forgotten(site, monkeypatch):

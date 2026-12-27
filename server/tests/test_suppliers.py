@@ -2,7 +2,7 @@
 
 import json
 import random
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -10,6 +10,7 @@ from dubash.suppliers.brain import SupplierBrain, without_refused
 from dubash.suppliers.cards import CARDS, PriceBook, Pricing, fit_to_task, load_card
 from dubash.suppliers.market import PriceUnknown, usual_price
 
+DAY = date(2026, 12, 25)
 SUPPLIER_2 = Pricing(
     opening=74000, floor=74000, floor_with_rival=65000, rival_must_be_below=74000, step=9000
 )
@@ -303,12 +304,22 @@ def test_practice_prices_fit_any_task():
 
 
 def test_the_usual_price_is_found_without_the_limit():
-    llm = FakeLLM(json.dumps({"like": "it", "low": 130000, "high": 140000}))
-    assert usual_price(llm, "buy", "iPhone 17 Pro", 1, ["256 GB"]) == 135_000_00
+    llm = FakeLLM(*[{"like": "it", "low": 130000, "high": 140000}] * 3)
+    assert usual_price(llm, "buy", "iPhone 17 Pro", 1, ["256 GB"], DAY) == 135_000_00
     pricing = fit_to_task(load_card("supplier_1"), 135_000_00, 1, 7).pricing
     assert pricing.floor > 120_000_00
     with pytest.raises(PriceUnknown):
-        usual_price(FakeLLM('{"low": 0}', "no idea"), "buy", "hello", 1, [])
+        usual_price(FakeLLM(*['{"low": 0}', "no idea"] * 3), "buy", "hello", 1, [], DAY)
+
+
+def test_the_middle_guess_counts_and_stays_for_the_day():
+    guesses = [{"low": price, "high": price} for price in (1400, 430, 450)]
+    assert usual_price(FakeLLM(*guesses), "buy", "plastic chairs", 50, [], DAY) == 450_00
+    # The same thing in other words, asked for by somebody else.
+    nobody = FakeLLM(*["no idea"] * 6)
+    assert usual_price(nobody, "buy", "Plastic chair", 20, [], DAY) == 450_00
+    with pytest.raises(PriceUnknown):
+        usual_price(nobody, "buy", "plastic chair", 20, [], DAY + timedelta(1))
 
 
 def test_a_repairer_talks_about_a_job_not_pieces():

@@ -138,6 +138,10 @@ CLAIMS_DEAL = re.compile(
     r"|(?:ऑर्डर|बुक|बुकिंग|सौदा) (?:कर दिया|कर दी|हो गया|हो गई|पक्का है)",
     re.IGNORECASE,
 )
+NAMES_LANGUAGE = re.compile(
+    "|".join(LANGUAGES) + r"|भाषा|हिंदी|हिन्दी|अंग्रेज़ी|अंग्रेजी|मराठी|\blanguage\b|\bbhasha\b",
+    re.IGNORECASE,
+)
 # Things that must not be kept, even if the model thinks that they help.
 PRIVATE = re.compile(r"₹|rupee|\bpassword\b|\botp\b|\bpin\b|@|\d{5,}", re.IGNORECASE)
 
@@ -195,7 +199,7 @@ def talk(
         {"role": "user", "content": words},
     ]
     known = numbers(" ".join([now, memory, words, *(line["content"] for line in lines)]))
-    for _ in range(2):
+    for attempt in range(2):
         answer = llm.answer(
             messages,
             model="sarvam-105b-conversations",
@@ -214,6 +218,12 @@ def talk(
             wrong = "You named an amount that nobody gave you. Say it without any amount."
         elif CLAIMS_DEAL.search(text) and not may_claim_deal:
             wrong = "Nothing was ordered or confirmed. Do not say that it was."
+        elif (
+            not attempt
+            and language_of_request(text, language) != language
+            and not NAMES_LANGUAGE.search(words)
+        ):
+            wrong = f"Their latest words are in {language}. Say it again in {language} only."
         else:
             reply.language = language_of_request(text, reply.language)
             reply.reply = as_a_woman(text, reply.language)
@@ -223,7 +233,7 @@ def talk(
                 if fact.strip() and not PRIVATE.search(fact)
             ]
             return reply
-        logger.warning("The chat answer was not true, so it is asked for again")
+        logger.warning("The chat answer was not right, so it is asked for again")
         messages = [
             *messages,
             {"role": "assistant", "content": answer},

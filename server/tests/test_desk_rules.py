@@ -28,8 +28,13 @@ def offer(price=68000, quantity=50, day=FRIDAY, confirmed=True, final=False):
         (offer(confirmed=False), Talk(price_asks=2), None, Move.ASK_LOWER),
         (offer(confirmed=False), Talk(price_asks=3), None, Move.REPEAT_BACK),
         (offer(confirmed=False), Talk(price_asks=2, asks_at_this_price=2), None, Move.REPEAT_BACK),
-        (offer(confirmed=False), Talk(price_asks=1, last_counter=68000), None, Move.REPEAT_BACK),
-        (offer(confirmed=False), Talk(price_asks=1, last_counter=67000), None, Move.ASK_LOWER),
+        (offer(confirmed=False), Talk(price_asks=1, asked_at=(75000,)), None, Move.ASK_LOWER),
+        (
+            offer(confirmed=False),
+            Talk(price_asks=2, asked_at=(75000, 68000)),
+            None,
+            Move.REPEAT_BACK,
+        ),
         (offer(confirmed=False, final=True), Talk(), None, Move.REPEAT_BACK),
         (offer(quantity=49), Talk(), None, Move.ASK_TERMS),
         (offer(day=FRIDAY + timedelta(1)), Talk(), None, Move.ASK_TERMS),
@@ -51,11 +56,19 @@ def test_each_rule(heard, talk, rival, expected):
 
 
 @pytest.mark.parametrize(
-    ("price", "asks", "counter"),
-    [(72000, 0, 65000), (70000, 1, 67000), (69000, 2, None), (1500, 0, 1400), (100, 0, None)],
+    ("price", "asked_at", "counter"),
+    [
+        (72000, (), 65000),
+        (70000, (72000,), 67000),
+        # They agreed to the 650 that Dubash named, so only their last price is asked for.
+        (65000, (72000,), None),
+        (69000, (72000, 70000), None),
+        (1500, (), 1400),
+        (100, (), None),
+    ],
 )
-def test_counter_comes_from_the_suppliers_price_alone(price, asks, counter):
-    assert counter_price(price, asks) == counter
+def test_counter_comes_from_the_suppliers_price_alone(price, asked_at, counter):
+    assert counter_price(price, asked_at) == counter
 
 
 def test_never_holds_above_the_limit_or_without_the_terms():

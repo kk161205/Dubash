@@ -6,9 +6,11 @@ import json
 from datetime import date
 
 import pytest
-from test_assistant import WHOLE, dubash, wait  # noqa: F401
+from fastapi import HTTPException
+from test_assistant import TODAY, WHOLE, dubash, wait  # noqa: F401
 from test_tasks import web  # noqa: F401
 
+from dubash.assistant import Assistant
 from dubash.chat import NotUnderstood, talk
 from dubash.languages import LANGUAGES
 from dubash.suppliers.cards import market_of
@@ -110,7 +112,9 @@ def test_a_job_restarts_only_if_something_changed(chatty, web):
     assert chatty.task == first and chatty.line.text == "Yes, that is fair."
     chatty.plans = [{**WHOLE, "item": "a table"}]
     chatty.hear("I also need a table")
-    assert chatty.task == first and "finish this one first" in chatty.line.text
+    assert chatty.task == first and "one job at a time" in chatty.line.text
+    chatty.hear("Yes, go ahead")
+    assert chatty.task == first and "one job" not in chatty.line.text
     chatty.plans = [{**WHOLE, "quantity": 20}]
     chatty.hear("Make it 20")
     assert chatty.task != first and "with that change" in chatty.line.text
@@ -259,3 +263,59 @@ def test_the_language_follows_the_latest_sentence(chatty):
     assert "so reply in Hindi" in chatty.prompts[-1][0]["content"]
     chatty.hear("Are those real shops?")
     assert "so reply in English" in chatty.prompts[-1][0]["content"]
+
+
+def test_a_restart_does_not_lose_the_job_in_silence(chatty, web):
+    chatty.hear("50 chairs in Jaipur, 700")
+    before = chatty.as_json()
+    wait(chatty, web)
+    lines = [
+        {"who": one["who"], "text": one["text"], "language": "English"} for one in chatty._chat
+    ]
+    new = Assistant(web.manager, chatty.database, web.llm, search=object())
+    assert new.as_json()["born"] != before["born"]
+    new.pick_up(lines[:2], before["request"], True)
+    assert "50 chairs in Jaipur, 700" in new.line.text and new.state == "idle"
+    assert new.as_json()["request"] == ["User: 50 chairs in Jaipur, 700"]
+    new.hear("Yes")
+    assert new.state == "working" and new.as_json()["chat"][0]["text"] == lines[0]["text"]
+    wait(new, web)
+
+
+def test_an_open_question_survives_a_restart(chatty, web):
+    chatty.plans = [{**WHOLE, "max_price_rupees": None}, WHOLE]
+    chatty.hear("50 chairs")
+    request = chatty.as_json()["request"]
+    new = Assistant(web.manager, chatty.database, web.llm, search=object())
+    new.pick_up([], request, False)
+    new.hear("700 at most")
+    assert new.state == "working" and "50 chairs" in chatty.read[-1]
+    wait(new, web)
+
+
+def test_a_refused_change_keeps_the_job(chatty, web):
+    chatty.hear("chairs, 700 at most")
+    first = chatty.task
+
+    def full(what):
+        if what == "talk":
+            raise HTTPException(429, "Come back tomorrow.")
+
+    chatty.count = full
+    chatty.plans = [{**WHOLE, "quantity": 20}]
+    chatty.hear("Make it 20")
+    assert chatty.task == first and chatty.line.text == "Come back tomorrow."
+    wait(chatty, web)
+
+
+def test_the_reply_follows_the_language_of_the_last_words():
+    said = [{**CHAT, "reply": "जी, ये AI सप्लायर हैं, असली दुकानें नहीं।"}, {**CHAT, "reply": "AI shops."}]
+
+    class LLM:
+        def answer(self, messages, **options):
+            return json.dumps(said.pop(0))
+
+    facts = {"today": TODAY, "now": "", "memory": "", "language": "English"}
+    assert talk(LLM(), "are they real shops?", [], **facts).reply == "AI shops."
+    said[:] = [{**CHAT, "language": "Hindi", "reply": "जी, अब हिंदी में बात करते हैं।"}]
+    assert talk(LLM(), "speak Hindi please", [], **facts).language == "Hindi"

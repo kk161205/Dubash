@@ -1,6 +1,6 @@
 """The endpoints of the app's small window: listen, answer, and tell what happens."""
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
@@ -14,6 +14,7 @@ from .deps import assistant, local_only, share_of
 
 router = APIRouter(prefix="/api/assistant", dependencies=[Depends(local_only)])
 Dubash = Annotated[Assistant, Depends(assistant)]
+MOST_KEPT_LINES = 60
 MAX_AUDIO_BYTES = 5 * 1024 * 1024
 
 
@@ -41,12 +42,22 @@ class About(BaseModel):
     place: str = Field(default="", max_length=80)
 
 
+class OldLine(BaseModel):
+    who: Literal["you", "dubash"]
+    text: str = Field(min_length=1, max_length=2000)
+    language: str = Field(max_length=10)
+
+
 class Memory(About):
     """What a visitor's own browser kept, because the website itself keeps nothing for long."""
 
     language: UserLanguage | None = None
     likes: list[Short] = Field(default=[], max_length=MOST_LIKES)
     jobs: list[PastJob] = Field(default=[], max_length=MOST_JOBS)
+    # The talk that a restart cut off.
+    lines: list[OldLine] = Field(default=[], max_length=MOST_KEPT_LINES)
+    request: list[Annotated[str, Field(max_length=2100)]] = Field(default=[], max_length=40)
+    working: bool = False
 
 
 @router.get("")
@@ -111,6 +122,12 @@ def bring_back(kept: Memory, dubash: Dubash) -> dict[str, Any]:
         facts = {"name": kept.name, "place": kept.place, "language": kept.language or ""}
         dubash.remember(**{name: value for name, value in facts.items() if name not in known})
         dubash.restore(kept.likes, [job.model_dump() for job in kept.jobs])
+    names = {language.code: name for name, language in LANGUAGES.items()}
+    lines = [
+        {"who": line.who, "text": line.text, "language": names.get(line.language, "English")}
+        for line in kept.lines
+    ]
+    dubash.pick_up(lines, kept.request, kept.working)
     return dubash.as_json()
 
 

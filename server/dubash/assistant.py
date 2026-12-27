@@ -8,6 +8,7 @@ and it counts for exactly the offer that was spoken.
 import json
 import logging
 import re
+import secrets
 import sqlite3
 import threading
 from collections.abc import Callable
@@ -133,6 +134,8 @@ class Assistant:
     speech: Any = None
     translator: Any = None
     voice: bool = False
+    # Another number tells the browser that Dubash was restarted and has forgotten the talk.
+    born: str = field(default_factory=lambda: secrets.token_hex(4))
     # Counts this step towards a website visitor's daily share, and refuses if it is used up.
     count: Callable[[str], None] = lambda what: None
     state: str = "idle"
@@ -148,6 +151,8 @@ class Assistant:
     _lacking: list[str] = field(default_factory=list)
     # The user asked for an earlier job again, so Dubash says what that means.
     _again: bool = False
+    # A job that a restart stopped. A yes starts it again.
+    _lost: list[str] = field(default_factory=list)
     _report_at: str | None = None
     _said_waiting: bool = False
     _searching: threading.Thread | None = None
@@ -234,6 +239,10 @@ class Assistant:
 
     def _listen(self, words: str) -> None:
         """Nothing is going on, or something is missing. Is this about a job, or just talk?"""
+        lost, self._lost = self._lost, []
+        if lost and says_yes(words):
+            self._start_lost(lost)
+            return
         if self._said and self.state == "asking" and STOP.search(words):
             self._request(words)
             return
@@ -250,6 +259,38 @@ class Assistant:
                 self._said.append(f"The user means this earlier job: {job_in_words(job, True)}")
                 self._again = True
         self._request(words, reply)
+
+    def pick_up(self, lines: list[dict[str, str]], request: list[str], working: bool) -> None:
+        """After a restart, the person's own browser brings back the talk and the open request."""
+        with self._lock:
+            if self._chat or self.task or self._said:
+                return
+            for line in lines[-MOST_LINES:]:
+                self._write_down(line["who"], line["text"], line["language"])
+            if not request:
+                return
+            if not working:
+                # A question was open, so the next words answer it.
+                self._said, self._asked, self.state = list(request), 1, "asking"
+                return
+            self._lost = [line for line in request if line.startswith("User:")]
+            wanted = " ".join(line.removeprefix("User:").strip() for line in self._lost)[:200]
+            self._say(
+                f'I was restarted, and that stopped your job: "{wanted}". Nothing was ordered.'
+                " Shall I start it again?",
+                f"मैं बीच में फिर से चालू हुई, इसलिए आपका काम रुक गया: “{wanted}”। कुछ ऑर्डर नहीं हुआ है।"
+                " क्या मैं इसे फिर से शुरू करूँ?",
+            )
+
+    def _start_lost(self, request: list[str]) -> None:
+        self.count("plan")
+        try:
+            card = make_plan(self.llm, "\n".join(request), india_today())
+        except (PlanFailed, SpendingRefused) as problem:
+            self._say(str(problem), "मैं समझ नहीं पाई। कृपया फिर से कहिए।")
+            return
+        self._said = request
+        self._go_on(card, None)
 
     def _decide(self, words: str) -> None:
         answer = says_yes(words)
@@ -323,6 +364,8 @@ class Assistant:
         """The plan for these words alone, if they ask for something else than the open job."""
         if not (reply and reply.kind == "job" and self._card and self._card.item):
             return None
+        if says_yes(words):
+            return None  # "Yes, go ahead" names nothing new.
         self.count("plan")
         try:
             card = make_plan(self.llm, f"User: {words}", india_today())
@@ -335,13 +378,13 @@ class Assistant:
     def _change(self, words: str, reply: Reply) -> bool:
         """Starts the job again with another limit, number, day or kind of thing."""
         old = self._card
-        if not old:
+        if not old or says_yes(words):
             return False
         if card := self._new_job(words, reply):
             if self.state == "working":
                 self._say(
-                    "Let us finish this one first. Then I will do the next.",
-                    "पहले यह काम पूरा कर लेते हैं। फिर अगला करूँगी।",
+                    "I do one job at a time. Ask me for that again when this one is finished.",
+                    "मैं एक बार में एक ही काम करती हूँ। यह पूरा हो जाए, तब वह फिर से बता दीजिए।",
                 )
             else:
                 self._keep_job("they said no to the offer")
@@ -359,9 +402,15 @@ class Assistant:
         card.place = card.place or old.place
         if self._missing(card):
             return False
+        try:
+            # Before the old job stops, because a refusal must not lose it.
+            self.count("talk")
+        except HTTPException as refused:
+            self._say(str(refused.detail), str(refused.detail))
+            return True
         self._cancel(keep_request=True)
         self._said.append(f"User: {words}")
-        self._start(card, self.about().get("name"))
+        self._start(card, self.about().get("name"), counted=True)
         if self.state == "working":
             # Say what changed, and not also "I am on it".
             self._chat.pop()
@@ -459,7 +508,15 @@ class Assistant:
         )
         self._said.append(f"Dubash asked: {english}")
 
-    def _start(self, card: TaskCard, name: str | None) -> None:
+    def _start(self, card: TaskCard, name: str | None, counted: bool = False) -> None:
+        if not counted:
+            try:
+                self.count("talk")
+            except HTTPException as refused:
+                # The request is kept, so "try again" is enough.
+                self.state = "asking"
+                self._say(str(refused.detail), str(refused.detail))
+                return
         needed_by = card.needed_by or india_today() + timedelta(days=USUAL_DAYS)
         task = NewTask(
             # Every practice talk starts in Hindi.
@@ -474,7 +531,6 @@ class Assistant:
             suppliers=[Supplier(name=one, language="Hindi") for one in PRACTICE[card.job]],
         )
         try:
-            self.count("talk")
             db = connect(self.database)
             try:
                 self.task = add_task(db, task)
@@ -829,7 +885,7 @@ class Assistant:
             if self.state in ("working", "deciding", "confirming", "asking"):
                 self._cancel()
             self._forget_request()
-            self._chat, self.line = [], Line(self.line.number)
+            self._chat, self.line, self._lost = [], Line(self.line.number), []
 
     def forget(self) -> None:
         with self._lock:
@@ -913,6 +969,9 @@ class Assistant:
         self.look()
         with self._lock:
             return {
+                "born": self.born,
+                # The browser keeps it, in case Dubash is restarted.
+                "request": self._said or self._lost,
                 "state": self.state,
                 "say": {
                     "number": self.line.number,

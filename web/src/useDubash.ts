@@ -28,6 +28,9 @@ export type Line = {
   offer: Deal | null;
 };
 export type Now = {
+  // Changes when the server was restarted and has forgotten this conversation.
+  born: string;
+  request: string[];
   state: "idle" | "asking" | "working" | "deciding" | "confirming" | "done";
   say: { number: number; text: string; language: string; listen: boolean };
   task: string | null;
@@ -47,6 +50,41 @@ const LOUD = 0.018;
 const REST_AFTER_MS = 12000;
 
 const KEPT = "dubash-memory";
+const TALK = "dubash-talk";
+const MOST_LINES = 40;
+const TALK_LASTS_MS = 12 * 60 * 60 * 1000;
+
+type Talk = {
+  born: string;
+  at: number;
+  lines: Pick<Line, "who" | "text" | "language">[];
+  request: string[];
+  working: boolean;
+};
+
+/** A restart of the server ends the talk there, so this browser brings it back. */
+async function keepTalk(next: Now): Promise<Now> {
+  const kept: Talk | null = JSON.parse(localStorage.getItem(TALK) ?? "null");
+  const lost = kept && kept.born !== next.born && !next.chat.length && !next.task;
+  if (lost && kept.lines.length && Date.now() - kept.at < TALK_LASTS_MS) {
+    const { lines, request, working } = kept;
+    next = await read<Now>("/assistant/memory", { ...next.memory, lines, request, working });
+  }
+  const talk: Talk = {
+    born: next.born,
+    at: Date.now(),
+    lines: next.chat.slice(-MOST_LINES).map(({ who, text, language }) => ({ who, text, language })),
+    request: next.request,
+    working: ["working", "deciding", "confirming"].includes(next.state),
+  };
+  localStorage.setItem(TALK, JSON.stringify(talk));
+  return next;
+}
+
+/** What Dubash says now, with everything that a restart made it forget. */
+async function fresh(): Promise<Now> {
+  return keepTalk(await keepMemory(await read<Now>("/assistant")));
+}
 
 /** The website deletes a visitor's data soon, so this browser keeps the memory and brings it back. */
 async function keepMemory(next: Now): Promise<Now> {
@@ -145,8 +183,9 @@ export function useDubash(app: boolean, busy: boolean) {
       feel("thinking");
       setProblem("");
       try {
-        const next = await work();
-        setNow(await keepMemory(next));
+        // After a restart, Dubash must know the conversation before it hears the next words.
+        await fresh();
+        setNow(await keepTalk(await keepMemory(await work())));
       } catch (error) {
         setProblem((error as Error).message);
         // Nothing arrived, so the person need not type it again.
@@ -206,12 +245,19 @@ export function useDubash(app: boolean, busy: boolean) {
   useEffect(() => {
     let stopped = false;
     let timer = 0;
+    let offline = "";
     const look = async () => {
       try {
-        const next = await keepMemory(await read<Now>("/assistant"));
-        if (!stopped) setNow(next);
+        const next = await fresh();
+        if (!stopped) {
+          setNow(next);
+          // The connection is back, so an old complaint about it can go.
+          setProblem((now) => (now === offline ? "" : now));
+          offline = "";
+        }
       } catch (error) {
-        if (!stopped) setProblem((error as Error).message);
+        offline = (error as Error).message;
+        if (!stopped) setProblem(offline);
       }
       if (!stopped) timer = window.setTimeout(look, pace);
     };
@@ -313,9 +359,9 @@ export function useDubash(app: boolean, busy: boolean) {
   const forget = async () => {
     const next: Now = await (await call("/assistant/memory", undefined, "DELETE")).json();
     localStorage.removeItem(KEPT);
+    localStorage.removeItem(TALK);
     setNow(next);
   };
-
 
   return {
     now,

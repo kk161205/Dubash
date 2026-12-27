@@ -89,10 +89,13 @@ def test_a_yes_while_bargaining_confirms_nothing(db, new_talk, say_offer):
     assert db.execute("SELECT confirmed FROM offers").fetchone()[0] == 0
 
 
-def test_agreeing_to_the_named_price_ends_the_bargain(new_talk, say_offer):
+def test_after_agreeing_to_the_named_price_only_the_last_price_is_asked_for(new_talk, say_offer):
     talk = new_talk("Supplier 1")
     say_offer(talk, 720, original_words="₹720 लगेगा")
-    assert say_offer(talk, 650, original_words="ठीक है, ₹650 में ले लो")["move"] == "REPEAT_BACK"
+    agreed = say_offer(talk, 650, original_words="ठीक है, ₹650 में ले लो")
+    assert agreed["move"] == "ASK_LOWER" and "very last price" in agreed["say"]
+    # A lower answer is taken, and nobody is asked twice.
+    assert say_offer(talk, 640, original_words="चलो ₹640 कर दो")["move"] == "REPEAT_BACK"
 
 
 @pytest.mark.parametrize(

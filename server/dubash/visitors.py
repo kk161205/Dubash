@@ -126,7 +126,12 @@ class Visitors:
         today = india_today().isoformat()
         with self._lock:
             if what in ("talk", "deal"):
-                running = sum(visitor.manager.busy_alone for visitor in self._visitors.values())
+                # A visitor's own job, which may still be stopping, never blocks a change to it.
+                running = sum(
+                    visitor.manager.busy_alone
+                    for other, visitor in self._visitors.items()
+                    if other != name
+                )
                 if running >= MAX_TASKS_AT_ONCE:
                     raise HTTPException(429, "Dubash is busy for others. Try again in a minute.")
             for who, limit in ((name, A_DAY[what]), (address, A_DAY[what] * SAME_ADDRESS)):

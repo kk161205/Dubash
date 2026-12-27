@@ -538,6 +538,7 @@ class ConversationManager:
                     task["item"],
                     task["quantity"],
                     json.loads(task["shareable_facts"]),
+                    self._today(),
                 )
             except SpendingRefused as refused:
                 raise NotPossible(str(refused)) from None

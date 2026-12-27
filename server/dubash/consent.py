@@ -23,10 +23,14 @@ NO = re.compile(
 # Each of these is a yes to "Shall I go ahead?".
 YES = """
 yes|yeah|yep|yup|ok|okay|sure|go ahead|go for it|do it|book it|order it|confirm it|please do
-sounds good|that works|i agree|i accept|approved
-haan|han|theek hai|thik hai|kar do|kardo|kar dijiye|bilkul|pakka|aage badho
+sounds good|that works|i agree|i accept|approved|take it|i'll take it|i will take it|buy it|get it
+let's do it|go with it|place the order|proceed|deal|done deal
+haan|han|theek hai|thik hai|kar do|kardo|kar dijiye|bilkul|pakka|aage badho|le lo|order kar do
+order karo|book kar do|book karo|book kar dijiye|final karo|final kar do|pakka karo|pakka kar do
 हाँ|हां|ठीक है|ठीक|कर दो|कर दीजिए|कर दीजिये|कर दें|करो|कीजिए|आगे बढ़ो|आगे बढ़िए|आगे बढ़ें|बढ़ो|बढ़िए
 मंज़ूर|मंजूर|मंज़ूर है|बिल्कुल|बिलकुल|पक्का|पक्का करो|पक्का कर दो|बुक कर दो
+बुक करो|बुक कर दीजिए|ऑर्डर करो|ऑर्डर कर दो|ऑर्डर कर दीजिए|फ़ाइनल करो|फाइनल करो|फ़ाइनल कर दो|फाइनल कर दो
+ले लो|ले लीजिए
 হ্যাঁ|হ্যা|ঠিক আছে|করুন|করো|করে দিন|করে দাও|এগিয়ে যান
 હા|બરાબર|બરાબર છે|ઠીક છે|કરો|કરી દો|આગળ વધો
 ಹೌದು|ಸರಿ|ಮಾಡಿ|ಮುಂದುವರಿಸಿ|ಮುಂದುವರಿಯಿರಿ
@@ -37,6 +41,9 @@ haan|han|theek hai|thik hai|kar do|kardo|kar dijiye|bilkul|pakka|aage badho
 ஆம்|ஆமா|ஆமாம்|சரி|செய்யுங்கள்|செய்யுங்க|பண்ணுங்க
 అవును|సరే|చేయండి|చెయ్యండి|కానివ్వండి|ముందుకు వెళ్ళండి
 """
+# These also just mean "I heard you", so with a thank-you they may end the talk.
+ONLY_HEARD = "ok|okay|sure|theek hai|thik hai|ठीक है|ठीक"
+THANKS = "thanks|thank you|धन्यवाद|शुक्रिया|dhanyavaad|shukriya"
 # Polite words that change nothing about a yes. On their own they are no answer.
 FILLERS = """
 please|thanks|thank you|dubash|then|now|and|it|that|this|with it|with that|with this|for it|for me
@@ -64,6 +71,7 @@ def _phrases(text: str) -> list[str]:
 
 
 _YES, _FILLERS = _phrases(YES), _phrases(FILLERS)
+_ONLY_HEARD, _THANKS = _phrases(ONLY_HEARD), _phrases(THANKS)
 
 
 def _without(words: str, phrases: list[str]) -> str:
@@ -85,4 +93,8 @@ def says_yes(words: str) -> bool | None:
     left = _without(said, _YES)
     if left == said or not said:
         return None
+    if _without(said, _THANKS) != said and _without(_without(said, _ONLY_HEARD), _YES) == _without(
+        said, _ONLY_HEARD
+    ):
+        return None  # "Ok, thanks" may be a goodbye.
     return True if not _without(left, _FILLERS).replace("|", "").strip() else None

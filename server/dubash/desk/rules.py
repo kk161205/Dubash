@@ -59,18 +59,25 @@ class Talk:
     lowest_rival_told: int | None = None
     # How often Dubash has asked for less than the price that is offered now.
     asks_at_this_price: int = 0
-    # The last price that Dubash named itself.
-    last_counter: int | None = None
+    # The supplier's price each time that Dubash asked for less, oldest first.
+    asked_at: tuple[int, ...] = ()
 
 
-def counter_price(price_paise: int, asks: int) -> int | None:
+def counter_price(price_paise: int, asked_at: tuple[int, ...] = ()) -> int | None:
     """The price Dubash names next, or None to ask for the last price instead.
 
     It comes only from the supplier's own price. It must never depend on the user's
     limit, because the supplier hears it.
     """
+    asks = len(asked_at)
     if asks >= len(COUNTER_SHARES):
         return None
+    if asks:
+        named = counter_price(asked_at[-1], asked_at[:-1])
+        if named is None or price_paise <= named:
+            # They agreed to the price that Dubash named, so naming a lower one would be unfair.
+            # Their own last price may still be lower.
+            return None
     step = 1000 if price_paise >= 20000 else 100
     counter = (price_paise * COUNTER_SHARES[asks] + step * 50) // (step * 100) * step
     return counter if 0 < counter < price_paise else None
@@ -79,8 +86,8 @@ def counter_price(price_paise: int, asks: int) -> int | None:
 def still_bargaining(talk: Talk, offer: Offer) -> bool:
     if offer.final or offer.confirmed:
         return False
-    if talk.last_counter is not None and offer.price_paise <= talk.last_counter:
-        # They agreed to the price that Dubash named. Asking again would be unfair.
+    if talk.asked_at and counter_price(talk.asked_at[-1], talk.asked_at[:-1]) is None:
+        # They were already asked for their last price.
         return False
     return talk.price_asks < MAX_PRICE_ASKS and talk.asks_at_this_price < MAX_ASKS_AT_ONE_PRICE
 
