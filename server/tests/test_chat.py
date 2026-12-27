@@ -92,6 +92,7 @@ def test_other_terms_ask_everybody_again(chatty, web, db):
     wait(chatty, web)
     first = chatty.task
     chatty.plans = [{**WHOLE, "max_price_rupees": 690}]
+    chatty.replies = [{**JOB, "kind": "details", "decision": "no"}]
     chatty.hear("No, I can pay only 690 for one")
     assert chatty.state == "working" and chatty.task != first
     assert "chairs, 700 at most" in chatty.read[-1] and "only 690" in chatty.read[-1]
@@ -215,3 +216,10 @@ def test_prices_differ_from_job_to_job_but_not_within_one():
     markets = {market_of(f"task_{number}") for number in range(20)}
     assert len(markets) == 20 and all(0.94 <= one <= 1.02 for one in markets)
     assert market_of("task_1") == market_of("task_1")
+
+
+def test_a_short_answer_in_another_script_changes_the_language(chatty, web):
+    chatty.hear("chairs")
+    wait(chatty, web)
+    chatty.hear("नहीं")
+    assert chatty.line.language == "Hindi" and "कुछ भी ऑर्डर नहीं" in chatty.line.text

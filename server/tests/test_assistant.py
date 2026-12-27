@@ -86,7 +86,9 @@ def test_a_no_orders_nothing(dubash, web, db, words):
     task = dubash.task
     wait(dubash, web)
     dubash.hear(words)
-    assert dubash.state == "idle" and "Nothing was ordered" in dubash.line.text
+    # A Hindi no gets a Hindi answer, also after an English request.
+    assert dubash.state == "idle"
+    assert "Nothing was ordered" in dubash.line.text or "कुछ भी ऑर्डर नहीं" in dubash.line.text
     assert db.execute("SELECT state FROM tasks WHERE id = ?", (task,)).fetchone()[0] == "Cancelled"
     assert db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0
 

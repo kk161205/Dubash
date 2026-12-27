@@ -88,14 +88,14 @@ STEP_WORDS = {
     "ended": "the talk ended early",
 }
 QUESTIONS = {
-    "item": ("what you need", "आपको क्या चाहिए"),
-    "quantity": ("how many you need", "कितने चाहिए"),
-    "price": ("the most you will pay for one", "एक के ज़्यादा से ज़्यादा कितने रुपये देंगे"),
+    "item": ("what do you need", "आपको क्या चाहिए"),
+    "quantity": ("how many do you need", "कितने चाहिए"),
+    "price": ("what is the most you will pay for one", "एक के ज़्यादा से ज़्यादा कितने रुपये देंगे"),
     "job price": (
-        "the most you will pay for the whole job",
+        "what is the most you will pay for the whole job",
         "पूरे काम के ज़्यादा से ज़्यादा कितने रुपये देंगे",
     ),
-    "place": ("which area and town you are in", "आप किस इलाक़े और शहर में हैं"),
+    "place": ("which area and town are you in", "आप किस इलाक़े और शहर में हैं"),
 }
 
 
@@ -173,7 +173,11 @@ class Assistant:
             self.look()
             if name := MY_NAME.search(words):
                 self.remember(name=(name[1] or name[2]).strip(".,।"))
-            self._write_down("you", words, language_of_request(words, self._language))
+            language = language_of_request(words, self._language)
+            if re.search(r"[\u0900-\u0d7f]{2}", words):
+                # Also a short "नहीं" shows the language. A short "OK" does not.
+                self.remember(language=language)
+            self._write_down("you", words, language)
             if self.state == "deciding":
                 self._decide(words)
             elif self.state in ("working", "confirming"):
@@ -257,10 +261,10 @@ class Assistant:
         if answer is None or (answer is False and len(words.split()) > PLAIN_NO_WORDS):
             # The model may answer, or take a no for a no. Only code can take a yes.
             reply = self._talk(words)
+            if reply and reply.kind != "talk" and self._change(words):
+                return
             if reply and reply.decision == "no":
                 answer = False
-            elif reply and reply.kind != "talk" and self._change(words):
-                return
             elif reply:
                 self._reply(reply)
                 return
@@ -418,12 +422,14 @@ class Assistant:
         self._asked += 1
         self._lacking = missing
         self.state = "asking"
-        english = " and ".join(QUESTIONS[name][0] for name in missing)
+        english = ", and ".join(QUESTIONS[name][0] for name in missing)
         hindi = ", और ".join(QUESTIONS[name][1] for name in missing)
         last = self._last_limit(card) if {"price", "job price"} & set(missing) else None
         self._say(
-            f"Tell me {english}." + (f" Last time your limit was ₹{last}." if last else ""),
-            f"बताइए, {hindi}?" + (f" पिछली बार आपकी सीमा ₹{last} थी।" if last else ""),
+            f"{'Sure,' if self._asked == 1 else 'And'} {english}?"
+            + (f" Last time your limit was ₹{last}." if last else ""),
+            f"{'जी, बताइए,' if self._asked == 1 else 'और'} {hindi}?"
+            + (f" पिछली बार आपकी सीमा ₹{last} थी।" if last else ""),
         )
         self._said.append(f"Dubash asked: {english}")
 
@@ -709,10 +715,10 @@ class Assistant:
     def _situation(self) -> str:
         """What is going on, for the model that chats. It never reaches the bargaining AI."""
         if not self.task:
-            lacking = " and ".join(QUESTIONS[name][0] for name in self._lacking)
+            lacking = ", and ".join(QUESTIONS[name][0] for name in self._lacking)
             return {
-                "asking": "They want a job done, and you still need to know"
-                f" {lacking or 'what they need'}. After you have answered their question, remind"
+                "asking": "They want a job done, and you still have to ask:"
+                f" {lacking or 'what do you need'}? After you have answered their question, remind"
                 " them of that in a few words.",
                 "done": "The last job has just ended.",
             }.get(self.state, "No job is going on.")
