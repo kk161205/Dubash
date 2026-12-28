@@ -69,7 +69,7 @@ BUY = Job(
     can_do="can supply {quantity} by {day} or on any day before that",
     repeat="{price} rupees for each piece, for an order of {wanted}, by {day}",
     last_price_in_hindi="इस ऑर्डर के लिए आपका आख़िरी भाव क्या होगा?",
-    rival_in_hindi="जी, मेरे पास {price} रुपये का एक और ऑफ़र है। क्या आप इससे बेहतर कर पाएँगे?",
+    rival_in_hindi="जी, मेरे पास {price} रुपये का एक और ऑफ़र है{terms}। क्या आप इससे बेहतर कर पाएँगे?",
 )
 REPAIR = Job(
     price_name="the price for the whole job, with the visit and parts",
@@ -79,7 +79,7 @@ REPAIR = Job(
     can_do="can come by {day} or on any day before that",
     repeat="{price} rupees for the whole job, with the visit and parts, coming on {day}",
     last_price_in_hindi="इस काम के लिए आपका आख़िरी भाव क्या होगा?",
-    rival_in_hindi="जी, मेरे पास {price} रुपये का एक और ऑफ़र है। क्या आप इससे बेहतर कर पाएँगे?",
+    rival_in_hindi="जी, मेरे पास {price} रुपये का एक और ऑफ़र है{terms}। क्या आप इससे बेहतर कर पाएँगे?",
 )
 JOBS: dict[str, Job] = {"buy": BUY, "repair": REPAIR}
 

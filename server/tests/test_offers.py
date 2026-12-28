@@ -14,7 +14,7 @@ def test_worked_example(db, task, new_talk, say_offer, confirmed_offer):
     one, two, three = (new_talk(f"Supplier {n}") for n in (1, 2, 3))
 
     first = say_offer(one, 720)
-    assert first["move"] == "ASK_LOWER" and "650 rupees" in first["say"]
+    assert first["move"] == "ASK_LOWER" and "Name no price yourself" in first["say"]
     second = say_offer(one, 700, original_words="₹700")
     assert second["move"] == "ASK_LOWER" and "670 rupees" in second["say"]
     third = say_offer(one, 700, original_words="₹700")
@@ -482,10 +482,20 @@ def test_a_yes_does_not_bring_a_new_price(db, new_talk, say_offer):
 
 def test_a_yes_can_mean_the_price_that_dubash_named(db, new_talk, say_offer):
     talk = new_talk("Supplier 1")
-    assert "650 rupees" in say_offer(talk, 720, original_words="₹720")["say"]
+    say_offer(talk, 720, original_words="₹720")
+    assert "670 rupees" in say_offer(talk, 700, original_words="₹700")["say"]
+    say_offer(talk, 670, original_words="Yes, ok.")
+    row = db.execute("SELECT price_paise FROM offers WHERE valid = 1").fetchone()
+    assert row["price_paise"] == 67000
+
+
+def test_a_yes_to_the_open_request_names_no_price(db, new_talk, say_offer):
+    talk = new_talk("Supplier 1")
+    say_offer(talk, 720, original_words="₹720")
+    # Dubash has named no price yet, so the agent made the 650 up.
     say_offer(talk, 650, original_words="Yes, ok.")
     row = db.execute("SELECT price_paise FROM offers WHERE valid = 1").fetchone()
-    assert row["price_paise"] == 65000
+    assert row["price_paise"] == 72000
 
 
 @pytest.mark.parametrize(

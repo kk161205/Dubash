@@ -10,11 +10,12 @@ from enum import StrEnum
 
 from .terms import Needs
 
-# Two named prices, then once for the last price. Asking for that twice would be rude.
+# Once without a price, once with one, then once for the last price. Twice for that would be rude.
 MAX_PRICE_ASKS = 3
 # After two requests at the same price, the supplier has made up its mind.
 MAX_ASKS_AT_ONE_PRICE = 2
-# The first two requests name a price: this share of the supplier's own price.
+# The first request is open and leaves the number to them: a named price is often all that they
+# give, or an insult. If they come down a little, the second one names a share of their new price.
 COUNTER_SHARES = (90, 95)
 MAX_TERMS_ASKS = 1
 # GST, delivery and the needs: once after the first price, and once more for what is left.
@@ -104,6 +105,11 @@ def counter_price(price_paise: int, asked_at: tuple[int, ...] = ()) -> int | Non
     counter = (price_paise * COUNTER_SHARES[asks] + step * 50) // (step * 100) * step
     # Never name a price as high as one that they already gave in this talk.
     return counter if 0 < counter < min(price_paise, *asked_at, price_paise) else None
+
+
+def is_open_request(asked_at: tuple[int, ...]) -> bool:
+    """The first request names no price."""
+    return not asked_at
 
 
 def still_bargaining(talk: Talk, offer: Offer) -> bool:

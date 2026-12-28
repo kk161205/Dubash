@@ -274,7 +274,7 @@ def test_the_reaction_comes_first_and_the_desk_asks(talk):
         says(None, record_offer={**offer, "price_rupees": 720, "reaction": "अच्छा जी, समझी"}),
         says("ठीक है, नमस्ते।"),
     )
-    assert session.turns[4].text.startswith("अच्छा जी, समझी। पूरे 50 एक ही ऑर्डर में हैं, तो 650 रुपये")
+    assert session.turns[4].text.startswith("अच्छा जी, समझी। पूरे 50 एक ही ऑर्डर में हैं, तो कुछ कम करके")
 
 
 @pytest.mark.parametrize(

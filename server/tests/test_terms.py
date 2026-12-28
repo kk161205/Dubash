@@ -135,11 +135,29 @@ def test_near_prices_are_decided_by_what_comes_with_them(db, task, new_talk, con
 
 
 def test_a_rival_must_include_as_much(db, new_talk, confirmed_offer, say_offer):
-    make_offer(db, new_talk, confirmed_offer, "Extra", 500, gst="extra", delivery="included")
+    # 650 and 18% is 767 in the end.
+    make_offer(db, new_talk, confirmed_offer, "Extra", 650, gst="extra", delivery="included")
     assert say_offer(new_talk("Supplier 2"), 740, **ASKED)["move"] == "ASK_LOWER"
     make_offer(db, new_talk, confirmed_offer, "All in", 690, gst="included", delivery="included")
     told = say_offer(new_talk("Supplier 3"), 740, **ASKED)
     assert told["move"] == "MENTION_RIVAL" and "690" in told["say"]
+
+
+def test_a_rival_that_is_cheaper_with_everything_is_told_with_its_extras(
+    db, new_talk, confirmed_offer, say_offer
+):
+    make_offer(db, new_talk, confirmed_offer, "Extra", 600, gst="extra", delivery="included")
+    told = say_offer(new_talk("Supplier 2"), 740, **ASKED)
+    assert told["move"] == "MENTION_RIVAL"
+    assert "600 rupees for each piece, with delivery, with GST on top." in told["say"]
+
+
+def test_a_rival_that_does_not_deliver_or_has_an_open_cost_is_not_told(
+    db, new_talk, confirmed_offer, say_offer
+):
+    make_offer(db, new_talk, confirmed_offer, "Pick up", 500, gst="included", delivery="none")
+    make_offer(db, new_talk, confirmed_offer, "Open", 500, gst="included", delivery="extra")
+    assert say_offer(new_talk("Supplier 3"), 740, **ASKED)["move"] == "ASK_LOWER"
 
 
 OFFERS = [

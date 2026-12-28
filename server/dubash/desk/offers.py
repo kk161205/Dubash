@@ -26,6 +26,7 @@ from .rules import (
     Talk,
     counter_price,
     has_bad_terms,
+    is_open_request,
     next_move,
 )
 from .terms import (
@@ -263,12 +264,18 @@ def load_limits(db: sqlite3.Connection, task_id: str) -> Limits:
     )
 
 
-def best_rival_paise(
-    db: sqlite3.Connection, task_id: str, contact_id: str, limits: Limits, terms: Terms
-) -> int | None:
-    """The lowest real offer from a different supplier in the same task.
+def best_rival(
+    db: sqlite3.Connection,
+    task_id: str,
+    contact_id: str,
+    limits: Limits,
+    terms: Terms,
+    price_paise: int | None,
+) -> tuple[int, Terms] | None:
+    """The best real offer from a different supplier in the same task, and what it includes.
 
-    Only one that includes at least as much counts. Another would sound cheaper than it is.
+    It counts only if it is cheaper in the end too, with GST and delivery. Another would sound
+    cheaper than it is.
     """
     rows = db.execute(
         "SELECT offers.price_paise, conversations.id FROM offers"
@@ -278,14 +285,26 @@ def best_rival_paise(
         " AND offers.quantity >= ? AND offers.delivery_date <= ?",
         (task_id, contact_id, limits.quantity, limits.needed_by.isoformat()),
     ).fetchall()
-    prices = []
+    found = []
     for row in rows:
+        if price_paise is not None and row["price_paise"] >= price_paise:
+            continue
         theirs = load_terms(db, row["id"])
         same = (theirs.gst, theirs.delivery) == (terms.gst, terms.delivery) != ("extra", "extra")
         everything = theirs.gst == "included" and theirs.delivery == "included"
-        if (everything or same) and not theirs.problems(limits.needs):
-            prices.append(row["price_paise"])
-    return min(prices, default=None)
+        cost = theirs.all_in(row["price_paise"], limits.quantity)
+        cheaper = (
+            price_paise is not None
+            and theirs.cost_is_known
+            and "none" not in (theirs.delivery, terms.delivery)
+            and cost < terms.all_in(price_paise, limits.quantity)
+        )
+        if (everything or same or cheaper) and not theirs.problems(limits.needs):
+            found.append((cost, row["price_paise"], theirs))
+    if not found:
+        return None
+    _, price, theirs = min(found, key=lambda one: one[:2])
+    return price, theirs
 
 
 def is_real(db: sqlite3.Connection, task_id: str) -> bool:
@@ -360,7 +379,8 @@ def second_opening(db: sqlite3.Connection, conversation_id: str) -> dict[str, st
         return None
     limits, job = load_limits(db, row["task_id"]), job_of(db, row["task_id"])
     terms = load_terms(db, conversation_id)
-    rival = best_rival_paise(db, row["task_id"], row["contact_id"], limits, terms)
+    found = best_rival(db, row["task_id"], row["contact_id"], limits, terms, row["price_paise"])
+    rival = found and found[0]
     price, wanted = format_rupees(row["price_paise"]), count_of(row["quantity"], row["item"])
     known = row["user_name"] != NOBODY
     better = rival is not None and rival < row["price_paise"]
@@ -369,13 +389,15 @@ def second_opening(db: sqlite3.Connection, conversation_id: str) -> dict[str, st
             "UPDATE conversations SET lowest_rival_told = ? WHERE id = ?", (rival, conversation_id)
         )
     other = format_rupees(rival) if better else ""
+    also = lines.rival_terms(found[1], terms) if found else ("", "")
     who = row["user_name"] if known else "My customer"
     each = job.each if job.buys else "for the whole job"
     english = (
         "Hello, this is Dubash again, the AI assistant, and this call is recorded. You offered"
         f" {price} rupees {each}{f' for {wanted}' if job.buys else ''}. "
         + (
-            f"{who} is choosing now, and another shop offers {other} rupees. Can you do better?"
+            f"{who} is choosing now, and another shop offers {other} rupees{also[0]}."
+            " Can you do better?"
             if better
             else f"{who} is choosing now. Can you do a little better than that?"
         )
@@ -387,7 +409,7 @@ def second_opening(db: sqlite3.Connection, conversation_id: str) -> dict[str, st
         "नमस्ते जी, मैं AI असिस्टेंट दुभाष फिर से बोल रही हूँ, और यह कॉल रिकॉर्ड हो रही है।"
         f" आपने {what} बताया था। {buyer} अभी चुन रहे हैं"
         + (
-            f", और दूसरी दुकान से {other} रुपये का ऑफ़र है। क्या आप इससे कम कर सकते हैं?"
+            f", और दूसरी दुकान से {other} रुपये का ऑफ़र है{also[1]}। क्या आप इससे कम कर सकते हैं?"
             if better
             else "। क्या आप इसमें थोड़ा और कम कर सकते हैं?"
         )
@@ -873,14 +895,16 @@ def _ask_lower(
             hindi + job.last_price_in_hindi,
             lines.last_price(reason, job),
         )
+    if is_open_request(asked_at):
+        return (
+            f"Bargain. Ask what better price they could do{because}. Name no price yourself, and"
+            " do not say that their price is high." + calm,
+            *reversed(lines.open_request(reason)),
+        )
     price = f"{format_rupees(counter)} rupees {job.each}"
-    start = (
-        "Keep bargaining. Answer in a few words what they just said, then ask"
-        if asked_at
-        else ("Bargain. Ask")
-    )
     return (
-        f"{start} if {price} is possible{because}. Do not say that their price is high." + calm,
+        "Keep bargaining. Answer in a few words what they just said, then ask if"
+        f" {price} is possible{because}. Do not say that their price is high." + calm,
         *reversed(lines.lower(counter, reason, len(asked_at), job, limits.quantity)),
     )
 
@@ -900,7 +924,14 @@ def order_in_words(
 
 
 def _wording(
-    move: Move, limits: Limits, offer: Offer, item: str, terms: Terms, job: Job, rival: int | None
+    move: Move,
+    limits: Limits,
+    offer: Offer,
+    item: str,
+    terms: Terms,
+    job: Job,
+    rival: int | None,
+    rival_terms: str = "",
 ) -> str:
     """What the agent is told. It must never hint at the user's limit."""
     if move is Move.ASK_MISSING:
@@ -933,7 +964,7 @@ def _wording(
         return f"Ask politely if they {can_do}. Do not talk about the price now." + STAY_OPEN
     if move is Move.MENTION_RIVAL:
         return (
-            f"There is another offer at {format_rupees(rival)} rupees {job.each}."
+            f"There is another offer at {format_rupees(rival)} rupees {job.each}{rival_terms}."
             " Ask kindly if they can do better. Do not say who made it, and do not thank"
             " them for the price."
         )
@@ -1101,7 +1132,7 @@ def _prices_named(db: sqlite3.Connection, conversation: sqlite3.Row) -> set[int 
         )
     )
     named = {conversation["lowest_rival_told"], conversation["unclear_price_paise"]}
-    if asked_at:
+    if asked_at and not is_open_request(asked_at[:-1]):
         named.add(counter_price(asked_at[-1], asked_at[:-1]))
     return named
 
@@ -1237,7 +1268,9 @@ def record_offer(
     )
     talk, same_round = _talk_so_far(db, conversation, offer)
     talk = replace(talk, wants_rival=wants_rival(original_words or ""))
-    rival = best_rival_paise(db, task["id"], conversation["contact_id"], limits, terms)
+    found = best_rival(db, task["id"], conversation["contact_id"], limits, terms, offer.price_paise)
+    rival = found and found[0]
+    rival_terms = lines.rival_terms(found[1], terms) if found else ("", "")
 
     def reply(move: Move, asked_at: tuple[int, ...] = talk.asked_at) -> DeskReply:
         told = rival if move is Move.MENTION_RIVAL else None
@@ -1249,8 +1282,8 @@ def record_offer(
             return DeskReply(move, say, None, hindi, english)
         hindi = english = None
         if move is Move.MENTION_RIVAL:
-            hindi = job.rival_in_hindi.format(price=format_rupees(rival))
-            english = lines.rival(rival, job, limits.quantity)
+            hindi = job.rival_in_hindi.format(price=format_rupees(rival), terms=rival_terms[1])
+            english = lines.rival(rival, job, limits.quantity, rival_terms[0])
         elif move is Move.ASK_MISSING:
             count = limits.quantity if offer.quantity is None else None
             english, hindi = lines.missing(
@@ -1270,7 +1303,7 @@ def record_offer(
         elif move is Move.ASK_DETAILS:
             hindi = _details_in_hindi(terms, limits, job.buys)
             english = _details_in_english(terms, limits, job.buys)
-        say = _wording(move, limits, offer, task["item"], terms, job, rival)
+        say = _wording(move, limits, offer, task["item"], terms, job, rival, rival_terms[0])
         return DeskReply(move, say, told, hindi, english)
 
     if same_round:

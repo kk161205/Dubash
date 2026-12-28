@@ -30,7 +30,12 @@ LOWER_HINDI = (
     "{price} रुपये तक आ पाएँगे?",
     "क्या {price} रुपये लग सकते हैं?",
 )
-RIVAL_ENGLISH = "I do have another offer at {price} rupees{each}. Could you do better than that?"
+# The first request names no price, so that they can come down further than Dubash would have asked.
+OPEN_ENGLISH = "what better price could you do?"
+OPEN_HINDI = "कुछ कम करके क्या भाव दे पाएँगे?"
+RIVAL_ENGLISH = (
+    "I do have another offer at {price} rupees{each}{terms}. Could you do better than that?"
+)
 
 
 def day_in_hindi(day: date) -> str:
@@ -60,14 +65,37 @@ def lower(
     )
 
 
+def open_request(reason: Reason | None) -> tuple[str, str]:
+    return (
+        _starts(f"{reason.english}, {OPEN_ENGLISH}" if reason else OPEN_ENGLISH),
+        f"{reason.hindi} {OPEN_HINDI}" if reason else f"जी, {OPEN_HINDI}",
+    )
+
+
+def rival_terms(theirs: Terms, yours: Terms) -> tuple[str, str]:
+    """What the other offer includes, if it differs. A price alone would then mislead."""
+    if (theirs.gst, theirs.delivery) == (yours.gst, yours.delivery):
+        return "", ""
+    parts = (("GST", "जीएसटी", theirs.gst), ("delivery", "डिलीवरी", theirs.delivery))
+    english, hindi = [], []
+    for how, in_english, in_hindi in (
+        ("included", "with {}", "{} के साथ"),
+        ("extra", "with {} on top", "{} अलग से"),
+    ):
+        if any(value == how for *_, value in parts):
+            english.append(in_english.format(" and ".join(p[0] for p in parts if p[2] == how)))
+            hindi.append(in_hindi.format(" और ".join(p[1] for p in parts if p[2] == how)))
+    return "".join(f", {one}" for one in english), "".join(f", {one}" for one in hindi)
+
+
 def last_price(reason: Reason | None, job: Job) -> str:
     what = "order" if job.buys else "job"
     english = f"what is your very last price for this {what}?"
     return _starts(f"{reason.english}, {english}" if reason else english)
 
 
-def rival(price: int, job: Job, count: int = 2) -> str:
-    return RIVAL_ENGLISH.format(price=format_rupees(price), each=_each(job, count))
+def rival(price: int, job: Job, count: int = 2, terms: str = "") -> str:
+    return RIVAL_ENGLISH.format(price=format_rupees(price), each=_each(job, count), terms=terms)
 
 
 def missing(
