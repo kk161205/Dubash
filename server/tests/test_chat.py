@@ -185,7 +185,7 @@ def test_an_earlier_job_can_be_done_again(chatty, web):
     kept = chatty.memory()["jobs"]
     assert len(kept) == 1 and kept[0]["best"] == "680" and kept[0]["limit"] == "700"
     chatty.replies = [{**JOB, "again": 1}]
-    chatty.hear("The same again please")
+    chatty.hear("Do the chairs one more time")
     assert "earlier job: 50 x plastic chairs, in Jaipur, at most 700 rupees" in chatty.read[-1]
     assert chatty.state == "working" and "same as last time: 50 plastic chairs" in chatty.line.text
     assert "Earlier job 1: 50 x plastic chairs" in chatty.prompts[-1][0]["content"]

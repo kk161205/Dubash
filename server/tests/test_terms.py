@@ -185,7 +185,7 @@ def test_a_drawback_of_the_best_price_is_said_with_the_close_offer(
     offer("City", 640, **SETTLED)
     facts = gather_facts(db, task)
     english, hindi = write_report(facts, "English"), write_report(facts, "Hindi")
-    assert "no GST bill, no warranty and a local brand" in english
+    assert "gives no GST bill, gives no warranty and has a local brand" in english
     assert "City comes to ₹640 each with GST and delivery, only ₹40 more each" in english
     assert "not better" not in english
     assert "जीएसटी बिल नहीं, वारंटी नहीं, लोकल ब्रांड" in hindi and "City सिर्फ़ ₹40 ज़्यादा" in hindi

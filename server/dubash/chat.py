@@ -205,6 +205,27 @@ ANSWERS_NOTE = re.compile(
 )
 
 
+# "I will look for the best offer and check back with you", while no job starts.
+PROMISES_WORK = re.compile(
+    r"\bI(?:'ll| will|'m going to| am going to| shall|'m| am)\s+(?:(?:now|also|just|then)\s+)?"
+    r"(?:look|search|find|call|contact|ask|check|repeat|get back|start|compar|negotiat|bargain"
+    r"|arrang|get you|work)\w*"
+    r"|(?:ढूँढ|ढूंढ|खोज|पूछ|कॉल कर|पता कर|शुरू कर|तलाश कर|बात कर|दोहरा)[ा-ौ]*\s?"
+    r"(?:कर |के |लेती |रही )?(?:हूँ|हूं|\S*[ऊूउ][ँं]?गी)",
+    re.IGNORECASE,
+)
+# "Tell me how many, and I will ask the shops" promises nothing yet.
+NOT_YET = re.compile(
+    r"\?|\b(?:if|once|when|after|tell me|let me know|need to know|just say|can)\b"
+    r"|अगर|बताइए|बता दीजिए|बता दें|जब|तो मैं|के बाद|सकती",
+    re.IGNORECASE,
+)
+
+
+def promises_work(text: str) -> bool:
+    return bool(PROMISES_WORK.search(text)) and not NOT_YET.search(text)
+
+
 def claims_work(text: str) -> bool:
     """ "I compared the suppliers", when nobody was called."""
     return bool(ASKS_AGAIN.search(text)) or any(
@@ -257,6 +278,7 @@ def talk(
     language: str,
     may_claim_deal: bool = False,
     offers: Sequence[dict[str, Any]] = (),
+    at_work: bool = True,
 ) -> Reply:
     """What Dubash makes of `words`. `lines` are the earlier ones, oldest first."""
     system = PROMPT.format(
@@ -296,6 +318,11 @@ def talk(
                 "Nobody was called and there is no offer. Do not say that you spoke to, compared"
                 " or found anything, or that you will ask anybody again. Say what you need to know"
                 " before you can call."
+            )
+        elif reply.kind == "talk" and not at_work and promises_work(text):
+            wrong = (
+                "No work is going on, and your answer starts none. Do not say that you will look,"
+                " ask, call or check. Say what you need to know to begin."
             )
         elif attempt and ANSWERS_NOTE.search(text):
             break  # Nobody heard what was wrong, so an excuse for it would be odd.

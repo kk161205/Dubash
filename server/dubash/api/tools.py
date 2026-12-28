@@ -338,6 +338,17 @@ NOTHING_ORDERED = {
 }
 
 
+# "Kitna mil raha hai aur kahin?"
+ASKS_ELSEWHERE = re.compile(
+    r"\b(?:elsewhere|other (?:shops?|places?|offers?|suppliers?|prices?)|anyone else|somewhere else"
+    r"|(?:aur|or) kahin|kahin aur|aur jagah|doosr[aei] (?:dukaan|jagah))\b[^.!]*\?"
+    r"|(?:और कहीं|कहीं और|और जगह|दूसरी (?:जगह|दुकान))[^।!]*\?",
+    re.IGNORECASE,
+)
+NO_OTHER_PRICE = {
+    "Hindi": "जी, अभी मेरे पास और कोई दाम नहीं है।",
+    "English": "I do not have another price yet.",
+}
 STILL_ASKING = {
     "Hindi": "जी, मैं और दुकानों से भी दाम पूछ रही हूँ।",
     "English": "I am asking other shops for their prices too.",
@@ -364,7 +375,11 @@ def ready_words(
         # "If you have a better price, tell me." There is none, or it was told already.
         return f"{STILL_ASKING[language]} {line.removeprefix('जी, ')}"
     if asked:
-        if ASKS_BUDGET.search(words):
+        if ASKS_ELSEWHERE.search(words) and answer.move is not Move.MENTION_RIVAL:
+            if goodbye:
+                return line
+            first = (STILL_ASKING if others else NO_OTHER_PRICE)[language]
+        elif ASKS_BUDGET.search(words):
             first = NO_BUDGET[language]
         elif WANTS_YES.search(words):
             if goodbye:

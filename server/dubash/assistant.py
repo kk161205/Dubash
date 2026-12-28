@@ -24,6 +24,7 @@ from .clock import india_today, now
 from .config import Settings
 from .consent import says_yes
 from .conversations.manager import ConversationManager, NotPossible
+from .conversations.store import clearly_english
 from .credits import SpendingRefused
 from .db import connect, transaction
 from .desk.approvals import ApprovalRefused
@@ -144,6 +145,22 @@ STOP = re.compile(
 )
 NEEDS = re.compile(
     r"\b(?:need|want|buy|get me|find|book|chahiye|mangwa\w*)\b|चाहिए|मँगवा|मंगवा|बुक", re.IGNORECASE
+)
+SAME_AGAIN = re.compile(
+    r"\b(?:same|just|exactly)?\s*(?:as|like) (?:the )?last time\b"
+    r"|\b(?:repeat|redo) (?:(?:my|the|that) )?(?:(?:last|previous|same) )?(?:order|job|one)\b"
+    r"|\bsame (?:order|job|thing)?\s*(?:again|once more)\b"
+    r"|\bpichh?li baar (?:ki tarah|jais[aie]|wala)\b"
+    r"|\bwahi (?:order|cheez|kaam|sab) (?:phir|fir|dobara)\b"
+    r"|पिछली बार (?:की तरह|जैस[ाेी])|वही (?:ऑर्डर|सामान|काम|चीज़|चीज) (?:फिर|दोबारा)",
+    re.IGNORECASE,
+)
+DID_YOU_CALL = re.compile(
+    r"\bdid you (?:\w+ )?(?:compare|call|ask|contact|speak|talk|check)\b"
+    r"|\bhow did you (?:compare|choose)\b|\bwh(?:o|ich shops?) did you (?:call|ask)\b"
+    r"|\bkis(?:ko|se)\b[^?]*\b(?:call|poo?chha|baat)\b|किस(?:को|से)[^?]*(?:कॉल|पूछा|बात की)"
+    r"|(?:तुलना|कॉल) (?:की|किया)\s*(?:क्या)?\s*\?",
+    re.IGNORECASE,
 )
 MY_NAME = re.compile(
     r"\b(?:my name is|call me)\s+([A-Za-z][\w'-]{1,30})|मेरा नाम\s+(\S{2,30})", re.IGNORECASE
@@ -395,6 +412,9 @@ class Assistant:
             if name := MY_NAME.search(words):
                 self.remember(name=(name[1] or name[2]).strip(".,।"))
             language = language_of_request(words, self._language)
+            before = self.about().get("language")
+            if language == "English" and before and not clearly_english(words):
+                language = before  # "Sabse sasta?" shows no language, so the talk goes on.
             if re.search(r"[\u0900-\u0d7f]{2}", words) or len(WORD.findall(words)) > 2:
                 # Also a short "नहीं" shows the language. A short "OK" does not.
                 self.remember(language=language)
@@ -403,12 +423,25 @@ class Assistant:
             self._write_down("you", words, language)
             if self.state in ("deciding", "asking", "done") and self.task and self._weigh(words):
                 return
+            if not self.task and self.state in ("idle", "asking") and DID_YOU_CALL.search(words):
+                self._say_nobody_called()
+                return
             if self.state == "deciding":
                 self._decide(words)
             elif self.state in ("working", "confirming"):
                 self._while_working(words)
             else:
                 self._listen(words)
+
+    def _say_nobody_called(self) -> None:
+        """ "Did you compare the shops?", before any job has started."""
+        english, hindi = "I have called nobody yet.", "मैंने अभी किसी को कॉल नहीं किया है।"
+        if self.state == "asking" and self._lacking:
+            english += (
+                f" First tell me, {', and '.join(QUESTIONS[one][0] for one in self._lacking)}?"
+            )
+            hindi += f" पहले बताइए, {', और '.join(QUESTIONS[one][1] for one in self._lacking)}?"
+        self._say(english, hindi)
 
     def _write_down(self, who: str, text: str, language: str, offer: Any = None) -> None:
         self._chat.append(
@@ -448,6 +481,7 @@ class Assistant:
                 language=language,
                 may_claim_deal=self.state == "done",
                 offers=[step for step in self._steps() if step.get("terms")] if self.task else [],
+                at_work=self.state in ("working", "confirming", "deciding"),
             )
         except (NotUnderstood, SpendingRefused):
             return None
@@ -482,6 +516,12 @@ class Assistant:
         if self.state == "asking" and (self._answers_doubt(words) or self._accepts(words)):
             return
         proposal = self._proposal
+        if self.state in ("idle", "done") and (job := self._same_again(words)):
+            if self.state == "done":
+                self._forget_request()
+            self._repeat(job)
+            self._request(words)
+            return
         reply = self._talk(words)
         if reply and reply.kind == "talk" and self._is_a_request(words, reply):
             reply = None
@@ -502,10 +542,19 @@ class Assistant:
             if 1 <= reply.again <= len(jobs):
                 if self.state == "done":
                     self._forget_request()
-                job = jobs[reply.again - 1]
-                self._said.append(f"The user means this earlier job: {job_in_words(job, True)}")
-                self._again, self._repeats = True, job
+                self._repeat(jobs[reply.again - 1])
         self._request(words, reply)
+
+    def _same_again(self, words: str) -> dict[str, Any] | None:
+        """The model once promised "the same as last time" and started nothing."""
+        jobs = self.memory()["jobs"]
+        if not jobs or not SAME_AGAIN.search(words) or HOW_MUCH.search(words):
+            return None
+        return next((job for job in reversed(jobs) if one_of(words, job["item"])), jobs[-1])
+
+    def _repeat(self, job: dict[str, Any]) -> None:
+        self._said.append(f"The user means this earlier job: {job_in_words(job, True)}")
+        self._again, self._repeats = True, job
 
     def _is_a_request(self, words: str, reply: Reply) -> bool:
         """ "I need a gold coin, max 5000" is a job, whatever the model calls it."""
@@ -978,7 +1027,9 @@ class Assistant:
     def _go_on(self, card: TaskCard, reply: Reply | None) -> None:
         """Asks for what is missing, or starts."""
         if len(self._said) == 1:
-            self.remember(language=card.user_language)
+            unsure = card.user_language == "English" and not clearly_english(self._said[0][6:])
+            if not (unsure and self.about().get("language")):
+                self.remember(language=card.user_language)
         elif self._again and reply:
             self.remember(language=reply.language)
         if self._again and self._repeats:

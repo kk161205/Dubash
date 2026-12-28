@@ -1,0 +1,162 @@
+"""Faults that the hard tests found on 28 December, each with the words that caused it."""
+
+# ruff: noqa: F401, F811 (`web` and `dubash` are fixtures)
+
+import json
+from datetime import date
+
+import pytest
+from test_assistant import dubash, wait
+from test_tasks import READ, web
+
+from dubash.api.tools import NO_OTHER_PRICE, ready_words
+from dubash.chat import promises_work
+from dubash.conversations.store import clearly_english, language_in_talk
+from dubash.desk.offers import DeskReply, agrees
+from dubash.desk.rules import Move
+from dubash.desk.terms import Terms
+from dubash.planner.days import day_relative
+from dubash.planner.plan import make_plan
+from dubash.reporter.report import _drawbacks
+
+TODAY = date(2026, 12, 28)
+LAST = {
+    "item": "cotton tote bags", "quantity": 40, "job": "buy", "place": "Jaipur", "limit": "60",
+    "best": "", "supplier": "", "day": "2026-12-28", "ended": "agreed",
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "same as last time please",
+        "Repeat my last order",
+        "the same order again",
+        "pichli baar ki tarah",
+        "पिछली बार जैसा ही चाहिए",
+    ],
+)
+def test_the_same_as_last_time_starts_the_job(dubash, web, words):
+    dubash.restore([], [{**LAST, "item": "steel bottles"}, LAST])
+    dubash.hear(words)
+    assert dubash.state == "working" and "cotton tote bags" in dubash.read[0]
+    wait(dubash, web)
+
+
+def test_the_same_again_without_an_earlier_job_starts_none(dubash, web):
+    dubash.plans = [{**READ, "item": None, "quantity": None, "max_price_rupees": None}]
+    dubash.hear("same as last time please")
+    assert dubash.state != "working"
+
+
+@pytest.mark.parametrize(
+    ("text", "promise"),
+    [
+        ("Understood. I will look for the best offer again and check back with you.", True),
+        ("ठीक है, मैं सप्लायरों से दाम पूछूँगी।", True),
+        ("ठीक है, मैं सबसे अच्छा दाम ढूँढ रही हूँ।", True),
+        ("Tell me how many you need, and I will ask the shops.", False),
+        ("How many do you need?", False),
+        ("I will remember that.", False),
+        ("कितने चाहिए, बताइए, तो मैं दुकानों से पूछूँगी।", False),
+    ],
+)
+def test_a_promise_without_work(text, promise):
+    assert promises_work(text) is promise
+
+
+def test_nobody_was_called_yet(dubash, web):
+    dubash.remember(language="English")
+    dubash.state, dubash._lacking = "asking", ["quantity"]
+    dubash.hear("did you compare the shops?")
+    assert dubash.line.text.startswith("I have called nobody yet.")
+    assert "how many" in dubash.line.text
+
+
+@pytest.mark.parametrize(
+    ("words", "quantity", "price"),
+    [
+        ("5 dozen kele chahiye, 60 rupaye dozen tak", 5, "5"),
+        ("5 dozen kele chahiye, 60 rupaye dozen tak", 60, "5"),
+        ("12 dozen eggs, 90 a dozen", 12, "7.50"),
+    ],
+)
+def test_prices_by_the_dozen(web, words, quantity, price):
+    limit = 60 if "60" in words else 90
+    read = {**READ, "item": "food", "quantity": quantity, "max_price_rupees": limit}
+    web.llm.answer = lambda *_, **__: json.dumps(read)
+    card = make_plan(web.llm, words, TODAY)
+    assert card.quantity == 12 * int(words.split()[0])
+    assert card.max_price_rupees == price
+
+
+@pytest.mark.parametrize(
+    ("words", "language"),
+    [
+        ("475 final, lena hai to lo", "Hindi"),
+        ("chaar sau assi each", "Hindi"),
+        ("pakka", "Hindi"),
+        ("do din lagenge", "Hindi"),
+        ("sabse sasta kaun tha?", "Hindi"),
+        ("The main branch is closed today.", "English"),
+        ("It has to be paid in advance.", "English"),
+        ("Yes, that is right.", "English"),
+    ],
+)
+def test_a_line_without_a_clear_sign_keeps_the_language(words, language):
+    assert language_in_talk(words, ["जी हाँ, बताइए।"]) == language
+
+
+def test_the_buyers_language_stays_too(dubash, web):
+    dubash.remember(language="Hindi")
+    dubash.hear("sabse sasta?")
+    assert dubash.about()["language"] == "Hindi"
+
+
+def test_a_tap_stays_a_tap_in_the_users_words(web):
+    read = {**READ, "job": "repair", "item": "nala leak repair", "item_spoken": "nala leak"}
+    web.llm.answer = lambda *_, **__: json.dumps(read)
+    card = make_plan(web.llm, "mera nal leak ho raha hai", TODAY)
+    assert card.item_spoken == "nal leak" and "tap" in card.item
+
+
+def test_no_other_shop_is_made_up():
+    answer = DeskReply(Move.ASK_LOWER, "", None, "जी, 90 रुपये हो पाएगा?", "Could you do 90?")
+    words = "kitna mil raha hai aur kahin?"
+    said = ready_words(answer, words, "Dana", True, "मैं और जगह भी देख रही हूँ।", "Hindi", False)
+    assert said.startswith(NO_OTHER_PRICE["Hindi"]) and "90" in said
+
+
+@pytest.mark.parametrize(
+    ("words", "day"),
+    [
+        ("do din lagenge", 30),
+        ("3 din mein mil jayega", 31),
+        ("दो दिन लगेंगे", 30),
+        ("It takes 2 days", 30),
+        ("7 days replacement", None),
+        ("30 din ki warranty", None),
+    ],
+)
+def test_so_many_days(words, day):
+    assert day_relative(words, TODAY) == (day and date(2026, 12, day))
+
+
+def test_pakka_is_a_yes():
+    assert agrees("pakka") and agrees("haan pakka") and not agrees("pakka nahi hai")
+
+
+def test_a_drawback_is_said_of_its_shop():
+    facts = {
+        "job": "buy",
+        "best offer": {"name": "Sharma Store", "terms": Terms(bill=True, brand="Local")},
+        "instead": {
+            "name": "City Traders",
+            "in the end": "₹30",
+            "more": 200,
+            "terms": Terms(gst="included", bill=True),
+        },
+    }
+    said = _drawbacks(facts, False)
+    assert said.startswith("But Sharma Store has a local brand. City Traders comes to ₹30")
+    assert said.endswith("and said nothing about the brand.")

@@ -27,7 +27,7 @@ class Turn:
 ROMAN_HINDI = re.compile(
     r"\b(?:hai|hain|hoon|haan|nahi|nahin|kya|aap|aapka|aapke|aapko|mera|mere|mujhe|main|yeh|"
     r"ka|ki|ke|ko|se|mein|kar|raha|rahi|sakte|sakta|bilkul|sahi|theek|dhanyavaad|namaste|chahiye|liye|unse|unko|dobara|pucho|puchho|poocho|karo"
-    r"|kitn[aei]|batao|bolo|lagega|milega|hoga|kal|wal[aei]|zyada|ek|milegi|lagegi|dunga|doonga|denge|deta|dete|hum|tak|bhi|abhi|jao|lelo|bhai|khud|kam|mang\w*|rupaye|theek"
+    r"|kitn[aei]|batao|bolo|lagega|milega|hoga|kal|wal[aei]|zyada|ek|milegi|lagegi|dunga|doonga|denge|deta|dete|hum|tak|bhi|abhi|jao|lelo|bhai|khud|kam|lena|lo|lete|chalo|pakka|sau|hazaa?r|din|saal|chaar|paanch|paas|sakenge|ho|gaya|mang\w*|rupaye|theek"
     r"|alag|sab|laga|lagta|parso|jana|jayega|jayegi|rahega|shamil|accha|acha|thoda|nahin|chalega|sirf|wahi|yahi|hoon)\b",
     re.IGNORECASE,
 )
@@ -40,6 +40,18 @@ ONLY_ENGLISH = re.compile(
     r"|yes|no|and|with|if|at|in|on|do|does|what|which|how|tell|give|please|each|by|be|need|want)\b",
     re.IGNORECASE,
 )
+
+
+# One of these alone also stands in a Hindi sentence: "480 each", "delivery to hai".
+PROVES_LITTLE = {"to", "do", "in", "on", "at", "by", "if", "no", "each", "be", "has", "for"}
+
+
+def clearly_english(text: str) -> bool:
+    """Without such a sign, a line goes on in the language of the talk."""
+    found = [word.lower() for word in ONLY_ENGLISH.findall(text)]
+    hindi = [word for word in ROMAN_HINDI.findall(text) if word.lower() not in IN_BOTH]
+    strong = [word for word in found if word not in PROVES_LITTLE]
+    return bool(strong or len(found) > 1) and len(found) > len(hindi)
 
 
 def language_of(text: str) -> str:
@@ -60,12 +72,12 @@ def language_of(text: str) -> str:
 
 def language_in_talk(words: str, earlier: Iterable[str]) -> str:
     """ "495 final" shows no language, so the talk goes on as before."""
-    if re.search(r"[\u0900-\u0963]", words) or ONLY_ENGLISH.search(words):
+    if re.search(r"[\u0900-\u0963]", words) or clearly_english(words):
         return language_of(words)
     if language_of(words) == "Hindi":
         return "Hindi"
     for before in reversed(list(earlier)):
-        if ONLY_ENGLISH.search(before) or language_of(before) == "Hindi":
+        if clearly_english(before) or language_of(before) == "Hindi":
             return language_of(before)
     return "English"
 

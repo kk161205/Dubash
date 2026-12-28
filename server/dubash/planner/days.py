@@ -160,9 +160,25 @@ RELATIVE = [
 ]
 
 
+FEW = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "ek": 1, "do": 2, "teen": 3, "char": 4,
+    "chaar": 4, "paanch": 5, "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पाँच": 5, "पांच": 5,
+}  # fmt: skip
+# "Do din lagenge" and "in 3 days". "7 days replacement" is no such day.
+IN_DAYS = re.compile(
+    rf"(?:\b(?:in|within|takes?|need) )?(?<![\w\u0900-\u0963.])(\d{{1,2}}|{'|'.join(FEW)})\s*"
+    r"(?:din|दिन|days?)\s+(?:lag|mein|me\b|ke andar|ke bheetar|baad|में|लग|के अंदर|के भीतर|बाद)"
+    rf"|\b(?:in|within|takes?|need) (?:about |only )?(\d{{1,2}}|{'|'.join(FEW)}) days?\b",
+    re.IGNORECASE,
+)
+
+
 def day_relative(words: str, today: date) -> date | None:
     """ "Tomorrow", if no other day is named."""
     words = unicodedata.normalize("NFC", words)
+    if found := IN_DAYS.search(words):
+        said = (found[1] or found[2]).lower()
+        return today + timedelta(days=int(said) if said.isdigit() else FEW[said])
     for days, names in RELATIVE:
         if re.search(names, words, re.IGNORECASE):
             return today + timedelta(days=days)

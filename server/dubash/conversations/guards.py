@@ -50,6 +50,9 @@ NOT_IN_A_REACTION = re.compile(
     r"|\b(?:serious|genuine|definitely|surely|guarantee\w*|minutes?)\b"
     # Praise before "could you do less" makes the request weak.
     r"|\b(?:reasonable|steep|high|fair|good price|great|nice|excellent|attractive)\b"
+    # Whether anybody else was asked is for code to say.
+    r"|\b(?:elsewhere|other (?:shops?|places?|suppliers?)|kahin aur|aur jagah)\b"
+    r"|कहीं और|और जगह|दूसरी जगह"
     r"|वाजिब|बढ़िया|अच्छ[ाेी] (?:दाम|भाव|रेट|ऑफ़र|ऑफर|लग|है|price|rate)"
     r"|सोचती हूँ|सुनकर|गंभीर|ज़्यादा|ज्यादा|सीरियस|ज़रूर ले|जरूर ले|पक्के|मिनट"
     r"|धन्यवाद|शुक्रिया|बजट|महंग|महँग|सस्त|नमस्ते|सौदा|पक्का|मंज़ूर|मंजूर",

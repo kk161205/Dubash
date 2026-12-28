@@ -48,7 +48,7 @@ SAID_PRICE = re.compile(
     re.IGNORECASE,
 )
 SAID_YES = re.compile(
-    r"\b(?:yes|yeah|yep|right|correct|exactly|sure|ok|okay|haan|han|sahi|theek|thik|bilkul)\b"
+    r"\b(?:yes|yeah|yep|right|correct|exactly|sure|ok|okay|haan|han|sahi|theek|thik|bilkul|pakka)\b"
     r"|हाँ|हां|सही|ठीक|बिल्कुल|बिलकुल|पक्का",
     re.IGNORECASE,
 )
@@ -201,7 +201,9 @@ GO_ON = re.compile(
     r"|बोलिए|बोलिये|बोलो|बताइए|बताइये|बताओ|कहिए|कहिये|कहो|सुन रह|सुनाइए|(?<![\u0900-\u0963])आगे",
     re.IGNORECASE,
 )
-CLEAR_YES = re.compile(r"\b(?:correct|right|exactly|sahi)\b|सही|पक्का|बिल्कुल|बिलकुल", re.IGNORECASE)
+CLEAR_YES = re.compile(
+    r"\b(?:correct|right|exactly|sahi|pakka)\b|सही|पक्का|बिल्कुल|बिलकुल", re.IGNORECASE
+)
 # What makes a price the last one. "I can't do less" is only the first no of a bargain.
 CALLS_IT_FINAL = re.compile(
     r"\b(?:final|last|lowest|aakhri|akhri)\b|\bfixed (?:price|rate)"

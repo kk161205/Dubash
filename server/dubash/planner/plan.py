@@ -252,10 +252,16 @@ def _other_brand(brand: str | None, item: str | None) -> str | None:
 
 PER_DOZEN = re.compile(
     r"(?:\b(?:a|per|each|one|every|ek|prati|har)|/|एक|प्रति|हर)\s*(?:dozen|darjan|दर्जन)"
-    r"|(?:\d|rupees?|rs|रुपये|रुपए)\s*(?:dozen|darjan|दर्जन)\s*(?:se|max|tak|से|तक)"
+    r"|(?:\d|rupees?|rupay[ae]|rs|रुपये|रुपए)\s*(?:dozen|darjan|दर्जन)\s*(?:se|max|tak|से|तक)"
     r"|(?:dozen|darjan|दर्जन) (?:ka|ke|का|के)(?![\w\u0900-\u0963])",
     re.IGNORECASE,
 )
+
+
+def _dozens(words: str, quantity: int | None) -> int | None:
+    """ "5 dozen kele" are 60 bananas, also if the model reads five."""
+    count = re.findall(r"(\d+)\s*(?:dozen|darjan|दर्जन)", with_digits(words), re.IGNORECASE)
+    return quantity * 12 if quantity and count and str(quantity) == count[0] else quantity
 
 
 def _dozen_to_one(words: str, paise: int | None, quantity: int | None) -> int | None:
@@ -292,7 +298,8 @@ TOTAL_BEFORE = re.compile(
 
 
 WANTS_DELIVERY = re.compile(
-    r"\b(?:deliver\w*|bring|brought|send|sent|ship\w*|bhej\w*|bhijwa\w*|pahun?ch\w*|ghar (?:par|tak|pe)"
+    r"\b(?:deliver\w*|bring|brought|send|sent|ship\w*|bhej\w*|bhijwa\w*|pahun?ch\w*"
+    r"|ghar (?:par|tak|pe)"
     r"|door ?step|home)\b|[\u0900-\u0963]*(?:डिलीवर|डिलिवर|भेज|भिजवा|पहुँच|पहुंच|घर)"
     r"|[\u0980-\u0d7f]",
     re.IGNORECASE,
@@ -361,6 +368,7 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         count = how_many(words, read.quantity) if (read.quantity or 0) > 0 else None
         read.quantity = _not_a_size(count, words, read.item)
         read.item = _with_size(read.item, words, read.quantity)
+        read.quantity = _dozens(words, read.quantity)
         paise = _dozen_to_one(words, paise, read.quantity)
     if paper:
         needed_by = None
@@ -380,6 +388,9 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         "max_price_rupees": format_rupees(paise) if paise else None,
     }
     spoken = (read.item_spoken or "").strip()[:100]
+    if TAP.search(words) and not DRAIN.search(words):
+        spoken = re.sub(r"\bnaa?l[ai]\b", "nal", spoken, flags=re.IGNORECASE)
+        spoken = re.sub(r"नाल[ाी]", "नल", spoken)
     if spoken and not re.search(r"\d", spoken) and (size := SIZE.match(values["item"] or "")):
         spoken = f"{size[0]} {spoken}"
     elif re.search(r"\d", spoken):

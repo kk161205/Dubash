@@ -12,7 +12,7 @@ from ..clock import spoken_time
 from ..desk.follow_ups import next_call
 from ..desk.jobs import JOBS
 from ..desk.offers import best_offers, confirmed_offers, talks_that_count
-from ..desk.terms import DRAWBACKS, PROBLEMS, cost_in_words
+from ..desk.terms import DRAWBACKS, PROBLEMS, Terms, cost_in_words
 from ..money import with_commas
 
 WRITTEN_BY_CODE = ("Hindi", "English")
@@ -60,6 +60,12 @@ def _why(best: dict[str, Any], others: list[dict[str, Any]], names: dict[str, st
     }
 
 
+HAS_DRAWBACK = {
+    "no_bill": "gives no GST bill",
+    "no_warranty": "gives no warranty",
+    "no_delivery": "does not deliver",
+    "local_brand": "has a local brand",
+}
 # Up to this much more is worth a word, if the best price has a drawback.
 CLOSE = 1.10
 
@@ -79,18 +85,20 @@ def _instead(good: list[dict[str, Any]], names: dict[str, str]) -> dict[str, Any
     return None
 
 
+def _listed(parts: list[str], last: str) -> str:
+    return ", ".join(parts[:-1]) + (f" {last} " if parts[1:] else "") + parts[-1]
+
+
 def _drawbacks(facts: dict[str, Any], hindi: bool) -> str:
     """A low price with something missing is only good news if the user knows it."""
     best, other = facts["best offer"], facts.get("instead")
-    listed = [DRAWBACKS[name][hindi] for name in best["terms"].drawbacks()] if best else []
-    if not listed:
+    lacks = best["terms"].drawbacks() if best else []
+    if not lacks:
         return ""
-    many = len(listed) > 1
     if hindi:
-        said = f"ध्यान दीजिए: {', '.join(listed)}।"
+        said = f"ध्यान दीजिए: {', '.join(DRAWBACKS[name][1] for name in lacks)}।"
     else:
-        start = ", ".join(listed[:-1]) + " and " if many else ""
-        said = f"But that means {start}{listed[-1]}."
+        said = f"But {best['name']} {_listed([HAS_DRAWBACK[name] for name in lacks], 'and')}."
     if not other:
         return said
     job = facts.get("job") == "repair"
@@ -102,8 +110,26 @@ def _drawbacks(facts: dict[str, Any], hindi: bool) -> str:
         return f"{said} {other['name']} {gap}{other['in the end']} में देते हैं{cost}।"
     gap = f", only {more} more{'' if job else ' each'}" if other["more"] > 0 else ""
     price = f"{other['in the end']}{'' if job else ' each'}{f' {cost}' if cost else ''}"
-    none = "" if other["terms"].drawbacks() else ", and said none of that"
-    return f"{said} {other['name']} comes to {price}{gap}{none}."
+    terms: Terms = other["terms"]
+    good = {
+        "no_bill": terms.bill and "gives a GST bill",
+        "no_warranty": terms.warranty_months
+        and f"gives {terms.warranty_months} months of warranty",
+        "no_delivery": terms.delivery and "delivers",
+        "local_brand": terms.brand and f"has the brand {terms.brand}",
+    }
+    topics = {
+        "no_bill": "a bill",
+        "no_warranty": "a warranty",
+        "no_delivery": "delivery",
+        "local_brand": "the brand",
+    }
+    open_ones = [name for name in lacks if name not in terms.drawbacks()]
+    parts = [good[name] for name in open_ones if good[name]]
+    if unsaid := [topics[name] for name in open_ones if not good[name]]:
+        parts.append(f"said nothing about {_listed(unsaid, 'or')}")
+    also = " and ".join(parts)
+    return f"{said} {other['name']} comes to {price}{gap}, and {also}."
 
 
 def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
