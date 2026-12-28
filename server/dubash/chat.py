@@ -276,6 +276,8 @@ CLAIMS_REMOVED = re.compile(
     r"\bI(?:'ve| have|'ll| will|'m| am)? (?:\w+ )?(?:remov|drop|exclud|delet|cross|strik"
     r"|struck|(?:tak(?:en?|ing)|took) \S.* off)\w*"
     r"|\b(?:is|are|has been|have been) (?:removed|dropped|excluded)\b"
+    r"|\b(?:is|are) (?:now )?(?:off|out of|not on) (?:the|your|my) list\b"
+    r"|\bI (?:won't|will not|won’t) (?:consider|include|count|show|call)\b"
     r"|हटा (?:दि|दी|दूँ|दूं|रही|देती)|निकाल (?:दि|दी|दूँ|दूं|रही)",
     re.IGNORECASE,
 )

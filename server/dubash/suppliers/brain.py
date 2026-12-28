@@ -284,7 +284,10 @@ class SupplierBrain:
         elif self.prices:
             directions.append("If asked whether you have two minutes, say yes.")
         if self._agreed_before:
-            directions.append("You offered {price} earlier, and you still stand by it.")
+            directions.append(
+                "You offered {price} earlier, and you still stand by it. When Dubash repeats the"
+                " order and it is right, say only a clear yes, in one short sentence."
+            )
         elif self.prices:
             if self._offered_before:
                 directions.append("You gave Dubash an offer earlier today, and it calls again.")

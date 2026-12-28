@@ -5,6 +5,7 @@ import sqlite3
 import pytest
 from conftest import NEEDED_BY
 
+from dubash.conversations.guards import says_confirmed
 from dubash.db import transaction
 from dubash.desk.approvals import (
     ApprovalRefused,
@@ -176,3 +177,43 @@ def test_failed_step_changes_nothing(db, task, held):
         approve_offer(db, task, held)
         raise RuntimeError
     assert db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("answer", "agrees"),
+    [
+        ("जी हाँ, सब सही है। 50 कुर्सियाँ 1 जनवरी तक भेज दूँगा।", True),
+        ("Yes, all correct. ₹650 each.", True),
+        ("हाँ, सही है। जल्दी confirm करो।", True),
+        ("हाँ, सही है। जीएसटी और डिलीवरी शामिल है। यह आख़िरी दाम है।", True),
+        ("Yes if you pay today", False),
+        ("हाँ, delivery भी लगेगी", False),
+        ("हाँ, advance पूरा देना होगा", False),
+        ("अगले हफ़्ते मिलेगा, हाँ", False),
+        ("Yes, that was the old price", False),
+        ("ठीक है, देखता हूँ", False),
+        ("हाँ, सब सही है। पहले payment करो, तभी dispatch होगा।", False),
+        ("Yes, 50 only if you collect it", False),
+    ],
+)
+def test_a_yes_with_anything_else_in_it_is_no_yes(api, db, task, held, answer, agrees):
+    talk = start_confirming(db, approve_offer(db, task, held), "text")
+    turns = [["dubash", READ_IT], ["supplier", answer]]
+    reply = confirm(api, talk, turns=turns).json()
+    assert (reply.get("result") == "MATCH") is agrees
+
+
+@pytest.mark.parametrize(
+    ("words", "claims"),
+    [
+        ("आपके order की पुष्टि हो गई है।", True),
+        ("We have confirmed your order.", True),
+        ("Consider it confirmed.", True),
+        ("सौदा हो गया।", True),
+        ("Is the order confirmed?", False),
+        ("My customer has approved your offer.", False),
+        ("Nothing is confirmed yet.", False),
+    ],
+)
+def test_words_that_call_it_confirmed(words, claims):
+    assert says_confirmed(words) is claims

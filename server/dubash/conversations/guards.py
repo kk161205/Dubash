@@ -22,7 +22,10 @@ AGREES = re.compile(
 )
 # For a confirming talk, before the shop has agreed to the whole order.
 SAYS_CONFIRMED = re.compile(
-    r"\b(?:order|deal|offer|it|that)(?: is|'s| has been) (?:now )?(?:confirmed|final|done)\b"
+    r"\b(?:order|deal|offer|it|that)(?: is|'s| has been) (?:now )?(?:confirmed|final|done|placed)\b"
+    r"|\b(?:we|i)(?:'ve| have)? (?:now )?confirmed\b"
+    r"|\bconsider (?:it|this|the order) (?:confirmed|done)\b"
+    r"|पुष्टि (?:हो|कर दी|की जा)|(?:सौदा|डील|बात) (?:हो ग|तय)"
     r"|(?:कन्फ़?र्म|कंफ़?र्म|पक्क[ाी]|confirm(?:ed)?) (?:हो ग|कर दिया|कर दी|है)|\bconfirm ho gay",
     re.IGNORECASE,
 )
