@@ -117,6 +117,7 @@ def test_an_old_price_does_not_come_back(db, new_talk, say_offer):
         ("2970 एक पीस। गुरुवार तक फैसला करना है।", None),
         ("2970 एक पीस। Friday तक order पक्का करो", None),
         ("2970 एक पीस। कल तक ही यह भाव मिलेगा", None),
+        ("2970 is my last price, 1 January तक।", True),
         ("My rate is 2970, all 5 till Friday", True),
         ("2970 एक पीस। 1 January तक पक्का।", True),
         ("2970 एक पीस। Friday तक दे दूँगा।", True),

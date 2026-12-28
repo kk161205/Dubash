@@ -1267,9 +1267,11 @@ _RATE = r"(?:rate|price|offer|deal|quote|bhaa?[vw]|daam|रेट|भाव|द�
 _NOT_SENT = r"(?!deliver|send|reach|डिलीवर|डिलिवर|भेज|पहुँच|पहुंच|मिल)"
 RATE_LASTS = re.compile(
     rf"\b{_RATE}\b(?:{_NOT_SENT}[^.।?!])*"
-    r"\b(?:expir\w*|valid|ends?|lasts?|clos(?:e|es|ing)|only (?:for )?(?:today|by|on|till|until))\b"
+    r"\b(?:expir\w*|valid|ends?|lasts|clos(?:e|es|ing)"
+    r"|only (?:for )?(?:today|by|on|till|until))\b"
     # "My rate is 2020, all 5 till Thursday" names the day of the goods.
-    rf"|\b{_RATE}\b(?:{_NOT_SENT}(?!\ball\b|\d+ (?:pieces?|pcs|units?)\b)[^.।?!])*\b(?:till|until)\b"
+    rf"|\b{_RATE}\b(?:{_NOT_SENT}(?!\ball\b|\d+ (?:pieces?|pcs|units?)\b)[^.।?!])*"
+    r"\b(?:till|until)\b"
     # "Lock it in by tonight." "Friday तक order पक्का करो।"
     r"|\b(?:lock|grab|decide|finali[sz]e|book|confirm (?:it|the|your|this|by|before))\b"
     r"[^.।?!]*\b(?:by|before|till|until)\b"
