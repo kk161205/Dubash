@@ -189,6 +189,9 @@ def adds_a_cost(words: str, order: Approved) -> bool:
     )
 
 
+ONE_PIECE = re.compile(r"\b(?:one|ek) (?:piece|pc|unit)\b|एक (?:पीस|नग|piece)", re.IGNORECASE)
+
+
 def agrees_to_all(words: str, order: Approved) -> bool:
     """A plain yes, in which every number, day and condition is one of the approved ones."""
     if not _said_yes(words.replace("’", "'")) or not _only_agrees(words, order):
@@ -209,6 +212,8 @@ def agrees_to_all(words: str, order: Approved) -> bool:
         known.add(order.terms.warranty_months // 12)
     if price in numbers_said(words):
         known.add(1)  # "Yes, 650 for one piece."
+    elif order.quantity != 1 and order.job.buys and ONE_PIECE.search(words):
+        return False  # "Yes, one piece" is no yes to 50.
     if numbers_said(words) - known:
         return False
     if day_said(words, india_today(), order.day) != order.day:

@@ -249,6 +249,7 @@ def test_the_hindi_read_out_names_the_order_in_hindi(job, item, said):
         ("Yes, that is right. It is ₹650 for one piece.", True),
         ("हाँ, सही है, एक का 650 रुपये।", True),
         ("Yes, one piece.", False),
+        ("हाँ, एक पीस।", False),
         ("Yes, 650, but only one piece.", False),
     ],
 )
