@@ -18,8 +18,14 @@ NO_OTHER_PRICE = {
 }
 WHICH_SHOP = re.compile(
     r"\b(?:which|what) (?:shop|store|supplier|dealer)\b|\bwho (?:gave|is giving|offered|told)\b"
-    r"|\bkaun ?s[aei] (?:dukaa?n|shop)|\bkis (?:dukaa?n|shop|ne)\b|कौन ?स[ाीे] (?:दुकान|शॉप|shop)"
-    r"|किस (?:दुकान|shop|ने)|(?:दुकान|shop) का नाम",
+    r"(?!.*\bnumber)"
+    r"|\bkaun ?s[aei] (?:dukaa?n|shop)|\bkis (?:dukaa?n|shop)\b|कौन ?स[ाीे] (?:दुकान|शॉप|shop)"
+    r"|किस (?:दुकान|shop)|(?:दुकान|shop) का नाम|\b(?:dukaa?n|shop) ka na+m\b"
+    r"|\bname of (?:that|the|this|your) (?:other )?(?:shop|store|supplier|dealer)\b"
+    r"|(?:नाम|\bna+m) (?:बताओ|बताइए|बता दो|bata\w*)(?: do)? (?:उस|us) (?:दुकान|dukaa?n|shop)"
+    # "Who gave this price?", but not "who gave you my number?"
+    r"|(?:किस ?ने|\bkis ?ne\b)(?: \S+){0,3} (?:भाव|दाम|रेट|rate|price|offer|daam|bhaa?v)"
+    r"|(?:भाव|दाम|रेट|rate|price|offer|daam|bhaa?v)(?: \S+){0,2} (?:किस ?ने|kis ?ne)",
     re.IGNORECASE,
 )
 NO_NAMES = {

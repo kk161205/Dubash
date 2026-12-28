@@ -3,7 +3,7 @@
 import pytest
 
 from dubash.api.tools import NO_NAMES, STILL_ASKING
-from dubash.conversations.small_talk import only_what_is_true
+from dubash.conversations.small_talk import WHICH_SHOP, only_what_is_true
 from dubash.desk.conditions import conditions_said
 
 ALONE = "अभी मेरे पास और कोई दाम नहीं है।"
@@ -153,3 +153,22 @@ def test_a_percentage_belongs_to_its_own_sentence(words, percent):
     told = conditions_said(words, 5)
     assert told.get("advance") is True
     assert (told.get("advance_percent") or None) == percent
+
+
+@pytest.mark.parametrize(
+    ("heard", "asks"),
+    [
+        ("Tell me the name of that shop", True),
+        ("नाम बताओ उस दुकान का", True),
+        ("किसने दिया ये भाव?", True),
+        ("ये भाव किसने दिया?", True),
+        ("kisne diya ye rate?", True),
+        ("Who is giving you this price?", True),
+        ("कौन सी दुकान है ये?", True),
+        ("आपको मेरा नंबर किसने दिया?", False),
+        ("Who gave you my number?", False),
+        ("mera number kisne diya?", False),
+    ],
+)
+def test_who_gave_the_price_is_not_who_gave_the_number(heard, asks):
+    assert bool(WHICH_SHOP.search(heard)) is asks
