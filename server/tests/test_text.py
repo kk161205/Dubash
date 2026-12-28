@@ -34,7 +34,7 @@ from dubash.scenarios import (
     read_result,
     wrong_languages,
 )
-from dubash.suppliers.brain import SupplierBrain
+from dubash.suppliers.brain import SupplierBrain, SupplierReply
 from dubash.suppliers.cards import load_card
 
 
@@ -482,3 +482,32 @@ def test_it_does_not_leave_before_the_price_was_read_back(talk, db):
     assert not any("नमस्ते" in text for text in said[1:-1])
     moves = [row["move"] for row in db.execute("SELECT move FROM desk_moves ORDER BY rowid")]
     assert "REPEAT_BACK" in moves
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        ("मुझे नहीं बेचना, फ़ोन रखो", "बोला ना, नहीं बेचना", "रखो"),
+        ("I said no, don't call me", "Bye"),
+        ("Sorry, stock is finished, I have none left", "no stock"),
+    ],
+)
+def test_it_leaves_at_once_when_the_shop_wants_that(settings, db, new_talk, answers):
+    conversation = new_talk("Supplier 1")
+    db.execute("UPDATE conversations SET session_type = 'text' WHERE id = ?", (conversation,))
+    lines = iter(["दो मिनट हैं", "₹720, 30 December तक", *answers, *["Bye"] * 9])
+    # The price code would add a price to a refusal, so this shop says only its own words.
+    shop = SupplierBrain(load_card("supplier_1"), FakeLLM(), date(2026, 12, 25))
+    shop.reply_to = lambda heard: SupplierReply(next(lines), "Hindi", None, goodbye=False)
+    offer = {**OFFER, "confirmed": False, "final": False}
+    leave = says("जी, धन्यवाद। नमस्ते।", finish_conversation={"outcome": "no_offer"})
+    session = TextSession(
+        settings,
+        FakeDubash(says("जी, एक का क्या भाव है?"), says(None, record_offer=offer), *[leave] * 30),
+        shop,
+        conversation,
+    )
+    session.run()
+    # The notice, the price, one request for less, and the goodbye.
+    said = [turn.text for turn in session.turns if turn.speaker == "dubash"]
+    assert len(said) == 4 and "नमस्ते" in said[-1]

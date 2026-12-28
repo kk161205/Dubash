@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from dubash.conversations.guards import ends_the_call
 from dubash.conversations.small_talk import only_what_is_true
 from dubash.desk.offers import takes_the_day_back
 from dubash.desk.prices import mark_small_prices, with_rupees
@@ -139,3 +140,72 @@ def test_not_one_rupee_less_is_no_price(db, new_talk, say_offer):
 def test_which_shop_gets_a_plain_answer(text, heard, expected):
     said = only_what_is_true(text, heard, "Asha", "", others=False, rival_told=True)
     assert said == expected
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "मुझे नहीं बेचना, फ़ोन रखो",
+        "बोला ना, नहीं बेचना",
+        "रखो",
+        "फ़ोन रख रहा हूँ।",
+        "मुझे बेचना ही नहीं है",
+        "मुझे दोबारा कॉल मत करना",
+        "माल ख़त्म हो गया",
+        "अब स्टॉक नहीं है",
+        "नमस्ते",
+        "Mujhe nahi bechna, phone rakho",
+        "bola na, nahi bechna",
+        "phone mat karo",
+        "maal khatam ho gaya",
+        "stock khatam",
+        "I said no, don't call me",
+        "I said no, don’t call me again",
+        "Bye",
+        "Sorry, stock is finished, I have none left",
+        "no stock",
+        "We are sold out.",
+        "I am not selling to you.",
+        "Please stop calling.",
+        "I am hanging up now.",
+        "Not interested.",
+    ],
+)
+def test_a_shop_that_wants_to_end_is_let_go(words):
+    assert ends_the_call(words)
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "That is settled then.",
+        "That is settled then. I must get back to my billing now.",
+        "OK, then?",
+        "ठीक है, आगे?",
+        "बाकी बाद में",
+        "bill mein to hai, aur batao",
+        "इससे कम में नहीं दूँगा",
+        "Isse kam nahi karna",
+        "I will not sell it for less.",
+        "GST bill नहीं देंगे।",
+        "Stock is there, 50 pieces.",
+        "माल तैयार है",
+        "We clear out old stock.",
+        "मेरा रेट वही रहेगा",
+        "उधार नहीं देना",
+        "इस बार नहीं, stock खत्म हो गया है। ढाई सौ ही लगेगा।",
+        "We are out of stock. It stays 510.",
+        "जल्दी confirm करो, वरना stock खत्म हो जाएगा।",
+        "जी, जल्दी बताइए, customer फ़ोन रख रहा है।",
+        "जी नमस्ते, बोलिए क्या काम है?",
+        "मैं एक सौ अस्सी ही रखूँगा।",
+        "4 तारीख वाली बात मत करना।",
+        "600 में नहीं बेचूँगा",
+    ],
+)
+def test_a_shop_that_still_talks_gets_the_read_back(words):
+    assert not ends_the_call(words)
+
+
+def test_people_in_the_shop_are_no_price():
+    assert mark_small_prices("60 log khade hain dukaan pe", 105) == "60 log khade hain dukaan pe"

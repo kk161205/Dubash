@@ -186,6 +186,9 @@ def with_rupees(words: str, quantity: int = 1) -> str:
 NUMBER_OR_WORDS = re.compile(
     rf"{NUMBER.pattern}|[A-Za-z]+[ -][A-Za-z]+|[A-Za-z]+|[\u0900-\u0963]+", re.IGNORECASE
 )
+PEOPLE_AFTER = re.compile(
+    r"\s*(?:log\b|people|customers?|orders?\b|लोग|ग्राहक|कस्टमर|ऑर्डर)", re.IGNORECASE
+)
 OF_THE_TAX = re.compile(r"(?:\b(?:gst|tax|warranty)|जीएसटी|टैक्स|वारंटी)\W*$", re.IGNORECASE)
 
 
@@ -223,6 +226,7 @@ def _is_something_else(text: str, start: int, end: int, value: float, quantity: 
     before = text[:start]
     return bool(
         value == quantity
+        or PEOPLE_AFTER.match(text, end)
         or NOT_A_PRICE.match(text, end)
         or DATE_AFTER.match(text, end)
         or DATE_BEFORE.search(before)

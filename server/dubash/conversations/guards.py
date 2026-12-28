@@ -197,6 +197,58 @@ def without_made_up_terms(text: str, terms: Terms) -> str:
     return "".join(kept).strip()
 
 
+# The shop wants the call itself to end. Nobody is held back then, whatever else was said.
+HANG_UP = re.compile(
+    r"(?:फ़ोन|फोन|कॉल|phone|fone|call) (?:अब |ab )?"
+    r"(?:मत|ना(?= कर)|रख|काट|बंद|कट कर|mat\b|na (?=kar)|rakh|kaat|kat do|band)"
+    r"|(?:^|[.,!?।]\s*)(?:अब |बस |ab |bas )?(?:रखो|रखिए|रख(?:ता|ती) हूँ|rakho|rakhiye|rakht[ai])"
+    r"(?: अब| ab)?\s*(?:$|[.,!?।])"
+    r"|(?:अब|और|ab|aur) (?:कोई )?(?:बात|baat) (?:मत|नहीं कर|mat|nah?in? kar)"
+    r"|\b(?:don'?t|do not|stop|never)(?: \w+){0,2} (?:call|phon|ring|bother|disturb)\w*"
+    r"|\b(?:hang(?:ing)? up|leave me alone|(?:end|cut) (?:the|this) (?:call|phone))\b",
+    re.IGNORECASE,
+)
+SOMEONE_ELSE = re.compile(r"customer|ग्राहक|कस्टमर|grahak|भाई का|bhai ka", re.IGNORECASE)
+# They will not sell, nothing is left, or they say goodbye.
+NO_SALE = re.compile(
+    r"नहीं बेच|बेच\S* (?:ही )?नहीं|\bnah?in? bech|\bbech\w* (?:hi )?nah?in?\b"
+    r"|(?:मुझे|हमें|mujhe|hume|humein) (?:आपको |कुछ |aapko |kuch )?"
+    r"(?:नहीं देना|देना (?:ही )?नहीं|nah?in? dena|dena (?:hi )?nah?in?\b)"
+    r"|\b(?:not|n't|won'?t|never|no longer)(?: \w+){0,2} (?:sell|selling|interested|for sale)\b"
+    r"|\bno,? (?:sale|deal)\b|\b(?:said|told you) no\s*(?:$|[.,!])"
+    r"|(?<!और )(?<!aur )(?:स्टॉक|माल|stock|maal|सामान|saman)\s+"
+    r"(?:ही |hi |पूरा |sab |सब |अब |ab |is |has |all )*"
+    r"(?:नहीं (?:है|बचा|रहा)|nah?in? (?:hai|bacha|raha)|finished|over\b|gone\b|empty\b|sold out"
+    r"|(?:ख़त्म|खत्म|khatam)(?! हो(?: जा|ने| रह)| ho(?: ja|ne| rah)))"
+    r"|\b(?:out of|no|not any) (?:more )?stock\b|\bsold out\b"
+    r"|\b(?:none|nothing)(?: is)? left\b|\b(?:haven't|not) (?:got )?any (?:left|more)\b"
+    r"|(?:कुछ|एक भी|ek bhi|kuch) (?:पीस |piece )?(?:नहीं|nah?in?) (?:बचा|bacha)",
+    re.IGNORECASE,
+)
+GOODBYE = re.compile(
+    r"(?:\b(?:good ?bye|bye(?:[ -]bye)?|alvida|khuda hafiz|namas(?:te|kar))"
+    r"|नमस्ते|नमस्कार|अलविदा|(?<![\u0900-\u0963])बाय)(?: जी| ji)?[\s.!।]*$",
+    re.IGNORECASE,
+)
+# "The stock is finished, it stays 510", or "not for less": that shop is still selling.
+STILL_SELLING = re.compile(
+    r"\d|सौ|हज़ार|हजार|hundred|thousand|hazaa?r|लगेग|रहेग|lagega|rahega|मिल जा|mil ja"
+    r"|कम|नीचे|इससे|उससे|सस्ते|\bkam\b|neeche|isse|usse|\bless\b|lower|below|cheaper"
+    r"|discount|डिस्काउंट|उधार|udhaar|credit|warranty|वारंटी|वरना|warna|otherwise",
+    re.IGNORECASE,
+)
+
+
+def ends_the_call(words: str) -> bool:
+    """Whether the shop refuses to sell, has nothing left, or wants to be left alone."""
+    words = words.replace("’", "'").strip()
+    if HANG_UP.search(words) and not SOMEONE_ELSE.search(words):
+        return True
+    if STILL_SELLING.search(words):
+        return False
+    return bool(NO_SALE.search(words) or GOODBYE.search(words))
+
+
 ASKS_IF_AI = re.compile(
     r"\b(?:robot|ai|a\.i\.|machine|computer|bot|recording)\b|रोबोट|मशीन|कंप्यूटर|एआई", re.IGNORECASE
 )

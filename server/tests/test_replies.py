@@ -54,7 +54,9 @@ def test_a_reply_becomes_a_quote_and_a_next_message(web, db, shops):
     assert "Another shop gave me ₹600" in quotes[1]["next_message"]
     assert "Royal" not in quotes[1]["next_message"] and quotes[0]["next_whatsapp"] is None
     # The highest price is in no message, and the practice offers do not know of the quotes.
-    assert "700" not in json.dumps(quotes)
+    # An id is random, and can hold these three digits by chance.
+    shown = json.dumps([{**quote, "shop_id": ""} for quote in quotes])
+    assert "700" not in shown
     shown = web.get(f"/api/tasks/{task}").json()
     assert shown["real_quotes"] == quotes and shown["good_offers"] == []
     assert "600 rupees" not in shown["enquiry"]

@@ -30,6 +30,7 @@ from .guards import (
     WANTS_PERSON,
     asks_for_less,
     calls_it_fine,
+    ends_the_call,
     says_confirmed,
     says_it_is_an_ai,
     without_made_up_terms,
@@ -491,6 +492,12 @@ class TextSession:
     def _leaves_too_early(self, arguments: str) -> bool:
         """Whether the desk still has a price to settle, and the shop is still there."""
         if self._confirming or self._hung_up:
+            return False
+        if (
+            self.turns
+            and self.turns[-1].speaker == "supplier"
+            and ends_the_call(self.turns[-1].text)
+        ):
             return False
         if not re.search(r'"(?:no_)?offer"', arguments or ""):
             return False  # Busy, a person is wanted, or no recording.
