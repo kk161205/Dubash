@@ -9,9 +9,10 @@ import pytest
 from test_assistant import dubash, wait
 from test_tasks import READ, web
 
-from dubash.api.tools import ASKS_ELSEWHERE, NO_OTHER_PRICE, ready_words
+from dubash.api.tools import NO_OTHER_PRICE, ready_words
 from dubash.assistant import asks_about_term
 from dubash.chat import CLAIMS_REMOVED, promises_work
+from dubash.conversations.small_talk import asks_elsewhere
 from dubash.conversations.store import clearly_english, language_in_talk
 from dubash.desk.offers import DeskReply, agrees
 from dubash.desk.rules import Move
@@ -148,7 +149,7 @@ def test_a_tap_stays_a_tap_in_the_users_words(web):
 def test_no_other_shop_is_made_up():
     answer = DeskReply(Move.ASK_LOWER, "", None, "जी, 90 रुपये हो पाएगा?", "Could you do 90?")
     words = "कहीं और कितने में मिल रहा है?"
-    assert ASKS_ELSEWHERE.search(words)
+    assert asks_elsewhere(words)
     words = "kitna mil raha hai aur kahin?"
     said = ready_words(answer, words, "Dana", True, "मैं और जगह भी देख रही हूँ।", "Hindi", False)
     assert said.startswith(NO_OTHER_PRICE["Hindi"]) and "90" in said

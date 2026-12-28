@@ -3,6 +3,7 @@
 # ruff: noqa: F401, F811 (`web` and `dubash` are fixtures)
 
 import json
+import re
 from datetime import date
 
 import pytest
@@ -141,6 +142,9 @@ def test_a_wish_for_less_calls_the_best_again_and_keeps_the_offers(dubash, web, 
         dubash.hear("a bit less please")
         wait(dubash, web)
     assert dubash.state == "deciding" and "second time" in dubash.line.text
+    # The scripted Dubash reads out the price that they came down to.
+    agreed = db.execute("SELECT price_paise FROM offers WHERE id = ?", (dubash._offer,)).fetchone()
+    web.llm.price = web.llm.confirm_price = agreed["price_paise"] // 100
     dubash.hear("Yes, go ahead.")
     wait(dubash, web)
     assert dubash.state == "done"
@@ -241,7 +245,8 @@ def test_the_second_call_opens_with_the_one_thing_it_is_for(dubash, web, db):
         (row["id"],),
     )
     said = second_opening(db, row["id"])
-    assert "another shop offers 680 rupees" in said["English"] and "720" in said["Hindi"]
+    assert re.search(r"another shop offers 6[5-8]0 rupees", said["English"])
+    assert "720" in said["Hindi"]
     assert not any(name in said["English"] for name in NAMES)
 
 

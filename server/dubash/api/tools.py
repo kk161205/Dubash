@@ -21,10 +21,18 @@ from ..clock import india_today, now, to_text
 from ..config import Settings
 from ..conversations.guards import safe_reaction, without_made_up_terms
 from ..conversations.notice import missed_notice
+from ..conversations.small_talk import (
+    NO_NAMES,
+    NO_OTHER_PRICE,
+    STILL_ASKING,
+    WHICH_SHOP,
+    asks_elsewhere,
+    only_what_is_true,
+)
 from ..conversations.store import language_in_talk, language_of
 from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused, check_open, confirm_terms
-from ..desk.brief import NOBODY
+from ..desk.brief import NOBODY, build_brief
 from ..desk.confirming import (
     Approved,
     adds_a_cost,
@@ -387,33 +395,6 @@ NOTHING_ORDERED = {
 }
 
 
-# "Kitna mil raha hai aur kahin?"
-ASKS_ELSEWHERE = re.compile(
-    r"\b(?:elsewhere|other (?:shops?|places?|offers?|suppliers?|prices?)|anyone else|somewhere else"
-    r"|(?:aur|or) ka(?:hin|un)|kahin (?:aur|or)|aur jagah|doosr[aei] (?:dukaan|jagah))\b[^.!]*\?"
-    r"|(?:और कहीं|कहीं और|और जगह|दूसरी (?:जगह|दुकान))[^।!]*\?",
-    re.IGNORECASE,
-)
-NO_OTHER_PRICE = {
-    "Hindi": "जी, अभी मेरे पास और कोई दाम नहीं है।",
-    "English": "I do not have another price yet.",
-}
-WHICH_SHOP = re.compile(
-    r"\b(?:which|what) (?:shop|store|supplier|dealer)\b|\bwho (?:gave|is giving|offered|told)\b"
-    r"|\bkaun ?s[aei] (?:dukaa?n|shop)|\bkis (?:dukaa?n|shop|ne)\b|कौन ?स[ाीे] (?:दुकान|शॉप|shop)"
-    r"|किस (?:दुकान|shop|ने)|(?:दुकान|shop) का नाम",
-    re.IGNORECASE,
-)
-NO_NAMES = {
-    "Hindi": "जी, दुकान का नाम तो मैं नहीं बता सकती।",
-    "English": "I cannot tell you the name of the shop.",
-}
-STILL_ASKING = {
-    "Hindi": "जी, मैं और दुकानों से भी दाम पूछ रही हूँ।",
-    "English": "I am asking other shops for their prices too.",
-}
-
-
 def ready_words(
     answer: DeskReply,
     words: str,
@@ -437,7 +418,7 @@ def ready_words(
         # "If you have a better price, tell me." There is none, or it was told already.
         return f"{STILL_ASKING[language]} {line.removeprefix('जी, ')}"
     if asked:
-        if ASKS_ELSEWHERE.search(words) and answer.move is not Move.MENTION_RIVAL:
+        if asks_elsewhere(words) and answer.move is not Move.MENTION_RIVAL:
             if goodbye:
                 return line
             first = (STILL_ASKING if others else NO_OTHER_PRICE)[language]
@@ -520,8 +501,13 @@ def record(body: RecordOffer, db: Database) -> Reply:
                     "SELECT COUNT(*) FROM task_contacts WHERE task_id = ?",
                     (conversation["task_id"],),
                 ).fetchone()[0]
-                said = without_made_up_terms(
-                    body.reaction or "", load_terms(db, conversation["id"])
+                said = only_what_is_true(
+                    without_made_up_terms(body.reaction or "", load_terms(db, conversation["id"])),
+                    words,
+                    None if name == NOBODY else name,
+                    build_brief(db, conversation["id"]).shareable_facts,
+                    others=others > 1,
+                    rival_told=conversation["lowest_rival_told"] is not None,
                 )
                 ready = ready_words(answer, words, name, asked, said, language, others > 1)
                 if ready:

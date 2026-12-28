@@ -780,7 +780,7 @@ def _names_a_day(words: str | None) -> bool:
     """Whether code can read a day in the words, or cannot read the words at all."""
     if not words or not readable_script(words):
         return True
-    today = india_today()
+    today, words = india_today(), _without_rate_deadline(words)
     return any(read(words, today) for read in (day_named, weekday_named, day_relative, day_within))
 
 
@@ -841,6 +841,7 @@ def _only_what_was_said(
     if heard.quantity is None and _can_do_all(words, limits.quantity):
         heard = replace(heard, quantity=limits.quantity)
     price, day = heard.price_paise, heard.delivery_date
+    all_words, words = words, _without_rate_deadline(words)
     if day is None and GETS_IT.search(words):
         day = _tomorrow(words)
     named = day_named(words, india_today()) or (
@@ -864,6 +865,7 @@ def _only_what_was_said(
     elif day and not (SAID_NO.search(words) or CLOSED.search(words) or "?" in words):
         # "I can come on Sunday" is Sunday, even if the agent sent the last day that suits the user.
         day = day_said(words, india_today(), day)
+    words = all_words
     known = None if only_a_guess else near
     was_cut, after_cut, no_prices = cut_from(words, known)
     said -= no_prices
@@ -1260,16 +1262,43 @@ def _prices_named(db: sqlite3.Connection, conversation: sqlite3.Row) -> set[int 
     return {conversation["lowest_rival_told"], conversation["unclear_price_paise"]}
 
 
+# "This rate is only till tomorrow evening" says how long the offer lasts, and no delivery day.
+_RATE = r"(?:rate|price|offer|deal|quote|bhaa?[vw]|daam|रेट|भाव|दाम|कीमत|क़ीमत|ऑफ़र|ऑफर|डील)"
+_NOT_SENT = r"(?!deliver|send|reach|डिलीवर|डिलिवर|भेज|पहुँच|पहुंच|मिल)"
+RATE_LASTS = re.compile(
+    rf"\b{_RATE}\b(?:{_NOT_SENT}[^.।?!])*"
+    r"\b(?:till|until|expir\w*|valid|ends?|lasts?|only (?:for )?(?:today|by|on))\b"
+    r"|\b(?:expir\w*|valid (?:till|until|for))\b"
+    rf"|(?<![\w\u0900-\u0963]){_RATE}(?![\w\u0900-\u0963])"
+    rf"(?:\s+{_NOT_SENT}(?!₹|\d{{3}})[^\s,]+){{0,5}}?\s+(?:तक|tak)"
+    r"(?:\s+(?:ही|hi|का|ka))?(?:\s+(?:है|hai|रहेगा|rahega|मिलेगा|milega|चलेगा|chalega|valid))?"
+    r"\s*[.।,!]?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _without_rate_deadline(words: str) -> str:
+    kept = []
+    for sentence in SENTENCES.findall(words):
+        if not RATE_LASTS.search(sentence):
+            kept.append(sentence)
+        elif GETS_IT.search(sentence):
+            kept += [one for one in CLAUSES.findall(sentence) if not RATE_LASTS.search(one)]
+    return "".join(kept)
+
+
 def _from_nowhere(
     db: sqlite3.Connection, conversation: sqlite3.Row, heard: Offer, words: str | None
 ) -> bool:
     """The agent once asked about 2,500 after "the warranty is one year". The price was 2,050."""
     if not words or not readable_script(words) or max(numbers_said(words), default=0) >= 100:
         return False
+    # Only the latest price. "Delivery is 9% extra" once brought an old, higher one back.
     known = {
         row["price_paise"]
         for row in db.execute(
-            "SELECT price_paise FROM offers WHERE conversation_id = ?", (conversation["id"],)
+            "SELECT price_paise FROM offers WHERE conversation_id = ? AND valid = 1",
+            (conversation["id"],),
         )
     } - {None}
     if _said_yes(words) and not known:

@@ -14,7 +14,7 @@ from dubash.desk.approvals import (
     cancel_approvals,
     start_confirming,
 )
-from dubash.desk.confirming import Approved, read_out, says_whole_order
+from dubash.desk.confirming import Approved, agrees_to_all, read_out, says_whole_order
 from dubash.desk.jobs import job_for
 from dubash.desk.terms import Terms
 
@@ -241,3 +241,19 @@ def test_the_hindi_read_out_names_the_order_in_hindi(job, item, said):
     assert f"Asha जी ने {said} के लिए" in sentence
     if job == "buy":
         assert says_whole_order(sentence, order)
+
+
+@pytest.mark.parametrize(
+    ("words", "agreed"),
+    [
+        ("Yes, that is right. It is ₹650 for one piece.", True),
+        ("हाँ, सही है, एक का 650 रुपये।", True),
+        ("Yes, one piece.", False),
+        ("Yes, 650, but only one piece.", False),
+    ],
+)
+def test_a_yes_may_name_the_price_of_one(words, agreed):
+    day = date(2026, 12, 30)
+    job = job_for("buy", "plastic chairs")
+    order = Approved(65000, 50, day, "plastic chairs", "Asha", Terms(), job)
+    assert agrees_to_all(words, order) is agreed

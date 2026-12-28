@@ -24,6 +24,9 @@ SHARE = re.compile(
     rf"|{ADVANCE}\s*(?:\S+\s+){{0,2}}?(\d{{1,3}})\s*{PERCENT}",
     re.IGNORECASE,
 )
+OTHER_COST = re.compile(
+    r"deliver|\b(?:gst|tax|transport|freight)\b|डिल[ीि]वरी|जीएसटी|टैक्स|भाड़ा", re.IGNORECASE
+)
 HALF = re.compile(
     rf"(?:\bhalf|\baadh[ae]|आधा|आधे)\s+(?:\S+\s+){{0,2}}?{ADVANCE}"
     rf"|{ADVANCE}\s+(?:\S+\s+)?(?:half|aadh[ae]|आधा|आधे)",
@@ -132,10 +135,16 @@ def conditions_said(words: str, quantity: int) -> dict[str, Any]:
     told: dict[str, Any] = {}
     parts = [one for one in CLAUSES.findall(text) if not one.rstrip().endswith("?")]
     said = " ".join(parts)
+    sentences = [""]
+    for part in parts:
+        sentences[-1] += part
+        if part.rstrip()[-1:] in ("।", ".", "!"):
+            sentences.append("")
     if NOT_NEEDED.search(said):
         told |= {"advance": False, "advance_percent": 0, "advance_paise": 0}
     elif re.search(ADVANCE, said, re.IGNORECASE) or ALL_OF_IT.search(said):
-        share, amount = SHARE.search(said), AMOUNT.search(said)
+        share = next(filter(None, map(_share, sentences)), None)
+        amount = next(filter(None, map(AMOUNT.search, sentences)), None)
         percent = 100 if ALL_OF_IT.search(said) else 50 if HALF.search(said) else None
         if share:
             percent = int(share[1] or share[2])
@@ -164,6 +173,16 @@ def conditions_said(words: str, quantity: int) -> dict[str, Any]:
             if many > quantity and (many < MONEY_FROM or re.search(PIECES, part, re.IGNORECASE)):
                 told["delivery"] = "extra"
     return told
+
+
+def _share(sentence: str) -> re.Match[str] | None:
+    """The part paid in advance. "Delivery 9% extra, send an advance" has none."""
+    for clause in CLAUSES.findall(sentence):
+        if found := SHARE.search(clause):
+            return found
+        if re.search(PERCENT, clause, re.IGNORECASE) and OTHER_COST.search(clause):
+            return None
+    return SHARE.search(sentence)
 
 
 def _least(parts: list[str], quantity: int) -> int | None:

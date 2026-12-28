@@ -34,6 +34,7 @@ from .guards import (
     says_it_is_an_ai,
     without_made_up_terms,
 )
+from .small_talk import only_what_is_true
 from .store import Turn, language_in_talk, language_of, outcome_of, save_conversation
 
 AGENT = PROGRAM / "agent"
@@ -199,6 +200,7 @@ class TextSession:
         self._tools = agent_tools(confirming)
         self._clock_ms = 0
         self._buyer = NOBODY
+        self._facts = ""
         self.turns: list[Turn] = []
 
     def run(self) -> None:
@@ -214,6 +216,7 @@ class TextSession:
         finally:
             db.close()
         self._buyer = brief.user_name
+        self._facts = "" if self._confirming else brief.shareable_facts
         self._messages = [
             {"role": "system", "content": agent_prompt(brief)},
             {"role": "user", "content": "(The supplier has answered.)"},
@@ -328,7 +331,7 @@ class TextSession:
                 plain = says_it_is_an_ai(message.content, heard, name)
                 if not self._confirming:
                     plain = (
-                        without_made_up_terms(plain, self._terms())
+                        self._only_true(without_made_up_terms(plain, self._terms()), heard, name)
                         or GO_ON_THEN[language_of(plain)]
                     )
                 message = SimpleNamespace(content=plain, tool_calls=None)
@@ -451,6 +454,25 @@ class TextSession:
             return load_terms(db, self._id)
         finally:
             db.close()
+
+    def _only_true(self, text: str, heard: str, name: str | None) -> str:
+        db = connect(self._settings.database_path)
+        try:
+            row = db.execute(
+                "SELECT lowest_rival_told, (SELECT COUNT(*) FROM task_contacts WHERE"
+                " task_id = conversations.task_id) AS shops FROM conversations WHERE id = ?",
+                (self._id,),
+            ).fetchone()
+        finally:
+            db.close()
+        return only_what_is_true(
+            text,
+            heard,
+            name,
+            self._facts,
+            others=row["shops"] > 1,
+            rival_told=row["lowest_rival_told"] is not None,
+        )
 
     def _spoken(self) -> list[tuple[str, str]]:
         return [(turn.speaker, turn.text) for turn in self.turns]

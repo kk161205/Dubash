@@ -132,7 +132,7 @@ def answer_to_read_out(turns: list[tuple[str, str]], order: Approved) -> str | N
 YES_WORDS = re.compile(
     r"(?:yes|yeah|yep|yup|ok|okay|sure|right|correct|exactly|absolutely|perfect|fine|good|great|agreed?|confirm(?:ed)?"
     r"|all|everything|both|is|are|it|it'?s|that|that'?s|this|the|a|an|of|for|in|on|by|with|at|and|i|we|you|your|my|our|will"
-    r"|i'?ll|we'?ll|can|same|total|each|per|piece|pieces|pcs|unit|units|price|rate|amount|quantity|order|offer|deal|goods"
+    r"|i'?ll|we'?ll|can|same|total|each|one|per|piece|pieces|pcs|unit|units|price|rate|amount|quantity|order|offer|deal|goods"
     r"|terms|details|rupees?|rs|day|date|months?|years?|send|sent|give|supply|deliver\w*|come|reach|ready|be|done"
     r"|included?|including|proper|of course|please|go|ahead|thanks?|thank|sir|madam|welcome"
     r"|haa?n|ji|jee|sahi|theek|thik|bilkul|ekdum|pakka|sab|hai|hain|ho|jayega|jaega|dunga|denge|bhej|ke|saath|tak|mein|hi|yeh?"
@@ -207,6 +207,8 @@ def agrees_to_all(words: str, order: Approved) -> bool:
     }
     if order.terms.warranty_months and not order.terms.warranty_months % 12:
         known.add(order.terms.warranty_months // 12)
+    if price in numbers_said(words):
+        known.add(1)  # "Yes, 650 for one piece."
     if numbers_said(words) - known:
         return False
     if day_said(words, india_today(), order.day) != order.day:
