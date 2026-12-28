@@ -50,17 +50,26 @@ ASKS = re.compile(
     re.IGNORECASE,
 )
 TODAY = r"(?:today|now|right away|immediately|aaj|abhi|turant|आज|अभी|तुरंत)"
-PAY = r"(?:pay\w*|payment|paisa|paise|cash|पेमेंट|पैसा|पैसे|भुगतान|कैश|नकद)"
+PAY = (
+    r"(?:pay\w*|payment|paisa|paise|cash|upi|g ?pay|google ?pay|phone ?pe|paytm|online|transfer"
+    r"|यूपीआई|जीपे|गूगल पे|फ़ोनपे|फोनपे|ऑनलाइन|ट्रांसफर|पेमेंट|पैसा|पैसे|भुगतान|कैश|नकद)"
+)
 PAY_TODAY = re.compile(
     rf"\bif\s+(?:you\s+|they\s+|he\s+|she\s+)?pay\w*\s+(?:\S+\s+){{0,2}}?{TODAY}"
     rf"|(?:only|sirf|सिर्फ़|सिर्फ|तभी|agar|अगर)\s+(?:\S+\s+){{0,3}}?(?:{TODAY}\s+(?:\S+\s+)?{PAY}|{PAY}\s+(?:\S+\s+)?{TODAY})"
+    rf"|(?:only|sirf|सिर्फ़|सिर्फ|तभी|agar|अगर)\s+(?:\S+\s+){{0,2}}?{PAY}\s+"
+    rf"(?:se |से |पर |par |pe )?{TODAY}"
+    rf"|{PAY}\s+(?:se |से |पर |par |pe |कर |kar )?{TODAY}(?:\s+(?:hi|ही))?"
+    r"(?:\s+(?:kar\w*|do\b|doge|de\b|dena|कर\S*|दो|दोगे|दे)"
+    r"|\s*,?\s*(?:warna|varna|nahi to|otherwise|else|वरना|नहीं तो))"
     rf"|{TODAY}\s+(?:hi |ही )?{PAY}\s+(?:\S+\s+){{0,2}}?"
     r"(?:to|tab|tabhi|toh|तो|तब|तभी|hoga|karo|kar|de\w*|होगा|करो|कर|दे\S*)",
     re.IGNORECASE,
 )
 SAYS_TODAY = re.compile(rf"(?<![\w\u0900-\u0963]){TODAY}(?![\w\u0900-\u0963])", re.IGNORECASE)
 CASH = re.compile(
-    r"\b(?:only |sirf )cash\b|\bcash (?:only|mein|me|payment)\b|\b(?:if|in|for|with) cash\b"
+    r"\bcash (?:doge|dene|do) (?:to|toh|pe|par|tab)\b"
+    r"|\b(?:only |sirf )cash\b|\bcash (?:only|mein|me|payment)\b|\b(?:if|in|for|with) cash\b"
     r"|\bpay(?:ing)? (?:in )?cash\b|(?:कैश|cash) (?:में|पर|पेमेंट)|नकद|सिर्फ़ कैश|सिर्फ कैश",
     re.IGNORECASE,
 )

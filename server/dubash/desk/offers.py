@@ -14,7 +14,7 @@ from ..db import new_id
 from ..dozens import one_of_a_dozen, pieces_in_dozens
 from ..money import format_rupees, rupees_to_paise
 from ..numbers import with_digits
-from ..planner.days import day_named, day_relative, day_said, weekday_named
+from ..planner.days import day_named, day_relative, day_said, day_within, weekday_named
 from . import lines
 from .brief import NOBODY
 from .conditions import conditions_said
@@ -31,6 +31,7 @@ from .rules import (
     has_bad_terms,
     next_move,
 )
+from .said_prices import after_discount, gst_apart, price_for
 from .terms import (
     ONLY_A_SLIP,
     SHARE,
@@ -161,7 +162,8 @@ SENDS_IT = re.compile(
     r"\b(?:deliver\w*|send|sent|reach|bhej\w*|pahunch\w*)\b|डिलीवर|भेज|पहुँच|पहुंच", re.IGNORECASE
 )
 FOR_ALL = re.compile(
-    r"\b(?:total|altogether|in all|kul)\b|(?<![\u0900-\u0963])कुल|टोटल|\bfor all\b"
+    r"\b(?:total|altogether|in all|kul|for both|for the (?:full |whole )?lot"
+    r"|dono (?:ke|ka))\b|दोनों (?:के|का)|(?<![\u0900-\u0963])कुल|टोटल|\bfor all\b"
     r"|\b(?:sab|sabhi|poore|pure)(?: \d+)?"
     r"(?: (?:pieces?|kgs?|kilo|lit(?:re|er)s?|met(?:re|er)s?|bags?|bori))? (?:ke|ka)\b"
     r"|(?:पूरे|सब|सभी)(?: \d+)?(?: (?:पीस|किलो|लीटर|मीटर|बोरी))? (?:के|का)(?![\u0900-\u0963])",
@@ -169,7 +171,8 @@ FOR_ALL = re.compile(
 )
 # "One is 38,000 for all of them": the number belongs to all, whatever else is said.
 ALL_COST = re.compile(
-    r"₹(\d+(?:,\d+)*)\s*(?:ही |hi )?(?:for (?:all|everything)\b|(?:poore|pure|sab) (?:ke|ka)\b"
+    r"₹(\d+(?:,\d+)*)\s*(?:ही |hi )?(?:for (?:all|everything|both|the (?:full |whole )?lot)\b"
+    r"|(?:poore|pure|sab) (?:ke|ka)\b"
     r"|(?:पूरे|सब|सभी) (?:के|का)(?![\u0900-\u0963]))(?!\s*(?:लिए|liye))",
     re.IGNORECASE,
 )
@@ -561,10 +564,18 @@ def agrees(words: str) -> bool:
     return _said_yes(words.replace("’", "'")) and not prices_given(words)
 
 
+# Speech has no comma: "500 nahi 450 laga lo" and "pehle 500 tha ab 450 kar diya".
+WITHOUT_A_COMMA = re.compile(
+    r"(₹\d[\d,]*(?:\.\d+)?\s+(?:nahi|nahin|not|नहीं|(?:(?:ka|bola|kaha|का|बोला|कहा)\s+)?(?:tha|thi|था|थी)))"
+    r"\s+(?=(?:\S+\s+){0,2}₹\d)",
+    re.IGNORECASE,
+)
+
+
 def _amounts(words: str) -> tuple[set[int | None], set[int | None]]:
     """The prices the supplier gave, and the ones it turned down or only repeated."""
     said, refused = set(), set()
-    for clause, own in _own_parts(words):
+    for clause, own in _own_parts(WITHOUT_A_COMMA.sub(r"\1, ", words)):
         amounts = {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(clause)}
         if not own:
             refused |= amounts
@@ -727,9 +738,21 @@ def _share_of_total(total: int, quantity: int, near: int) -> int | None:
     return share if closer and near / 5 <= share <= near * 5 else None
 
 
+def _names_a_day(words: str | None) -> bool:
+    """Whether code can read a day in the words, or cannot read the words at all."""
+    if not words or not readable_script(words):
+        return True
+    today = india_today()
+    return any(read(words, today) for read in (day_named, weekday_named, day_relative, day_within))
+
+
 def _is_like(paise: int, near: int | None) -> bool:
     """Whether it could be the price, if one costs about `near`."""
     return bool(near) and 0.6 <= paise / near <= 1.6
+
+
+def _is_total(total: int, one: int, quantity: int) -> bool:
+    return quantity > 1 and abs(one * quantity - total) <= total * 0.02
 
 
 def _only_what_was_said(
@@ -793,9 +816,18 @@ def _only_what_was_said(
     totals = {rupees_to_paise(one.replace(",", "")) for one in ALL_COST.findall(words)}
     totals = set() if for_each else totals - {0}
     near = near or limits.max_price_paise
-    if of_a_dozen:
+    of_all = {
+        one for one in said for total in said if one and _is_total(total, one, limits.quantity)
+    }
+    fits_order, for_so_many = price_for(words, limits.quantity, near)
+    if apart := gst_apart(words):
+        # "440 hai, GST ke saath 519" is 440 and GST on top.
+        price = apart[0]
+    elif of_a_dozen:
         # "430 each, 5160 a dozen" names the price of one too.
         price = next((one for one in said if one and abs(one - of_a_dozen) <= 100), of_a_dozen)
+    elif len(of_all) == 1:
+        price = of_all.pop()  # "44 thousand for the full lot, 440 each".
     elif len(totals) == 1 and limits.quantity > 1:
         price = _share_of_total(totals.pop(), limits.quantity, near)
     elif price is not None and total_said and price * limits.quantity in said:
@@ -807,8 +839,19 @@ def _only_what_was_said(
     elif for_each and said and near and min(said) > near * 5:
         # "38,000, the same for all" is no price of one ₹400 blanket.
         price = None
+    elif fits_order and limits.quantity > 1:
+        # "50 pe 450, 100 pe 420" names two prices, and only one is for this order.
+        price = for_so_many
+    elif (cut := after_discount(words)) and near / 5 <= cut <= near * 5:
+        price = cut
     elif len(said) == 1:
         price = said.pop()
+        if price >= near * 1.9 and limits.quantity > 1 and not FOR_ONE.search(words):
+            # "44 thousand last", after 450 for one, does not say "total".
+            if _is_like(price // limits.quantity, near):
+                price = round(price / limits.quantity)
+            elif price >= near * 5 and limits.quantity in numbers_said(words):
+                price = _share_of_total(price, limits.quantity, near) or price
         if by_the_dozen and near and abs(math.log(price / 12 / near)) < abs(math.log(price / near)):
             price = round(price / 12)  # "5160 last", after "a dozen is 5400".
     elif price is not None and not said and price in beside:
@@ -1249,12 +1292,23 @@ def record_offer(
         (conversation["id"],),
     ).fetchone()
     # "Yes" to a question about GST or the price agrees to no day.
-    day_asked = last is None or last["move"] not in (
-        Move.ASK_DETAILS,
-        Move.ASK_LOWER,
-        Move.MENTION_RIVAL,
-        Move.REPEAT_BACK,  # A yes keeps the day that was repeated.
-    )
+    # In a second call the day of the first one stands too.
+    has_day = db.execute(
+        "SELECT 1 FROM offers WHERE conversation_id = ? AND valid = 1 AND delivery_date > ''",
+        (conversation["id"],),
+    ).fetchone()
+    day_asked = last is None and not has_day
+    if last is not None:
+        day_asked = last["move"] not in (
+            Move.ASK_DETAILS,
+            Move.ASK_LOWER,
+            Move.MENTION_RIVAL,
+            Move.REPEAT_BACK,  # A yes keeps the day that was repeated.
+        )
+    saved = db.execute(
+        "SELECT MAX(price_paise) AS price FROM offers WHERE conversation_id = ? AND valid = 1",
+        (conversation["id"],),
+    ).fetchone()
     known = db.execute(
         "SELECT COALESCE((SELECT price_paise FROM offers WHERE conversation_id = ? AND valid = 1"
         " AND price_paise > 0), (SELECT usual_price_paise FROM tasks WHERE id = ?)) AS near",
@@ -1264,6 +1318,23 @@ def record_offer(
     heard = _only_what_was_said(
         heard, original_words, limits, day_asked, known["near"], by_the_dozen
     )
+    asks_count = last is not None and last["move"] in (Move.ASK_MISSING, Move.ASK_TERMS)
+    if asks_count and saved["price"] and heard.price_paise and job.buys:
+        count = heard.price_paise // 100
+        if count * 100 == heard.price_paise and heard.price_paise < saved["price"] * 0.4:
+            # "हाँ 50 मिलेगा" answers "can you give all 20?".
+            heard = replace(heard, price_paise=None, quantity=count)
+    if has_day and last is not None and not day_asked and heard.delivery_date:
+        if not _names_a_day(original_words):
+            # The agent filled in the user's own day beside a plain yes.
+            heard = replace(heard, delivery_date=None)
+    if original_words and heard.price_paise:
+        spoken = with_rupees(original_words, limits.quantity)
+        with_tax = gst_apart(spoken, saved["price"])
+        if with_tax and with_tax[0] != heard.price_paise:
+            heard = replace(heard, price_paise=with_tax[0])
+    else:
+        with_tax = None
     if heard.quantity is not None and heard.quantity > limits.quantity:
         # "I have 200" means enough for this order. The repeat asks about the order itself.
         heard = replace(heard, quantity=limits.quantity)
@@ -1278,6 +1349,8 @@ def record_offer(
     before = load_terms(db, conversation["id"])
     told = only_what_was_said(heard_terms or Terms(), original_words, asked)
     if original_words:
+        if with_tax:
+            told = replace(told, gst="extra", gst_percent=with_tax[1])
         told = replace(told, **conditions_said(original_words, limits.quantity))
         if told.least and heard.price_paise == told.least * 100:
             told = replace(told, least=None)  # The number is the price.

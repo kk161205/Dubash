@@ -61,6 +61,12 @@ def test_a_price_for_a_dozen_is_never_the_price_of_one(db, new_talk, say_offer):
         ("5000 advance dena padega", "5000 rupees paid in advance"),
         ("पूरा पेमेंट पहले", "the full amount paid in advance"),
         ("कैश में 430", "payment in cash"),
+        ("cash doge to 430, online 450", "payment in cash"),
+        ("410 UPI se abhi, warna 430", "the payment made today"),
+        ("430, aur agar UPI se abhi karo to 410", "the payment made today"),
+        ("abhi online kar do to 420", "the payment made today"),
+        ("UPI bhi chalta hai", ""),
+        ("GPay kar dena delivery pe", ""),
         ("kam se kam 2 dozen lena padega", "a minimum order of 24"),
         ("24 se kam nahi bechte", "a minimum order of 24"),
         ("sirf dozen mein milta hai", "a minimum order of 24"),
@@ -263,6 +269,9 @@ def test_the_smallest_order_is_no_price(db, new_talk, say_offer):
         ("500, जीएसटी और डिलीवरी के साथ", "included", "included"),
         ("free delivery, 500 each", None, "included"),
         ("500 with GST bill", None, None),
+        ("60 loge to delivery free", None, None),
+        ("pehle delivery free thi, ab nahi", None, None),
+        ("local mein delivery free, bahar ka 500", None, None),
         ("500 with GST, delivery is extra", "included", "extra"),
         ("GST ke saath 18% alag lagega", "extra", None),
         ("delivery is not free", None, "extra"),
@@ -276,3 +285,88 @@ def test_the_smallest_order_is_no_price(db, new_talk, say_offer):
 def test_what_is_plainly_in_the_price(words, gst, delivery):
     told = only_what_was_said(Terms(), words, set())
     assert (told.gst, told.delivery) == (gst, delivery)
+
+
+@pytest.mark.parametrize(
+    ("words", "sent", "price", "gst"),
+    [
+        ("440 hai, GST ke saath 519 ho jayega, 1 January tak", 440, 440, "extra"),
+        ("440 hai GST ke saath 519 ho jayega", 519, 440, "extra"),
+        ("440, with GST it is 520", 440, 440, "extra"),
+        ("GST ke saath 520 padega, warna 440", 440, 440, "extra"),
+        ("519 with GST, 440 without", 440, 440, "extra"),
+        ("460 GST ke saath", 460, 460, "included"),
+        ("500 tha, GST ke saath 450 kar diya", 450, 450, "included"),
+    ],
+)
+def test_a_price_with_and_without_gst(db, new_talk, say_offer, words, sent, price, gst):
+    # The model may well say that the lower price has GST in it.
+    say_offer(new_talk("City", terms=False), sent, original_words=words, gst="included")
+    saved = db.execute("SELECT price_paise FROM offers WHERE valid = 1").fetchone()[0]
+    terms = json.loads(db.execute("SELECT terms FROM offer_terms").fetchone()[0])
+    assert (saved, terms["gst"]) == (price * 100, gst)
+    if gst == "extra":
+        assert terms["gst_percent"] == 18
+
+
+def test_a_price_with_gst_after_the_price_without(db, new_talk, say_offer):
+    talk = new_talk("City", terms=False)
+    say_offer(talk, 440, original_words="440 each, 1 January tak")
+    say_offer(talk, 519, original_words="GST ke saath 519 ho jayega", gst="included")
+    say_offer(talk, 430, original_words="chalo 430 last", final=True)
+    saved = db.execute("SELECT price_paise FROM offers WHERE valid = 1").fetchone()[0]
+    terms = json.loads(db.execute("SELECT terms FROM offer_terms").fetchone()[0])
+    assert (saved, terms["gst"], terms["gst_percent"]) == (43000, "extra", 18)
+
+
+@pytest.mark.parametrize(
+    ("words", "sent", "price"),
+    [
+        ("22 thousand last", 22000, 440),
+        ("chalo 21500", 21500, 430),
+        ("बाईस हज़ार आखिरी", 22000, 440),
+        ("No, 22 thousand for the full lot, 440 each", 22000, 440),
+        ("ek ka 440, total 22000", 22000, 440),
+        ("440 last", 440, 440),
+        ("900 lagega ek ka", 900, 900),
+        ("500 nahi 450 laga lo", 450, 450),
+        ("pehle 500 tha ab 450 kar diya", 450, 450),
+        ("50 pe 450, 100 pe 420", 420, 450),
+        ("500 pe 10% discount", 500, 450),
+        ("500 less 10 percent", 500, 450),
+        ("10% discount de dunga 500 pe", 500, 450),
+        ("500 pe 2% cash discount", 500, 500),
+    ],
+)
+def test_the_price_for_this_order(db, new_talk, say_offer, words, sent, price):
+    talk = new_talk("City")
+    say_offer(talk, 470, original_words="470, 1 January tak")
+    say_offer(talk, sent, original_words=words)
+    saved = db.execute("SELECT price_paise FROM offers WHERE valid = 1").fetchone()[0]
+    assert saved == price * 100
+
+
+def test_a_price_for_a_larger_order_does_not_count(db, new_talk, say_offer):
+    talk = new_talk("City")
+    say_offer(talk, 470, original_words="470, 1 January tak")
+    say_offer(talk, 420, original_words="we can do 420 if you take 100")
+    assert db.execute("SELECT price_paise FROM offers WHERE valid = 1").fetchone()[0] == 47000
+
+
+def test_a_yes_never_changes_the_day(db, new_talk, say_offer):
+    talk = new_talk("City")
+    day = "SELECT delivery_date FROM offers WHERE valid = 1"
+    last = {"original_words": "440 last, 30 December tak", "final": True}
+    assert say_offer(talk, 440, delivery_date="2026-12-30", **last)["move"] == "REPEAT_BACK"
+    # The model sends the user's own day beside "time pe aa jayega".
+    yes = "Haan ji sahi hai, delivery time pe ho jayegi"
+    assert say_offer(talk, 440, confirmed=True, original_words=yes)["move"] == "HOLD"
+    assert db.execute(day).fetchone()[0] == "2026-12-30"
+
+
+def test_a_number_after_a_question_about_pieces(db, new_talk, say_offer):
+    talk = new_talk("City")
+    say_offer(talk, 440, quantity=0, original_words="440 last, 1 January tak", final=True)
+    say_offer(talk, 50, quantity=0, original_words="हाँ 50 मिलेगा")
+    row = db.execute("SELECT price_paise, quantity FROM offers WHERE valid = 1").fetchone()
+    assert (row["price_paise"], row["quantity"]) == (44000, 50)

@@ -11,7 +11,8 @@ from dataclasses import asdict, dataclass, replace
 
 from ..numbers import small_number, with_digits
 from . import conditions
-from .prices import PLUS_GST, charges
+from .prices import PLUS_GST, charges, with_rupees
+from .said_prices import gst_apart
 
 # Most goods have this rate. It is used only if a shop says "plus GST" and gives no rate.
 USUAL_GST = 18
@@ -190,13 +191,24 @@ PLAINLY_WITH = re.compile(
     r"|शामिल|सहित|समेत|मिला ?(?:के|कर))(?![\w\u0900-\u0963])",
     re.IGNORECASE,
 )
+SAYS_BILL = re.compile(
+    r"\bbill (?:bhi |pakka |zaroor |to )*(?:milega|milegi|denge|dunga|doonga|de dunga)\b"
+    r"|\bpakka bill\b"
+    r"|\bwith (?:a )?(?:proper |pakka )?(?:gst |tax )?bill\b"
+    r"|बिल (?:भी |पक्का |ज़रूर |तो )*(?:मिलेग|दें|दूँ|दूं)"
+    r"|पक्का बिल",
+    re.IGNORECASE,
+)
 PLAINLY_FREE = re.compile(
     rf"\bfree (?:home )?{_DELIVERY}|{_DELIVERY}\s+(?:(?:is|bhi|to|bilkul|भी|तो|बिल्कुल)\s+)*"
     r"(?:free|muft|फ्री|फ़्री|मुफ़्त|मुफ्त)(?![\w\u0900-\u0963])",
     re.IGNORECASE,
 )
 ONLY_IF = re.compile(
-    r"\b(?:if|only|unless|agar|tabhi|above|over|upar)\b|अगर|तभी|ऊपर|से ज़्यादा", re.IGNORECASE
+    r"\b(?:if|only|unless|agar|tabhi|above|over|upar|loge|lenge|lo (?:to|toh)|tha|thi|pehle|was"
+    r"|earlier|before|local|bahar|outside)\b|"
+    r"अगर|तभी|ऊपर|से ज़्यादा|लोगे|लो तो|था|थी|पहले|लोकल|बाहर",
+    re.IGNORECASE,
 )
 # "It should be fine" is not an answer.
 UNSURE = re.compile(
@@ -606,8 +618,8 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
     if on_top:
         # "Delivery का खर्च price के ऊपर 3% लगेगा", also if the agent did not send it.
         heard = replace(heard, delivery="extra", delivery_percent=share or heard.delivery_percent)
-    elif told := DELIVERY_SHARE.search(costs):
-        heard = replace(heard, delivery="extra", delivery_percent=float(told[1]))
+    elif share_said := DELIVERY_SHARE.search(costs):
+        heard = replace(heard, delivery="extra", delivery_percent=float(share_said[1]))
     if (months := _warranty_said(words, "warranty" in asked)) and (
         heard.warranty_months not in months
     ):
@@ -624,13 +636,19 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
     if heard.delivery is None and "delivery" in plainly and not on_top:
         heard = replace(heard, delivery="included")
 
+    if apart := gst_apart(with_rupees(words)):
+        heard = replace(heard, gst="extra", gst_percent=apart[1])
+        asked = asked | {"gst"}
+    if heard.bill is None and SAYS_BILL.search(told) and not ONLY_IF.search(told):
+        heard = replace(heard, bill=True)
+
     def about(topic: str) -> bool:
         return topic in asked or bool(re.search(TOPICS[topic], words, re.IGNORECASE))
 
     def named(number: float | None) -> bool:
         return number is not None and f"{number:g}" in words.replace(",", "")
 
-    if heard.gst_percent is not None and not named(heard.gst_percent):
+    if heard.gst_percent is not None and not apart and not named(heard.gst_percent):
         heard = replace(heard, gst_percent=None)
     if heard.delivery_percent is not None and not named(heard.delivery_percent):
         heard = replace(heard, delivery_percent=None)
