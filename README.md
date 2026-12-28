@@ -18,7 +18,7 @@ Built for the Sarvam Year-End Hackathon (25 to 30 December 2026), Stop Procrasti
 | Finding real suppliers with phone number, address and source page | Built and tested. If the free search credits run out, Dubash says so. In our last check by hand 11 of 16 were right, 1 was wrong and 4 could not be confirmed |
 | Voice conversations with AI suppliers | 10 different ones in a row passed, with interruptions, a corrected price and a rude shopkeeper |
 | The whole job by voice, with four AI suppliers at once | Three in a row passed: 15 of 15 talks, with every promised call back made. The last step, confirming the deal, is in text |
-| Bargaining, measured | On ten AI suppliers it had never met, Dubash chose rightly in 6 of 6 jobs, paid about 7% more than the best possible price and won half of the possible discount. 1 of 24 suppliers hung up |
+| Bargaining, measured | In two sealed tests with AI suppliers it had never met, Dubash chose the right supplier in 36 of 36 jobs, and 2 of 144 suppliers hung up. It won about half of the possible savings. Our own bar was 60%, so there is room to grow. This version has later fixes |
 | Phoning a real shop | Not part of this version. The code is there but locked, and no real shop was phoned |
 
 ## What it does
