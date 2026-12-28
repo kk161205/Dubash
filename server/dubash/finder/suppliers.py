@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
+from ..desk.units import thing_of
 from .web import NOT_FROM, Page, SearchFailed
 
 logger = logging.getLogger(__name__)
@@ -322,6 +323,7 @@ def find_suppliers(
     search: Search, llm: Thinker, what: str, place: str, *, repair: bool = False
 ) -> list[Found]:
     """Suppliers in the area first, then others in the same town."""
+    what = thing_of(what)
     town = place.rpartition(",")[2].strip() or place
     who = "service" if repair else "shop dealer"
     pages: dict[str, Page] = {}

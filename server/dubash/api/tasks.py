@@ -20,6 +20,7 @@ from ..desk.approvals import ApprovalRefused
 from ..desk.jobs import Kind
 from ..desk.offers import best_offers, is_real, prices_given, rivals_told
 from ..desk.terms import PROBLEMS, load_needs, load_terms
+from ..desk.units import unit_of
 from ..documents import DocumentProblem
 from ..finder.suppliers import find_suppliers
 from ..finder.web import SearchFailed
@@ -329,7 +330,7 @@ def show_task(task_id: str, db: Database, manager: Manager) -> dict[str, Any]:
     report = db.execute(
         "SELECT text, language FROM reports WHERE task_id = ?", (task_id,)
     ).fetchone()
-    message = enquiry(db, task_id)
+    message, unit = enquiry(db, task_id), unit_of(task["item"])
     game = game_of(db, task)
     playing = game is not None and task["state"] == "Talking"
     return {
@@ -339,6 +340,7 @@ def show_task(task_id: str, db: Database, manager: Manager) -> dict[str, Any]:
         "job": task["job"],
         "item": task["item"],
         "quantity": task["quantity"],
+        "unit": unit and (unit.hindi if task["user_language"] == "Hindi" else unit.one),
         "needed_by": task["needed_by"],
         "max_price_paise": None
         if playing or task["max_price_paise"] == NO_LIMIT_PAISE

@@ -117,12 +117,12 @@ export function OfferCard({ deal, label, answer }: OfferProps) {
       <h3>{deal.supplier}</h3>
       <dl>
         <div>
-          <dt>{repair ? label.whole : label.each}</dt>
+          <dt>{repair ? label.whole : (deal.one ?? label.each)}</dt>
           <dd>{rupees(deal.price_paise)}</dd>
         </div>
         {!repair && (
           <div>
-            <dt>{label.all.replace("#", deal.quantity.toLocaleString("en-IN"))}</dt>
+            <dt>{deal.all ?? label.all.replace("#", deal.quantity.toLocaleString("en-IN"))}</dt>
             <dd>{rupees(deal.total_paise)}</dd>
           </div>
         )}
@@ -209,7 +209,9 @@ export function LiveJob({ id, active, looking, working, best, label, more }: Liv
   const found = task.shops.length;
   const most =
     task.max_price_paise !== null &&
-    (repair ? label.mostInAll : label.most).replace("#", rupees(task.max_price_paise));
+    (repair ? label.mostInAll : task.unit ? label.mostUnit : label.most)
+      .replace("#", rupees(task.max_price_paise))
+      .replace("@", task.unit ?? "");
   // Until the best one is known, they stay in the order in which they were asked.
   const place = (row: { name: string; cost: number }) => (row.name === best ? -1 : row.cost);
   return (

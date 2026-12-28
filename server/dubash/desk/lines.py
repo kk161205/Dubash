@@ -8,7 +8,7 @@ from datetime import date
 
 from ..clock import spoken_date
 from ..money import format_rupees
-from .jobs import BUY, Job, Reason
+from .jobs import Job, Reason
 from .terms import USUAL_GST, Terms
 
 HINDI_MONTHS = dict(
@@ -43,7 +43,9 @@ def _starts(text: str) -> str:
 
 def _each(job: Job, count: int) -> str:
     """ "2,800 rupees each" sounds odd if only one is needed."""
-    return " for the whole job" if job is not BUY else " each" if count > 1 else ""
+    if job.unit:
+        return f" for each {job.unit.one}"
+    return " for the whole job" if not job.buys else " each" if count > 1 else ""
 
 
 def lower(
@@ -59,7 +61,7 @@ def lower(
 
 
 def last_price(reason: Reason | None, job: Job) -> str:
-    what = "order" if job is BUY else "job"
+    what = "order" if job.buys else "job"
     english = f"what is your very last price for this {what}?"
     return _starts(f"{reason.english}, {english}" if reason else english)
 
@@ -75,26 +77,29 @@ def missing(
     english, hindi = [], []
     if price:
         english.append(
-            "what would one piece cost" if job is BUY else "what would the whole job cost"
+            f"what would one {job.unit.one if job.unit else 'piece'} cost"
+            if job.buys
+            else "what would the whole job cost"
         )
-        hindi.append("एक का क्या दाम होगा" if job is BUY else "पूरे काम का कितना लगेगा")
+        one = f"एक {job.unit.hindi}" if job.unit else "एक"
+        hindi.append(f"{one} का क्या दाम होगा" if job.buys else "पूरे काम का कितना लगेगा")
     if count:
-        english.append(f"could you supply all {count} pieces")
-        hindi.append(f"पूरे {count} पीस मिल जाएँगे")
+        english.append(f"could you supply all {job.count(count)[0]}")
+        hindi.append(f"पूरे {job.count(count)[1]} मिल जाएँगे")
     if day and pick_up:
         english.append("which date can it be picked up")
         hindi.append("सामान किस तारीख़ को उठा सकते हैं")
     elif day:
-        english.append("which date would you deliver" if job is BUY else "which day could you come")
-        hindi.append("डिलीवरी किस तारीख़ को हो जाएगी" if job is BUY else "आप किस दिन आ पाएँगे")
+        english.append("which date would you deliver" if job.buys else "which day could you come")
+        hindi.append("डिलीवरी किस तारीख़ को हो जाएगी" if job.buys else "आप किस दिन आ पाएँगे")
     return _starts(f"{', and '.join(english)}?"), f"जी, {', और '.join(hindi)}?"
 
 
 def terms_wanted(count: int, day: date, job: Job) -> tuple[str, str]:
-    if job is BUY:
+    if job.buys:
         return (
-            f"Could you supply all {count} pieces by {spoken_date(day)}, or earlier?",
-            f"जी, क्या पूरे {count} पीस {day_in_hindi(day)} तक या उससे पहले मिल सकते हैं?",
+            f"Could you supply all {job.count(count)[0]} by {spoken_date(day)}, or earlier?",
+            f"जी, क्या पूरे {job.count(count)[1]} {day_in_hindi(day)} तक या उससे पहले मिल सकते हैं?",
         )
     return (
         f"Could you come by {spoken_date(day)}, or earlier?",
@@ -108,11 +113,18 @@ def repeat(
     """`order` is the English repeat, as the desk has always written it."""
     amount = format_rupees(price)
     ready = "उठाने के लिए तैयार" if terms.delivery == "none" else "डिलीवरी"
+    one, all_of_it = (
+        (f"एक {job.unit.hindi}", job.count(count)[1]) if job.unit else ("एक", str(count))
+    )
     parts = (
         [f"{amount} रुपये", "एक पीस का ऑर्डर", f"{day_in_hindi(day)} तक {ready}"]
-        if job is BUY and count == 1
-        else [f"एक का {amount} रुपये", f"पूरे {count} का ऑर्डर", f"{day_in_hindi(day)} तक {ready}"]
-        if job is BUY
+        if job.buys and count == 1 and not job.unit
+        else [
+            f"{one} का {amount} रुपये",
+            f"पूरे {all_of_it} का ऑर्डर",
+            f"{day_in_hindi(day)} तक {ready}",
+        ]
+        if job.buys
         else [f"पूरे काम के {amount} रुपये", f"{day_in_hindi(day)} को आना"]
     )
     parts += terms_in_hindi(terms)

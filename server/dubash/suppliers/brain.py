@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from ..conversations.store import language_of
 from ..desk.offers import CLAUSES, SAID_NO
+from ..desk.units import ANY
 from ..money import format_rupees
 from ..numbers import with_digits
 from .cards import Delivery, PriceBook, RoleCard
@@ -120,7 +121,9 @@ SMALL_PRICE = re.compile(
     re.IGNORECASE,
 )
 NOT_PRICES = re.compile(
-    AMOUNT + r"\s*(?:pieces?|pcs|chairs?|units?|पीस|कुर्सि)|\b20[2-3]\d\b", re.IGNORECASE
+    AMOUNT + r"\s*(?:pieces?|pcs|chairs?|units?|kg|kilo|lit(?:re|er)|met(?:re|er)|feet|quintal"
+    r"|पीस|कुर्सि|किलो|लीटर|मीटर)|\b20[2-3]\d\b",
+    re.IGNORECASE,
 )
 
 # What Dubash just did, read from its words.
@@ -228,15 +231,26 @@ class SupplierBrain:
         if card.delivery:
             self._promise(card.delivery, card.delivery.date_from(today))
 
+    def _by_unit(self, words: str) -> str:
+        """The price is for one kilo of rice, and not for one piece."""
+        unit = ANY.get(self.card.sold_by)
+        if not unit:
+            return words
+        words = words.replace("one piece", f"one {unit.one}").replace("pieces", unit.many)
+        return words.replace("एक का", f"एक {unit.hindi} का").replace("पीस", unit.hindi)
+
     def _promise(self, delivery: Delivery, day: date) -> None:
-        self._numbers = (REPAIR_PRICES if self.card.work == "repair" else WITH_PRICES).format(
+        prices = REPAIR_PRICES if self.card.work == "repair" else self._by_unit(WITH_PRICES)
+        self._numbers = prices.format(
             quantity=delivery.quantity_available, delivery=f"{day:%A} {day.day} {day:%B}"
         )
         self._numbers += (
             "\nSay these only when Dubash asks about them, as your own words to it: " + "{terms}"
         )
         self._fallback = {
-            language: line.format(quantity=delivery.quantity_available, day=f"{day.day} {day:%B}")
+            language: self._by_unit(line).format(
+                quantity=delivery.quantity_available, day=f"{day.day} {day:%B}"
+            )
             for language, line in FALLBACK[self.card.work].items()
         }
 
@@ -496,7 +510,7 @@ class SupplierBrain:
         if self.prices is None:
             return say, None
         if must_say and "{price}" not in say:
-            say = f"{say} {PRICE_LINE[self.card.work][language]}"
+            say = f"{say} {self._by_unit(PRICE_LINE[self.card.work][language])}"
         if "{price}" not in say:
             return say, None
         if self._vague_price:

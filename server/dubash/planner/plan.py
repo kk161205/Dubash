@@ -10,9 +10,10 @@ from pydantic import BaseModel, Field, ValidationError
 from ..desk.jobs import Kind
 from ..desk.prices import how_many, numbers_said
 from ..desk.terms import Needs
-from ..languages import LANGUAGES, UserLanguage, language_of_request
+from ..languages import A_FEW, LANGUAGES, UserLanguage, language_of_request
 from ..money import format_rupees, rupees_to_paise
 from ..numbers import with_digits
+from .amounts import amount_said, price_per_unit, with_unit
 from .days import day_named, day_relative, day_within, weekday_named
 
 PROMPT = """Read a request for a chore and return its details as JSON.
@@ -136,6 +137,8 @@ class TaskCard(BaseModel):
     can_offer: list[Offered] = []
     shareable_facts: list[str]
     missing: list[str]
+    # "20 litre", if it may be the size of one can or the amount of paint. Dubash asks once.
+    size_or_amount: str | None = None
 
 
 class Thinker(Protocol):
@@ -251,14 +254,6 @@ def _other_brand(brand: str | None, item: str | None) -> str | None:
 
 
 DOZEN = r"(?:dozens?|darjan|दर्जन)"
-A_FEW = {
-    "half": 0.5, "aadha": 0.5, "आधा": 0.5, "dedh": 1.5, "डेढ़": 1.5, "dhai": 2.5, "ढाई": 2.5,
-    "a": 1, "one": 1, "ek": 1, "एक": 1, "two": 2, "do": 2, "दो": 2, "three": 3, "teen": 3, "तीन": 3,
-    "four": 4, "char": 4, "chaar": 4, "चार": 4, "five": 5, "paanch": 5, "panch": 5, "पाँच": 5,
-    "पांच": 5, "six": 6, "chhe": 6, "che": 6, "छह": 6, "छः": 6, "seven": 7, "saat": 7, "सात": 7,
-    "eight": 8, "aath": 8, "आठ": 8, "nine": 9, "nau": 9, "नौ": 9, "ten": 10, "das": 10, "दस": 10,
-    "twelve": 12, "barah": 12, "बारह": 12, "twenty": 20, "bees": 20, "बीस": 20,
-}  # fmt: skip
 SO_MANY_DOZEN = re.compile(
     rf"(?<![\w\u0900-\u0963.,])(\d+(?:\.\d+)?|{'|'.join(A_FEW)})\s+(?:a )?{DOZEN}"
     rf"|(?<![\d.,])(\d+){DOZEN}",
@@ -332,6 +327,15 @@ TOTAL_BEFORE = re.compile(
 )
 
 
+# "2 ceiling fan lagwane hain" wants them put up too, and the model lost that.
+INSTALLED = re.compile(
+    r"\b(?:lagw[ao]\w*|lagv[ao]\w*|install\w*|fitting|fit kar\w*|put up|mount(?:ed|ing))\b"
+    r"|लगवा|लगाने का|फ़?िटिंग|फिटिंग|इंस्टॉल|इंस्टाल|बसवा",
+    re.IGNORECASE,
+)
+INSTALLATION = "They must also be installed, so the price should include the installation"
+
+
 WANTS_DELIVERY = re.compile(
     r"\b(?:deliver\w*|bring|brought|send|sent|ship\w*|bhej\w*|bhijwa\w*|pahun?ch\w*"
     r"|ghar (?:par|tak|pe)"
@@ -384,7 +388,7 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         read = Read.model_validate(json.loads(answer))
     except (json.JSONDecodeError, ValidationError) as error:
         raise PlanFailed("The request was not understood. Say it again, or fill it in.") from error
-    paise = rupees_to_paise(read.max_price_rupees)
+    paise, size_or_amount, amount = rupees_to_paise(read.max_price_rupees), None, None
     if paise is None and read.job == "repair" and not paper:
         # The model sometimes misses it. A repair has one price, so one amount is the limit.
         amounts = {rupees_to_paise(one or two) for one, two in RUPEES.findall(words)}
@@ -405,6 +409,13 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         read.item = _with_size(read.item, words, read.quantity)
         read.quantity = _dozens(words, read.quantity)
         paise = _dozen_to_one(words, paise, read.quantity)
+    if read.job == "buy" and not SO_MANY_DOZEN.search(with_digits(words)):
+        amount = amount_said(words, read.item, read.quantity)
+        if amount and (not paper or (amount.unit and amount.quantity == read.quantity)):
+            read.item, read.item_spoken = with_unit(read.item, amount, read.item_spoken)
+            read.quantity, size_or_amount = amount.quantity, amount.size if amount.unclear else None
+            if not paper and (each := price_per_unit(words, read.item)):
+                paise = rupees_to_paise(round(each, 2))
     if paper:
         needed_by = None
         if read.job == "buy":
@@ -426,13 +437,21 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
     if TAP.search(words) and not DRAIN.search(words):
         spoken = re.sub(r"\bnaa?l[ai]\b", "nal", spoken, flags=re.IGNORECASE)
         spoken = re.sub(r"नाल[ाी]", "नल", spoken)
-    if spoken and not re.search(r"\d", spoken) and (size := SIZE.match(values["item"] or "")):
+    if amount:
+        pass  # The size or the unit is in it already.
+    elif spoken and not re.search(r"\d", spoken) and (size := SIZE.match(values["item"] or "")):
         spoken = f"{size[0]} {spoken}"
     elif re.search(r"\d", spoken):
         spoken = ""
+    if re.search(DOZEN, spoken, re.IGNORECASE):
+        # "36 तीन दर्जन अंडे" counts them twice.
+        spoken = SO_MANY_DOZEN.sub("", spoken).strip(" ,")
+        spoken = re.sub(rf"{DOZEN}\s*", "", spoken, flags=re.IGNORECASE).strip()
+    installed = read.job == "buy" and not paper and INSTALLED.search(words)
     return TaskCard(
         job=read.job,
         item_spoken=spoken or None,
+        size_or_amount=size_or_amount,
         **values,
         # Without it Dubash cannot look for suppliers, but the user may know some already.
         place=(read.place or "").strip()[:80] or None,
@@ -451,10 +470,12 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
             delivery=read.needs_delivery and bool(WANTS_DELIVERY.search(words)),
         ),
         can_offer=[] if paper else sorted(set(read.can_offer)),
-        shareable_facts=[
+        shareable_facts=[INSTALLATION] * bool(installed)
+        + [
             fact.strip()[:1].upper() + fact.strip()[1:200]
             for fact in read.shareable_facts
             if fact.strip()
+            and not (installed and INSTALLED.search(fact))
             and not GUESSED.search(fact)
             and not mentions_price(fact, paise)
             and not (paper and PRIVATE.search(fact))

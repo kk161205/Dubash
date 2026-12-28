@@ -12,6 +12,7 @@ from .clock import spoken_date
 from .desk.offers import confirmed_offers
 from .desk.prices import numbers_said
 from .desk.terms import DRAWBACKS, PROBLEMS, Terms
+from .desk.units import per_one
 from .money import with_commas
 from .numbers import with_digits
 from .reporter.report import in_hindi
@@ -259,9 +260,10 @@ def answer(
     chosen_id: str | None,
     most_paise: int,
     repair: bool,
+    item: str = "",
 ) -> Said:
     """In English and in Hindi. Every price in it is a saved, confirmed offer."""
-    each = ("", "पूरे काम के ") if repair else (" each", "एक के ")
+    each = per_one(item, repair)
     chosen = next((one for one in offers if one["id"] == chosen_id), None)
     if not offers:
         return (

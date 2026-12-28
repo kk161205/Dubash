@@ -15,10 +15,11 @@ from typing import Any, Protocol
 from .api.tools import RecordOffer, read_date, read_terms
 from .clock import now, spoken_date, to_text
 from .db import new_id, transaction
-from .desk.jobs import BUY, job_of
+from .desk.jobs import job_of
 from .desk.offers import prices_given
 from .desk.prices import numbers_said
 from .desk.terms import PROBLEMS, Terms, load_needs, only_what_was_said, questions
+from .desk.units import all_of
 from .money import rupees_to_paise, with_commas
 from .order import whatsapp
 from .planner.days import day_named
@@ -241,13 +242,13 @@ def _next(
     if price is None:
         return "price", f"Thank you. What is {job.price_name}?"
     thanks = f"Thank you. You said ₹{with_commas(price)} {job.each}."
-    open_asks = list(questions(quote["terms"], needs, job is BUY).values())
+    open_asks = list(questions(quote["terms"], needs, job.buys).values())
     if open_asks and asked.count("details") < 2:
         asks = " and ".join(open_asks)
         return "details", f"{thanks} Please tell me {asks}."
     if quote["delivery_date"] is None and "day" not in asked:
         day = spoken_date(date.fromisoformat(task["needed_by"]))
-        what = "deliver all of them" if job is BUY else "come"
+        what = "deliver all of them" if job.buys else "come"
         return "day", f"{thanks} Can you {what} by {day}?"
     lower = [
         other["all_in_paise"]
@@ -259,13 +260,14 @@ def _next(
         and other["all_in_paise"] < quote["all_in_paise"]
     ]
     if lower and "rival" not in asked:
-        everything = " with GST and delivery" if job is BUY else ""
+        everything = " with GST and delivery" if job.buys else ""
         return "rival", (
             f"{thanks} Another shop gave me ₹{with_commas(min(lower))} {job.each}{everything}."
             " Can you do better?"
         )
     if "last" not in asked:
-        why = f"All {count} are one single order. " if job is BUY and count > 1 else ""
+        how_many = all_of(count, task["item"])[0]
+        why = f"All {how_many} are one single order. " if job.buys and count > 1 else ""
         return "last", f"{thanks} {why}What is your very last price?"
     return None, None
 

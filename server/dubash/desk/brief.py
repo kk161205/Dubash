@@ -8,7 +8,7 @@ from datetime import date
 
 from ..clock import india_today, spoken_date
 from ..money import format_rupees, rupees_to_paise
-from .jobs import JOBS
+from .jobs import job_for
 from .terms import Needs, load_terms
 
 # Dubash speaks for this person if it does not know a name.
@@ -73,7 +73,7 @@ def build_confirm_brief(db: sqlite3.Connection, conversation_id: str) -> Confirm
         " JOIN offers ON offers.id = approvals.offer_id WHERE conversations.id = ?",
         (conversation_id,),
     ).fetchone()
-    job = JOBS[row["job"]]
+    job = job_for(row["job"], row["item"])
     return ConfirmBrief(
         conversation_id=conversation_id,
         user_name=row["user_name"],
@@ -108,7 +108,9 @@ def _second_call(db: sqlite3.Connection, conversation_id: str, task: sqlite3.Row
     ).fetchone()
     if offer is None:
         return ""
-    price = f"{format_rupees(offer['price_paise'])} rupees {JOBS[task['job']].each}"
+    price = (
+        f"{format_rupees(offer['price_paise'])} rupees {job_for(task['job'], task['item']).each}"
+    )
     terms = load_terms(db, conversation_id).in_words()
     return (
         f"This is your second call today. You already have their offer: {price}"
@@ -152,7 +154,7 @@ def build_brief(db: sqlite3.Connection, conversation_id: str) -> AgentBrief:
         # After the check, because their own earlier price may well be the user's highest one.
         facts = "; ".join([*shared, improves])
     last = row["last_price_paise"]
-    job = JOBS[row["job"]]
+    job = job_for(row["job"], row["item"])
     return AgentBrief(
         conversation_id=conversation_id,
         user_name=row["user_name"],

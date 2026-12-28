@@ -10,9 +10,10 @@ from typing import Any
 
 from ..clock import spoken_time
 from ..desk.follow_ups import next_call
-from ..desk.jobs import JOBS
+from ..desk.jobs import job_for
 from ..desk.offers import best_offers, confirmed_offers, talks_that_count
 from ..desk.terms import DRAWBACKS, PROBLEMS, Terms, cost_in_words
+from ..desk.units import all_of, per_one
 from ..money import with_commas
 
 WRITTEN_BY_CODE = ("Hindi", "English")
@@ -102,14 +103,15 @@ def _drawbacks(facts: dict[str, Any], hindi: bool) -> str:
     if not other:
         return said
     job = facts.get("job") == "repair"
+    each = per_one(facts.get("item", ""), job)[0]
     cost = "" if job else cost_in_words(other["terms"], "Hindi" if hindi else "English")
     more = f"₹{with_commas(other['more'])}"
     if hindi:
         gap = f"सिर्फ़ {more} ज़्यादा, " if other["more"] > 0 else ""
         cost = f", {cost}" if cost else ""
         return f"{said} {other['name']} {gap}{other['in the end']} में देते हैं{cost}।"
-    gap = f", only {more} more{'' if job else ' each'}" if other["more"] > 0 else ""
-    price = f"{other['in the end']}{'' if job else ' each'}{f' {cost}' if cost else ''}"
+    gap = f", only {more} more{each}" if other["more"] > 0 else ""
+    price = f"{other['in the end']}{each}{f' {cost}' if cost else ''}"
     terms: Terms = other["terms"]
     good = {
         "no_bill": terms.bill and "gives a GST bill",
@@ -147,6 +149,7 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
     closest = None if good else closest_offer(db, task_id)
     counting = talks_that_count(db, task_id)
     confirmed = {one["conversation_id"]: one for one in confirmed_offers(db, task_id)}
+    job = job_for(task["job"], task["item"])
     suppliers = []
     for row in db.execute(
         "SELECT conversations.*, contacts.name, contacts.best_time FROM conversations"
@@ -165,7 +168,7 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
         fact = {"name": row["name"], "result": OUTCOMES[row["outcome"]]}
         if offer:
             fact |= {
-                "price": f"₹{with_commas(offer['price_paise'])} {JOBS[task['job']].each}",
+                "price": f"₹{with_commas(offer['price_paise'])} {job.each}",
                 "delivery": spoken_day(offer["delivery_date"]),
             }
             known = confirmed.get(row["id"])
@@ -194,9 +197,10 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
         if not offer and (due := next_call(db, task_id, row["contact_id"])):
             fact[CALL_AGAIN] = spoken_time(due)
         suppliers.append(fact)
-    need = JOBS[task["job"]].need(task["quantity"], task["item"])
+    need = job.need(task["quantity"], task["item"])
     facts: dict[str, Any] = {
         "job": task["job"],
+        "item": task["item"],
         "wanted": f"{need} by {spoken_day(task['needed_by'])}",
         "suppliers": suppliers,
         "best offer": None,
@@ -288,10 +292,13 @@ def _others(facts: dict[str, Any], language: str) -> str:
                 again = f" I will call again at {time}." if time else ""
                 lines.append(f"{name} was busy.{again}")
         elif only := fact.get("only"):
+            item = facts.get("item", "")
+            count, each = all_of(only, item), per_one(item)
             lines.append(
-                f"{name} के पास सिर्फ़ {only} हैं, एक {fact['unconfirmed']} का।"
+                f"{name} के पास सिर्फ़ {count[1]} हैं, {each[1].replace('के ', 'का ')}"
+                f"दाम {fact['unconfirmed']}।"
                 if hindi
-                else f"{name} has only {only}, at {fact['unconfirmed']} each."
+                else f"{name} has only {count[0]}, at {fact['unconfirmed']}{each[0]}."
             )
         elif late := fact.get("late"):
             lines.append(
@@ -378,22 +385,24 @@ def _first_and_last(facts: dict[str, Any], language: str) -> tuple[str, str]:
             f" with a visit on {best['delivery']}.",
             "Nothing is booked yet. Shall I book it?",
         )
+    each = per_one(facts.get("item", ""))
+    one = each[1].replace("के ", "का ")
     open_cost = []
     if terms.gst is None:
         open_cost.append(("GST", "जीएसटी")[hindi])
     if terms.delivery is None or terms.delivery_cost_is_open:
         open_cost.append(("the cost of delivery", "डिलीवरी का ख़र्च")[hindi])
     if hindi:
-        first = f"सबसे अच्छा दाम {best['name']} का है: एक का {best['price']}"
+        first = f"सबसे अच्छा दाम {best['name']} का है: {one}{best['price']}"
         first += f", {cost}" if cost else ""
-        first += f", यानी सब मिलाकर एक का {end}" if end else ""
+        first += f", यानी सब मिलाकर {one}{end}" if end else ""
         first += f", कुल {best['total']}, {in_hindi(best['delivery'])} तक।"
         if open_cost:
             first += f" {' और '.join(open_cost)} उन्होंने साफ़ नहीं बताया।"
         return first, "अभी कुछ पक्का नहीं हुआ है। क्या मैं आगे बढ़ूँ?"
-    first = f"The best offer is from {best['name']}: {best['price']} each"
+    first = f"The best offer is from {best['name']}: {best['price']}{each[0]}"
     first += f" {cost}" if cost else ""
-    first += f", so {end} each in the end" if end else ""
+    first += f", so {end}{each[0]} in the end" if end else ""
     first += f", {best['total']} in all, with delivery by {best['delivery']}."
     if open_cost:
         first += f" They did not make {' and '.join(open_cost)} clear."

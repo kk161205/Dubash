@@ -131,7 +131,7 @@ export function TaskView({ id, busy, run, leave, canCall }: Props) {
           {repair ? `${task.item}, visit` : `${task.quantity} ${task.item}`} by{" "}
           {day(task.needed_by)}
           {task.max_price_paise !== null &&
-            `, at most ${rupees(limit)} ${repair ? "in all" : "each"}`}
+            `, at most ${rupees(limit)} ${repair ? "in all" : task.unit ? `for each ${task.unit}` : "each"}`}
         </p>
         {lost && <p role="alert">{lost}</p>}
       </header>

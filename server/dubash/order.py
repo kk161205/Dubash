@@ -13,9 +13,10 @@ from urllib.parse import quote
 
 from .clock import spoken_date
 from .desk.brief import NOBODY
-from .desk.jobs import BUY, job_of
+from .desk.jobs import count_of, job_of
 from .desk.offers import best_offers
 from .desk.terms import Needs, Terms, load_needs, load_terms
+from .desk.units import unit_of
 from .money import with_commas
 
 # "079 71..." and "080 4..." are landlines or forwarded directory numbers, without WhatsApp.
@@ -47,6 +48,10 @@ def asked_for(needs: Needs, language: str) -> list[str]:
     return lines
 
 
+def _so_many(count: int, item: str) -> str:
+    return count_of(count, item) if unit_of(item) else f"{count} x {item}"
+
+
 def enquiry(db: sqlite3.Connection, task_id: str) -> str:
     """The message for a real shop. In English, which every shop can read."""
     task = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
@@ -54,15 +59,16 @@ def enquiry(db: sqlite3.Connection, task_id: str) -> str:
     place = db.execute("SELECT value FROM profile WHERE name = 'place'").fetchone()
     day = spoken_date(date.fromisoformat(task["needed_by"]))
     where = f" in {place['value']}" if place else ""
-    if job is BUY:
-        first = f"I need {task['quantity']} x {task['item']}{where}, by {day}."
-        ask = "What is your best price for one, and can you deliver by then?"
+    if job.buys:
+        best = f"your best price for one{f' {job.unit.one}' if job.unit else ''}"
+        first = f"I need {_so_many(task['quantity'], task['item'])}{where}, by {day}."
+        ask = f"What is {best}, and can you deliver by then?"
     else:
         first = f"I need {task['item']}{where}, by {day}."
         ask = "What would the whole job cost, and which day can you come?"
     facts = [fact.rstrip(".") + "." for fact in json.loads(task["shareable_facts"])]
     lines = ["Hello,", first, *facts, ask]
-    lines += asked_for(needs, "English") if job is BUY else asked_for(needs, "English")[1:]
+    lines += asked_for(needs, "English") if job.buys else asked_for(needs, "English")[1:]
     name = task["user_name"]
     lines.append("Thank you" + ("." if name == NOBODY else f", {name}."))
     lines.append("(I wrote this with Dubash, an AI assistant.)")
@@ -115,7 +121,13 @@ def order_of(db: sqlite3.Connection, task_id: str) -> dict[str, Any] | None:
     supplier = db.execute(
         "SELECT name FROM contacts WHERE id = ?", (offer["contact_id"],)
     ).fetchone()["name"]
-    language, repair = task["user_language"], job_of(db, task_id) is not BUY
+    language, repair = task["user_language"], not job_of(db, task_id).buys
+    unit = unit_of(task["item"])
+    price_name = (
+        (f"Price for one {unit.one}", f"एक {unit.hindi} का दाम")
+        if unit
+        else ("Price for one", "एक का दाम")
+    )
     hindi, count = language == "Hindi", task["quantity"]
     if not hindi:
         language = "English"
@@ -128,10 +140,10 @@ def order_of(db: sqlite3.Connection, task_id: str) -> dict[str, Any] | None:
         },
         {
             "name": (("What", "क्या"), ("Work", "काम"))[repair][hindi],
-            "value": task["item"] if repair else f"{count} x {task['item']}",
+            "value": task["item"] if repair else _so_many(count, task["item"]),
         },
         {
-            "name": (("Price for one", "एक का दाम"), ("Price", "दाम"))[repair][hindi],
+            "name": (price_name, ("Price", "दाम"))[repair][hindi],
             "value": f"₹{price}",
         },
         *_terms(load_terms(db, offer["conversation_id"]), language),

@@ -139,6 +139,8 @@ class RoleCard(Strict):
     display_name: str
     persona: str
     work: Literal["goods", "repair"] = "goods"
+    # Such as "kg", if the thing is not sold by the piece.
+    sold_by: str = ""
     languages: Languages
     voice: Voice
     pricing: Pricing | None = None

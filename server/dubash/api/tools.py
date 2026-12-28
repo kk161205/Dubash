@@ -26,7 +26,7 @@ from ..db import new_id, transaction
 from ..desk.approvals import ApprovalRefused, confirm_terms
 from ..desk.brief import NOBODY
 from ..desk.follow_ups import plan_follow_up
-from ..desk.jobs import BUY, job_of
+from ..desk.jobs import job_of
 from ..desk.offers import SENTENCES, DeskReply, record_offer, wants_rival
 from ..desk.rules import Move, Offer
 from ..desk.terms import Terms
@@ -642,7 +642,7 @@ def finish_conversation(body: FinishConversation, db: Database, config: Config) 
 @router.post("/confirm_terms")
 def confirm(body: ConfirmTerms, db: Database) -> Reply:
     def act(conversation: sqlite3.Row) -> Reply:
-        is_one_job = job_of(db, conversation["task_id"]) is not BUY
+        is_one_job = not job_of(db, conversation["task_id"]).buys
         try:
             result = confirm_terms(
                 db,

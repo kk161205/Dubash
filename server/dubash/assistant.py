@@ -14,7 +14,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
@@ -35,12 +35,23 @@ from .desk.offers import best_offers, prices_given, talks_that_count
 from .desk.prices import numbers_said
 from .desk.sense import Sense, judge, meant_thousands, roughly
 from .desk.terms import TOPICS, Needs, load_terms
+from .desk.units import ANY as ANY_UNIT
+from .desk.units import all_of, per_one, thing_of, unit_of
 from .finder.suppliers import find_suppliers
 from .finder.web import SearchFailed
 from .languages import LANGUAGES, language_of_request
 from .money import format_rupees, rupees_to_paise, with_commas
 from .numbers import with_digits
-from .planner.plan import PlanFailed, TaskCard, make_plan, mentions_price, price_of_a_dozen
+from .planner.amounts import price_per_unit
+from .planner.days import day_named, day_relative, day_within, weekday_named
+from .planner.plan import (
+    INSTALLATION,
+    PlanFailed,
+    TaskCard,
+    make_plan,
+    mentions_price,
+    price_of_a_dozen,
+)
 from .reporter.report import closest_offer, in_hindi
 from .requests import (
     NO_LIMIT_PAISE,
@@ -222,6 +233,31 @@ SHORT_QUESTION = re.compile(
 )
 
 
+ANOTHER_DAY = "Shall I ask the suppliers again, for"
+WHAT_DAY = re.compile(
+    r"\b(?:when|how soon|how fast|which day|what day|earliest|kab|kitne din)\b"
+    r"|(?<![\u0900-\u0963])कब|कितने दिन",
+    re.IGNORECASE,
+)
+GETS_THERE = re.compile(
+    r"\b(?:deliver\w*|come|coming|bring|send|reach\w*|arrive\w*|get (?:it|them|this)|here"
+    r"|bhej\w*|bhijwa\w*|pahun?ch\w*|mil|milega|milegi|aa|aayenge|aaenge|la)\b"
+    r"|डिलीवर|डिलिवर|भेज|भिजवा|पहुँच|पहुंच|मिल|(?<![\u0900-\u0963])आ(?:\s|एँग|एंग)",
+    re.IGNORECASE,
+)
+IS_ASKED = re.compile(
+    r"\?|^\W*(?:(?:and|aur|so|ok(?:ay)?)\W+)?(?:can|could|will|would|does|do|is|are|kya)\b"
+    r"|(?<![\u0900-\u0963])क्या(?![\u0900-\u0963])|\bsakt[aei]\b|सकत[ाेी]",
+    re.IGNORECASE,
+)
+
+
+def asks_the_day(words: str, day: date | None) -> bool:
+    if len(words.split()) > 14 or not GETS_THERE.search(words):
+        return False
+    return bool(WHAT_DAY.search(words) or (day and IS_ASKED.search(words)))
+
+
 def asks_about_term(words: str) -> str | None:
     few = len(words.split()) <= 6 and not numbers_said(words)
     return _topic(words) if few and SHORT_QUESTION.match(words) else None
@@ -253,7 +289,14 @@ def term_said(terms: dict[str, Any], topic: str) -> tuple[str, str] | None:
 
 
 def _words(card: TaskCard) -> set[str]:
-    return set((card.item or "").lower().split()) - {"the", "a", "an", "of", "repair", "new"}
+    return set(thing_of(card.item or "").lower().split()) - {
+        "the",
+        "a",
+        "an",
+        "of",
+        "repair",
+        "new",
+    }
 
 
 def one_of(words: str, *names: str | None) -> bool:
@@ -279,9 +322,14 @@ def one_of(words: str, *names: str | None) -> bool:
 def _same(old: TaskCard, card: TaskCard) -> bool:
     """The model may add a word to the item, which changes nothing."""
     before, after = _words(old), _words(card)
-    return (before <= after or after <= before) and all(
-        getattr(old, name) == getattr(card, name)
-        for name in ("quantity", "needed_by", "max_price_rupees", "needs", "can_offer")
+    same_unit = unit_of(old.item or "") is unit_of(card.item or "")
+    return (
+        same_unit
+        and (before <= after or after <= before)
+        and all(
+            getattr(old, name) == getattr(card, name)
+            for name in ("quantity", "needed_by", "max_price_rupees", "needs", "can_offer")
+        )
     )
 
 
@@ -314,13 +362,16 @@ def _starting(card: TaskCard, task: NewTask, usual: int | None) -> tuple[str, st
     repair, day = card.job == "repair", f"{task.needed_by.day} {task.needed_by:%B}"
     most, needs = card.max_price_rupees, card.needs
     most = most and with_commas(rupees_to_paise(most))
-    wanted = card.item if repair else count_of(task.quantity, card.item)
+    wanted, each = (
+        card.item if repair else count_of(task.quantity, card.item),
+        per_one(card.item, repair),
+    )
     english = [f"{wanted}, by {day}"]
     spoken = card.item_spoken or card.item
     hindi = [f"{spoken if repair else count_of(task.quantity, spoken)}, {in_hindi(day)} तक"]
     if most:
-        english.append(f"at most ₹{most} {'in all' if repair else 'each'}")
-        hindi.append(f"{'पूरे काम के' if repair else 'एक के'} ज़्यादा से ज़्यादा ₹{most}")
+        english.append(f"at most ₹{most} {'in all' if repair else each[0].strip()}")
+        hindi.append(f"{each[1]}ज़्यादा से ज़्यादा ₹{most}")
     if must := needs.in_words():
         english.append(f"with {' and '.join(must)}")
         words = ["जीएसटी बिल"] if needs.bill else []
@@ -332,6 +383,9 @@ def _starting(card: TaskCard, task: NewTask, usual: int | None) -> tuple[str, st
         if needs.delivery:
             words.append("डिलीवरी")
         hindi.append(f"{' और '.join(words)} के साथ")
+    if INSTALLATION in card.shareable_facts:
+        english.append("with the installation")
+        hindi.append("लगवाने के साथ")
     free = _about_the_limit(card, usual)
     return (
         f"I am on it: {', '.join(english)}.{free[0]} I will tell you when I have a result.",
@@ -340,8 +394,15 @@ def _starting(card: TaskCard, task: NewTask, usual: int | None) -> tuple[str, st
 
 
 def job_in_words(job: dict[str, Any], only_request: bool = False) -> str:
-    each = "for the whole job" if job["job"] == "repair" else "for one"
-    parts = [f"{job['quantity']} x {job['item']}"]
+    unit = unit_of(job["item"])
+    each = (
+        "for the whole job"
+        if job["job"] == "repair"
+        else f"for one{f' {unit.one}' if unit else ''}"
+    )
+    parts = [
+        count_of(job["quantity"], job["item"]) if unit else f"{job['quantity']} x {job['item']}"
+    ]
     if job["place"]:
         parts.append(f"in {job['place']}")
     if job["limit"]:
@@ -399,6 +460,8 @@ class Assistant:
     # A question that the model asked by itself, such as "Shall I ask about the warranty?". A yes
     # after it is not a yes to the offer.
     _proposal: str | None = None
+    # The day that a yes to the proposal would ask for.
+    _day_wished: date | None = None
     # A job that waits until fewer others run, and when it was last tried.
     _queued: tuple[TaskCard, str | None] | None = None
     _tried_at: float = 0.0
@@ -453,9 +516,9 @@ class Assistant:
         english, hindi = "I have called nobody yet.", "मैंने अभी किसी को कॉल नहीं किया है।"
         if self.state == "asking" and self._lacking:
             english += (
-                f" First tell me, {', and '.join(QUESTIONS[one][0] for one in self._lacking)}?"
+                f" First tell me, {', and '.join(self._question(one)[0] for one in self._lacking)}?"
             )
-            hindi += f" पहले बताइए, {', और '.join(QUESTIONS[one][1] for one in self._lacking)}?"
+            hindi += f" पहले बताइए, {', और '.join(self._question(one)[1] for one in self._lacking)}?"
         self._say(english, hindi)
 
     def _write_down(self, who: str, text: str, language: str, offer: Any = None) -> None:
@@ -609,9 +672,10 @@ class Assistant:
         price = with_commas(closest["all_in_paise"])
         if self._proposal and price in self._proposal:
             return False
-        each = self._card and self._card.job == "repair"
+        card = self._card
+        each = per_one(card.item, card.job == "repair")[0] if card else " each"
         self._say(
-            f"The lowest price was ₹{price}{'' if each else ' each'}, above your limit. Shall I ask"
+            f"The lowest price was ₹{price}{each}, above your limit. Shall I ask"
             f" again with ₹{price} as the most you will pay?",
             f"सबसे कम दाम ₹{price} था, जो आपकी सीमा से ज़्यादा है। क्या मैं ज़्यादा से ज़्यादा"
             f" ₹{price} के साथ फिर पूछूँ?",
@@ -663,7 +727,7 @@ class Assistant:
         if not asked:
             return False
         most, repair = task["max_price_paise"], task["job"] == "repair"
-        english, hindi = answer(asked, offers, silent, self._offer, most, repair)
+        english, hindi = answer(asked, offers, silent, self._offer, most, repair, task["item"])
         if self.state == "deciding":
             chosen = next((one["name"] for one in offers if one["id"] == self._offer), None)
             english += f" Shall I go ahead with {chosen}?" if chosen else ""
@@ -746,6 +810,8 @@ class Assistant:
                 "क्या आप उसी ऑफ़र की बात कर रहे हैं जो मैंने बताया? क्या मैं उसे पक्का करूँ?",
             )
             return
+        if not answer and self._tell_days(words):
+            return
         if not answer and (topic := asks_shops_about(words) or asks_about_term(words)):
             self._tell_term(topic)
             return
@@ -779,6 +845,58 @@ class Assistant:
             self._keep_job("they said no to the offer")
             self._cancel()
             self._say("All right. Nothing was ordered.", "ठीक है। कुछ भी ऑर्डर नहीं हुआ है।")
+
+    def _tell_days(self, words: str) -> bool:
+        """ "Can they deliver tomorrow?" is about each shop's day, and not about the cost."""
+        day, today = None, india_today()
+        for read in (day_within, day_named, weekday_named, day_relative):
+            day = day or read(words, today)
+        if prices_given(words) or not asks_the_day(words, day):
+            return False
+        db = connect(self.database)
+        try:
+            offers, _ = offers_to_weigh(db, self.task)
+            repair = db.execute("SELECT job FROM tasks WHERE id = ?", (self.task,)).fetchone()
+        finally:
+            db.close()
+        repair = repair["job"] == "repair"
+        if not offers:
+            return False
+        english, hindi = [], []
+        for shop in sorted(offers, key=lambda one: one["delivery_date"]):
+            by = date.fromisoformat(shop["delivery_date"])
+            when = f"{by.day} {by:%B}"
+            if repair:
+                english.append(f"{shop['name']} can come on {when}")
+                hindi.append(f"{shop['name']} {in_hindi(when)} को आ सकते हैं")
+            elif shop["terms"].delivery == "none":
+                english.append(f"{shop['name']} does not deliver, but has it ready by {when}")
+                hindi.append(f"{shop['name']} के यहाँ से {in_hindi(when)} तक ख़ुद लेना होगा")
+            else:
+                english.append(f"{shop['name']} can deliver by {when}")
+                hindi.append(f"{shop['name']} {in_hindi(when)} तक पहुँचा देंगे")
+        in_time = day is None or any(
+            date.fromisoformat(shop["delivery_date"]) <= day
+            and (repair or shop["terms"].delivery != "none")
+            for shop in offers
+        )
+        listed, listed_hindi = f"{'. '.join(english)}.", f"{'। '.join(hindi)}।"
+        if in_time or day < today:
+            first = next((one["name"] for one in offers if one["id"] == self._offer), None)
+            more = f" with {first}" if first else ""
+            self._say(
+                f"{listed} Shall I go ahead{more}?",
+                f"{listed_hindi} क्या मैं {f'{first} के साथ ' if first else ''}आगे बढ़ूँ?",
+            )
+            return True
+        wanted = f"{day.day} {day:%B}"
+        self._say(
+            f"Nobody has promised {wanted} yet. {listed} Shall I ask them all again for {wanted}?",
+            f"{in_hindi(wanted)} का वादा अभी किसी ने नहीं किया है। {listed_hindi}"
+            f" क्या मैं सबसे {in_hindi(wanted)} के लिए फिर से पूछूँ?",
+        )
+        self._proposal, self._day_wished = f"{ANOTHER_DAY} {wanted}?", day
+        return True
 
     def _tell_term(self, topic: str) -> None:
         """ "Ask them about the warranty again": what they said is told, and nothing is dropped."""
@@ -841,6 +959,7 @@ class Assistant:
         self._said, self._asked, self._shops, self._again = [], 0, None, False
         self._lacking, self._card, self._price_asks = [], None, 0
         self._proposal, self._queued = None, None
+        self._day_wished = None
         self._doubted_card: TaskCard | None = None
         self._doubted, self._usual = None, None
         self._wished, self._repeats = None, None
@@ -892,11 +1011,15 @@ class Assistant:
                 self._said.append(f"User: {words}")
                 self._go_on(card, reply)
             return True
-        self.count("plan")
-        try:
-            card = make_plan(self.llm, "\n".join([*self._said, *new]), india_today())
-        except (PlanFailed, SpendingRefused):
-            return False
+        if accepted and self._day_wished and accepted.startswith(ANOTHER_DAY):
+            # They said yes to another day, so everything else stays as it is.
+            card, self._day_wished = old.model_copy(update={"needed_by": self._day_wished}), None
+        else:
+            self.count("plan")
+            try:
+                card = make_plan(self.llm, "\n".join([*self._said, *new]), india_today())
+            except (PlanFailed, SpendingRefused):
+                return False
         if accepted:
             # A yes to Dubash's own question once turned 40 chairs into a repair.
             card.job, card.item, card.quantity = old.job, old.item, old.quantity
@@ -1002,6 +1125,8 @@ class Assistant:
         if named := self._named_limit(words):
             prices = {rupees_to_paise(named[1])}
         one = card.job == "repair" or card.quantity == 1 or named or FOR_EACH.search(words)
+        if each := price_per_unit(words, card.item):
+            one, prices = True, {round(each * 100)}
         if dozen := price_of_a_dozen(words):
             one, prices = True, {round(dozen * 100 / 12)}
         if one and len(prices) == 1 and (price := prices.pop()):
@@ -1036,6 +1161,8 @@ class Assistant:
         }
         if named := self._named_limit(words):
             prices = {rupees_to_paise(named[1])}
+        if each := price_per_unit(words, card.item):
+            prices = {round(each * 100)}
         if dozen := price_of_a_dozen(words):
             prices = {round(dozen * 100 / 12)}
         if len(prices) == 1:
@@ -1122,7 +1249,9 @@ class Assistant:
         self._usual = usual if known.sure else None
         sense = judge(limit, usual, count, known.cheapest, known.sure)
         if sense is Sense.LOOKS_LIKE_TOTAL and any(
-            FOR_EACH.search(line) for line in self._said if line.startswith("User: ")
+            FOR_EACH.search(line) or price_per_unit(line, card.item)
+            for line in self._said
+            if line.startswith("User: ")
         ):
             sense = Sense.HIGH  # They said "each".
         before, self._doubted = self._doubted, None
@@ -1136,31 +1265,35 @@ class Assistant:
         self._doubted = (card.item, card.max_price_rupees, sense, meant_words)
         self._doubted_card = card
         most, about = with_commas(limit), with_commas(roughly(usual))
+        unit, every = unit_of(card.item), all_of(count, card.item)
+        one = (f"one {unit.one}", f"एक {unit.hindi}") if unit else ("one", "एक")
+        named = f"one {unit.one} of {thing_of(card.item)}" if unit else card.item
         spoken = card.item_spoken or card.item
         if sense is Sense.LOOKS_LIKE_TOTAL:
             self._say(
-                f"Is ₹{most} for one, or for all {count} together? One usually costs about"
-                f" ₹{about}, as a rough guess.",
-                f"₹{most} एक के लिए है, या सब {count} के लिए? मेरे अंदाज़े से एक का दाम आम तौर पर"
-                f" क़रीब ₹{about} होता है।",
+                f"Is ₹{most} for {one[0]}, or for all {every[0]} together?"
+                f" {one[0].capitalize()} usually costs about ₹{about}, as a rough guess.",
+                f"₹{most} {one[1]} के लिए है, या सब {every[1]} के लिए? मेरे अंदाज़े से"
+                f" {one[1]} का दाम आम तौर पर क़रीब ₹{about} होता है।",
             )
         elif sense is Sense.UNSURE:
             self._say(
-                f"₹{most} for one sounds low to me, but I am not sure. Shall I ask the suppliers"
-                " at that price, or would you pay more?",
-                f"एक के ₹{most} मुझे कम लग रहे हैं, पर मुझे पक्का नहीं पता। क्या मैं इसी दाम पर पूछूँ, या आप"
+                f"₹{most} for {one[0]} sounds low to me, but I am not sure. Shall I ask the"
+                " suppliers at that price, or would you pay more?",
+                f"{one[1]} के ₹{most} मुझे कम लग रहे हैं, पर मुझे पक्का नहीं पता। क्या मैं इसी दाम पर पूछूँ, या आप"
                 " कुछ ज़्यादा दे सकते हैं?",
             )
         elif sense is Sense.VERY_LOW:
             self._say(
-                f"₹{most} is very low. My rough guess for {card.item} is about ₹{about}"
-                f"{'' if repair else ' each'}. Shall I try anyway, or would you pay more?",
+                f"₹{most} is very low. My rough guess for {thing_of(card.item)} is about"
+                f" ₹{about}{per_one(card.item, repair)[0]}. Shall I try anyway, or would you pay"
+                " more?",
                 f"₹{most} बहुत कम है। मेरे अंदाज़े से {spoken} का दाम क़रीब ₹{about} होता है। क्या मैं"
                 " फिर भी कोशिश करूँ, या आप कुछ ज़्यादा दे सकते हैं?",
             )
         elif meant_words:
             self._say(
-                f"I called nobody yet. ₹{most} cannot buy {card.item}, which I guess costs about"
+                f"I called nobody yet. ₹{most} cannot buy {named}, which I guess costs about"
                 f" ₹{about}. Did you mean ₹{with_commas(meant)}?",
                 f"मैंने अभी किसी को कॉल नहीं किया। ₹{most} में {spoken} नहीं मिलेगा, मेरे अंदाज़े से दाम"
                 f" क़रीब ₹{about} है। क्या आपका मतलब ₹{with_commas(meant)} था?",
@@ -1176,7 +1309,7 @@ class Assistant:
             )
             self._say(
                 f"I called nobody, because nobody will do it for ₹{most}. My rough guess for"
-                f" {card.item} is about ₹{about}. What is the most you would really pay?{other[0]}",
+                f" {named} is about ₹{about}. What is the most you would really pay?{other[0]}",
                 f"मैंने किसी को कॉल नहीं किया, क्योंकि ₹{most} में यह नहीं हो सकता। मेरे अंदाज़े से"
                 f" {spoken} का दाम क़रीब ₹{about} है। आप असल में ज़्यादा से ज़्यादा कितना देंगे?{other[1]}",
             )
@@ -1200,6 +1333,8 @@ class Assistant:
         missing = []
         if not card.item:
             return ["item"]
+        if card.size_or_amount:
+            missing.append("amount")
         if card.quantity is None and card.job == "buy":
             if self._asked < 2:
                 missing.append("quantity")
@@ -1211,13 +1346,29 @@ class Assistant:
             missing.append("place")
         return missing
 
+    def _question(self, name: str) -> tuple[str, str]:
+        card = self._card
+        if name == "amount" and card and card.size_or_amount:
+            number, _, unit = card.size_or_amount.partition(" ")
+            many = all_of(number, f"{ANY_UNIT[unit].many} of it")
+            return (
+                f"is that one {card.size_or_amount} can, or {many[0]} in all",
+                f"आपको {many[1]} का एक डिब्बा चाहिए, या कुल {many[1]}",
+            )
+        if name == "price" and card and card.item and (unit := unit_of(card.item)):
+            return (
+                f"what is the most you will pay for one {unit.one}",
+                f"एक {unit.hindi} के ज़्यादा से ज़्यादा कितने रुपये देंगे",
+            )
+        return QUESTIONS[name]
+
     def _ask(self, missing: list[str], card: TaskCard) -> None:
         self._asked += 1
         self._price_asks += bool({"price", "job price"} & set(missing))
         self._lacking = missing
         self.state = "asking"
-        english = ", and ".join(QUESTIONS[name][0] for name in missing)
-        hindi = ", और ".join(QUESTIONS[name][1] for name in missing)
+        english = ", and ".join(self._question(name)[0] for name in missing)
+        hindi = ", और ".join(self._question(name)[1] for name in missing)
         last = self._last_limit(card) if {"price", "job price"} & set(missing) else None
         self._say(
             f"{'Sure,' if self._asked == 1 else 'And'} {english}?"
@@ -1292,7 +1443,9 @@ class Assistant:
             )
             self._searching.start()
         if self._again:
-            each = ("for the job", "पूरे काम के") if card.job == "repair" else ("each", "एक के")
+            each = ("for the job", "पूरे काम के")
+            if card.job != "repair":
+                each = tuple(one.strip() for one in per_one(card.item))
             wanted = card.item if card.job == "repair" else count_of(task.quantity, card.item)
             most = card.max_price_rupees
             self._say(
@@ -1563,7 +1716,7 @@ class Assistant:
         try:
             row = db.execute(
                 "SELECT contacts.name, price_paise, tasks.quantity, delivery_date, tasks.job,"
-                " conversation_id"
+                " tasks.item, tasks.user_language, conversation_id"
                 " FROM offers JOIN conversations ON conversations.id = offers.conversation_id"
                 " JOIN contacts ON contacts.id = conversations.contact_id"
                 " JOIN tasks ON tasks.id = conversations.task_id WHERE offers.id = ?",
@@ -1572,8 +1725,12 @@ class Assistant:
             terms = load_terms(db, row["conversation_id"])
         finally:
             db.close()
-        count = row["quantity"]
+        count, unit = row["quantity"], unit_of(row["item"])
+        hindi = row["user_language"] == "Hindi"
         return {
+            # "1 kg" and "10 kg", for a thing that is not sold by the piece.
+            "one": all_of(1, row["item"])[hindi] if unit else None,
+            "all": all_of(count, row["item"])[hindi] if unit else None,
             "supplier": row["name"],
             "price_paise": row["price_paise"],
             "quantity": count,
@@ -1586,7 +1743,7 @@ class Assistant:
     def _situation(self) -> str:
         """What is going on, for the model that chats. It never reaches the bargaining AI."""
         if not self.task:
-            lacking = ", and ".join(QUESTIONS[name][0] for name in self._lacking)
+            lacking = ", and ".join(self._question(name)[0] for name in self._lacking)
             return {
                 "asking": "They want a job done, and you still have to ask:"
                 f" {lacking or 'what do you need'}? After you have answered their question, remind"
@@ -1598,17 +1755,17 @@ class Assistant:
             task = db.execute("SELECT * FROM tasks WHERE id = ?", (self.task,)).fetchone()
         finally:
             db.close()
+        each = per_one(task["item"], task["job"] == "repair")[0].strip() or "for the whole job"
         most = (
             "They named no highest price"
             if task["max_price_paise"] == NO_LIMIT_PAISE
-            else f"For at most ₹{with_commas(task['max_price_paise'])}"
-            f" {'for the whole job' if task['job'] == 'repair' else 'each'}"
+            else f"For at most ₹{with_commas(task['max_price_paise'])} {each}"
         )
         lines = [f"The job: {task['quantity']} x {task['item']}, by {task['needed_by']}. {most}."]
         if usual := task["usual_price_paise"]:
             lines.append(
                 f"Your own rough guess of the usual price is ₹{with_commas(usual)}"
-                f" {'for the whole job' if task['job'] == 'repair' else 'each'}. Say that it is a"
+                f" {each}. Say that it is a"
                 " guess if you use it."
             )
         for step in self._steps():

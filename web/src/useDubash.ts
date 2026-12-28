@@ -5,6 +5,9 @@ import type { Labels } from "./labels";
 type Step = { who: string; state: string; price_paise: number | null };
 /** The offer that waits for a yes or no. */
 export type Deal = {
+  // "1 kg" and "10 kg", for a thing that is not sold by the piece.
+  one?: string | null;
+  all?: string | null;
   supplier: string;
   price_paise: number;
   quantity: number;

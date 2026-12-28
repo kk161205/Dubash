@@ -53,3 +53,14 @@ def language_of_request(words: str, guess: str) -> str:
             return name
     found = language_of(words)
     return "Marathi" if guess == "Marathi" and re.search(r"[\u0900-\u0963]{2}", words) else found
+
+
+# Small counts in words, before "dozen" or "kilo".
+A_FEW = {
+    "half": 0.5, "aadha": 0.5, "आधा": 0.5, "dedh": 1.5, "डेढ़": 1.5, "dhai": 2.5, "ढाई": 2.5,
+    "a": 1, "one": 1, "ek": 1, "एक": 1, "two": 2, "do": 2, "दो": 2, "three": 3, "teen": 3, "तीन": 3,
+    "four": 4, "char": 4, "chaar": 4, "चार": 4, "five": 5, "paanch": 5, "panch": 5, "पाँच": 5,
+    "पांच": 5, "six": 6, "chhe": 6, "che": 6, "छह": 6, "छः": 6, "seven": 7, "saat": 7, "सात": 7,
+    "eight": 8, "aath": 8, "आठ": 8, "nine": 9, "nau": 9, "नौ": 9, "ten": 10, "das": 10, "दस": 10,
+    "twelve": 12, "barah": 12, "बारह": 12, "twenty": 20, "bees": 20, "बीस": 20,
+}  # fmt: skip

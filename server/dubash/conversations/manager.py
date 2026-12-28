@@ -19,6 +19,7 @@ from ..desk.approvals import approve_offer, cancel_approvals, start_confirming
 from ..desk.follow_ups import due_follow_ups, keep_promise
 from ..desk.offers import ask_again_about, best_offers, confirmed_offers, is_real
 from ..desk.sense import Sense, judge, roughly
+from ..desk.units import unit_of
 from ..llm import SarvamLLM
 from ..memory import find_or_add_shop, remember
 from ..money import with_commas
@@ -708,8 +709,9 @@ class ConversationManager:
         finally:
             db.close()
         days_left = (date.fromisoformat(task["needed_by"]) - self._today()).days
+        unit = unit_of(task["item"])
         return fit_to_task(
-            card,
+            card.model_copy(update={"sold_by": unit.one if unit else ""}),
             self._find_usual_price(task["id"]),
             task["quantity"],
             days_left,

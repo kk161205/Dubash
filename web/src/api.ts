@@ -131,6 +131,8 @@ export type Task = {
   job: Job;
   item: string;
   quantity: number;
+  // "kg", for a thing that is not sold by the piece.
+  unit?: string | null;
   needed_by: string;
   must_have: string[];
   // A message for real shops, which the user sends. It never holds the highest price.

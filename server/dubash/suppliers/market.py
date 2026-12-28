@@ -17,6 +17,7 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, Field, ValidationError
 
+from ..desk.units import thing_of, unit_of
 from . import common
 
 logger = logging.getLogger(__name__)
@@ -155,7 +156,10 @@ def estimate(
 
 
 def guess(llm: Thinker, job: str, item: str, quantity: int, facts: list[str]) -> Usual:
-    words = f"{'Repair or service' if job == 'repair' else 'To buy'}: {item}"
+    unit = unit_of(item) if job != "repair" else None
+    words = f"{'Repair or service' if job == 'repair' else 'To buy'}: {thing_of(item)}"
+    if unit:
+        words += f"\nSold by the {unit.one}. ONE PIECE means one {unit.one} here, also in cheapest."
     if job != "repair" and quantity >= MANY:
         # Not the number itself, because the model took it for the size of a pack.
         words += "\nBought wholesale, many pieces."
@@ -176,7 +180,7 @@ def guess(llm: Thinker, job: str, item: str, quantity: int, facts: list[str]) ->
             logger.warning("The usual price was not readable: %s", answer)
             continue
         middle, sure = read.for_one
-        if job == "repair":
+        if job == "repair" or unit:
             middle, sure = (read.one_low + read.one_high) / 2, True
         cheapest = min(middle, read.cheapest or middle * CHEAPEST_SHARE)
         return Usual(_paise(middle), _paise(cheapest), sure)

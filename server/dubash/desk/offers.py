@@ -15,7 +15,7 @@ from ..numbers import with_digits
 from ..planner.days import day_named, day_relative, day_said, weekday_named
 from . import lines
 from .brief import NOBODY
-from .jobs import BUY, Job, count_of, job_of, together, true_reasons
+from .jobs import Job, count_of, job_of, together, true_reasons
 from .prices import numbers_said, with_rupees
 from .rules import (
     MAX_REPEATS,
@@ -37,6 +37,7 @@ from .terms import (
     only_what_was_said,
     questions,
 )
+from .units import per_one
 
 # In a voice conversation the agent often calls again while the supplier is still speaking.
 # Within this time it is the same request, not a new round of bargaining.
@@ -156,8 +157,9 @@ SENDS_IT = re.compile(
 )
 FOR_ALL = re.compile(
     r"\b(?:total|altogether|in all|kul)\b|(?<![\u0900-\u0963])कुल|टोटल|\bfor all\b"
-    r"|\b(?:sab|sabhi|poore|pure)(?: \d+)?(?: pieces?)? (?:ke|ka)\b"
-    r"|(?:पूरे|सब|सभी)(?: \d+)?(?: पीस)? (?:के|का)(?![\u0900-\u0963])",
+    r"|\b(?:sab|sabhi|poore|pure)(?: \d+)?"
+    r"(?: (?:pieces?|kgs?|kilo|lit(?:re|er)s?|met(?:re|er)s?|bags?|bori))? (?:ke|ka)\b"
+    r"|(?:पूरे|सब|सभी)(?: \d+)?(?: (?:पीस|किलो|लीटर|मीटर|बोरी))? (?:के|का)(?![\u0900-\u0963])",
     re.IGNORECASE,
 )
 FOR_ONE = re.compile(
@@ -350,10 +352,10 @@ def second_opening(db: sqlite3.Connection, conversation_id: str) -> dict[str, st
         )
     other = format_rupees(rival) if better else ""
     who = row["user_name"] if known else "My customer"
-    each = job.each if job is BUY else "for the whole job"
+    each = job.each if job.buys else "for the whole job"
     english = (
         "Hello, this is Dubash again, the AI assistant, and this call is recorded. You offered"
-        f" {price} rupees {each}{f' for {wanted}' if job is BUY else ''}. "
+        f" {price} rupees {each}{f' for {wanted}' if job.buys else ''}. "
         + (
             f"{who} is choosing now, and another shop offers {other} rupees. Can you do better?"
             if better
@@ -361,7 +363,8 @@ def second_opening(db: sqlite3.Connection, conversation_id: str) -> dict[str, st
         )
     )
     buyer = f"{row['user_name']} जी" if known else "मेरे ग्राहक"
-    what = f"{wanted} के लिए एक का {price} रुपये" if job is BUY else f"पूरे काम के {price} रुपये"
+    one = per_one(row["item"])[1].replace("के ", "का ")
+    what = f"{wanted} के लिए {one}{price} रुपये" if job.buys else f"पूरे काम के {price} रुपये"
     hindi = (
         "नमस्ते जी, मैं AI असिस्टेंट दुभाष फिर से बोल रही हूँ, और यह कॉल रिकॉर्ड हो रही है।"
         f" आपने {what} बताया था। {buyer} अभी चुन रहे हैं"
@@ -811,7 +814,7 @@ def _ask_lower(
     if counter is None:
         return (
             f"Answer in a few words what they just said. Then ask kindly what their very last price"
-            f" is for this {'order' if job is BUY else 'job'}{because}." + calm,
+            f" is for this {'order' if job.buys else 'job'}{because}." + calm,
             hindi + job.last_price_in_hindi,
             lines.last_price(reason, job),
         )
@@ -846,14 +849,14 @@ def _wording(
             name
             for name, value in (
                 (f"what {job.price_name} is", offer.price_paise),
-                (f"if they can supply all {limits.quantity} pieces", offer.quantity),
+                (f"if they can supply all {job.count(limits.quantity)[0]}", offer.quantity),
                 (job.ask_day, offer.delivery_date),
             )
             if value is None
         ]
         return f"Ask politely {' and '.join(missing)}." + STAY_OPEN
     if move is Move.ASK_DETAILS:
-        asks = list(questions(terms, limits.needs, job is BUY).values())
+        asks = list(questions(terms, limits.needs, job.buys).values())
         return (
             f"In one short question, ask {' and '.join(asks)}. When they answer, call record_offer"
             " with what they said." + STAY_OPEN
@@ -865,7 +868,9 @@ def _wording(
             " They must clearly say yes. When they answer, call record_offer again."
         )
     if move is Move.ASK_TERMS:
-        can_do = job.can_do.format(quantity=limits.quantity, day=spoken_date(limits.needed_by))
+        can_do = job.can_do.format(
+            quantity=job.count(limits.quantity)[0], day=spoken_date(limits.needed_by)
+        )
         return f"Ask politely if they {can_do}. Do not talk about the price now." + STAY_OPEN
     if move is Move.MENTION_RIVAL:
         return (
@@ -1021,7 +1026,7 @@ def _asked_now(
     ).fetchone()
     if last is None or last["move"] != Move.ASK_DETAILS:
         return set()
-    return set(questions(load_terms(db, conversation["id"]), needs, job is BUY))
+    return set(questions(load_terms(db, conversation["id"]), needs, job.buys))
 
 
 def _prices_named(db: sqlite3.Connection, conversation: sqlite3.Row) -> set[int | None]:
@@ -1131,7 +1136,7 @@ def record_offer(
         ).fetchone()
     if unclear := _unclear_price(db, conversation, heard, original_words, limits, job):
         return unclear
-    if job is not BUY:
+    if not job.buys:
         heard = replace(heard, quantity=limits.quantity)
     last = db.execute(
         "SELECT move FROM desk_moves WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1",
@@ -1164,7 +1169,7 @@ def record_offer(
         offer,
         all_in_paise=offer.price_paise and terms.all_in(offer.price_paise, limits.quantity),
         lacks_need=bool(terms.problems(limits.needs)),
-        open_questions=len(questions(terms, limits.needs, job is BUY)),
+        open_questions=len(questions(terms, limits.needs, job.buys)),
     )
     talk, same_round = _talk_so_far(db, conversation, offer)
     talk = replace(talk, wants_rival=wants_rival(original_words or ""))
@@ -1199,8 +1204,8 @@ def record_offer(
                 order, offer.price_paise, offer.quantity, offer.delivery_date, terms, job
             )
         elif move is Move.ASK_DETAILS:
-            hindi = _details_in_hindi(terms, limits, job is BUY)
-            english = _details_in_english(terms, limits, job is BUY)
+            hindi = _details_in_hindi(terms, limits, job.buys)
+            english = _details_in_english(terms, limits, job.buys)
         say = _wording(move, limits, offer, task["item"], terms, job, rival)
         return DeskReply(move, say, told, hindi, english)
 
