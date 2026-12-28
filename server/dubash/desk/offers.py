@@ -18,17 +18,17 @@ from ..planner.days import day_named, day_relative, day_said, weekday_named
 from . import lines
 from .brief import NOBODY
 from .conditions import conditions_said
-from .jobs import Job, count_of, job_of, together, true_reasons
+from .jobs import Job, Reason, count_of, job_of, together, true_reasons
 from .prices import advances, charges, numbers_said, with_rupees
 from .rules import (
     MAX_REPEATS,
+    REASONS_AT_FIRST,
     Limits,
     Move,
     Offer,
     Talk,
-    counter_price,
+    asks_for_last_price,
     has_bad_terms,
-    is_open_request,
     next_move,
 )
 from .terms import (
@@ -900,41 +900,30 @@ def _terms(offer: Offer) -> tuple[int | None, int | None, date | None]:
     return offer.price_paise, offer.quantity, offer.delivery_date
 
 
-def _ask_lower(
-    limits: Limits,
-    offer: Offer,
-    asked_at: tuple[int, ...],
-    job: Job,
-    can_offer: list[str],
-    impatient: bool = False,
-) -> tuple[str, str, str]:
-    """Each request has a new reason, and only a true one. Then the whole Hindi and English line."""
+def _reasons(
+    limits: Limits, job: Job, can_offer: list[str], pushes: tuple[str, ...]
+) -> Reason | None:
+    """Only true ones, and each is said once: the two strongest at first, the rest at the end."""
     reasons = true_reasons(job, limits.quantity, can_offer)
-    counter = None if impatient else counter_price(offer.price_paise, asked_at)
-    left = reasons[len(asked_at) :]
-    # This is the last question about the price, so everything that is still unsaid comes now.
-    reason = together(left[:2]) if counter is None and left else left[0] if left else None
+    left = reasons[REASONS_AT_FIRST:] if pushes else reasons[:REASONS_AT_FIRST]
+    return together(left) if left else None
+
+
+def _ask_lower(last: bool, reason: Reason | None, job: Job) -> tuple[str, str, str]:
+    """What to do, and then the whole Hindi and English line."""
     because = f", {reason.english}" if reason else ""
-    hindi = f"{reason.hindi} " if reason else "जी, "
     calm = " Do not thank them for the price, repeat it back or accept it."
-    if counter is None:
+    if last:
         return (
             f"Answer in a few words what they just said. Then ask kindly what their very last price"
             f" is for this {'order' if job.buys else 'job'}{because}." + calm,
-            hindi + job.last_price_in_hindi,
+            (f"{reason.hindi} " if reason else "जी, ") + job.last_price_in_hindi,
             lines.last_price(reason, job),
         )
-    if is_open_request(asked_at):
-        return (
-            f"Bargain. Ask what better price they could do{because}. Name no price yourself, and"
-            " do not say that their price is high." + calm,
-            *reversed(lines.open_request(reason)),
-        )
-    price = f"{format_rupees(counter)} rupees {job.each}"
     return (
-        "Keep bargaining. Answer in a few words what they just said, then ask if"
-        f" {price} is possible{because}. Do not say that their price is high." + calm,
-        *reversed(lines.lower(counter, reason, len(asked_at), job, limits.quantity)),
+        f"Bargain. Ask what better price they could do{because}. Name no price yourself, and"
+        " do not say that their price is high." + calm,
+        *reversed(lines.open_request(reason)),
     )
 
 
@@ -961,6 +950,7 @@ def _wording(
     job: Job,
     rival: int | None,
     rival_terms: str = "",
+    because: str = "",
 ) -> str:
     """What the agent is told. It must never hint at the user's limit."""
     if move is Move.ASK_MISSING:
@@ -994,7 +984,7 @@ def _wording(
     if move is Move.MENTION_RIVAL:
         return (
             f"There is another offer at {format_rupees(rival)} rupees {job.each}{rival_terms}."
-            " Ask kindly if they can do better. Do not say who made it, and do not thank"
+            f" Ask kindly if they can do better{because}. Do not say who made it, and do not thank"
             " them for the price."
         )
     if move is Move.HOLD:
@@ -1076,7 +1066,6 @@ def _talk_so_far(
         " ORDER BY desk_moves.rowid",
         (conversation["id"],),
     ).fetchall()
-    lower = [ask["price_paise"] for ask in asks if ask["move"] == Move.ASK_LOWER]
     same_round = (
         conversation["session_type"] == "voice"
         and bool(asks)
@@ -1092,10 +1081,8 @@ def _talk_so_far(
             "SELECT COUNT(*) FROM desk_moves WHERE conversation_id = ? AND move = 'ASK_DETAILS'",
             (conversation["id"],),
         ).fetchone()[0],
-        price_asks=conversation["price_asks"],
         lowest_rival_told=conversation["lowest_rival_told"],
-        asks_at_this_price=sum(ask["price_paise"] == offer.price_paise for ask in asks),
-        asked_at=tuple(lower),
+        pushes=tuple(ask["move"] for ask in asks),
         impatient=conversation["impatient_after"] is not None,
         asks_since_impatient=conversation["price_asks"] - (conversation["impatient_after"] or 0),
     )
@@ -1150,20 +1137,7 @@ def _asked_now(
 
 def _prices_named(db: sqlite3.Connection, conversation: sqlite3.Row) -> set[int | None]:
     """What Dubash itself named, so that "yes" can mean it. The model once divided 6,300 by six."""
-    asked_at = tuple(
-        row["price_paise"]
-        for row in db.execute(
-            "SELECT offers.price_paise FROM desk_moves"
-            " JOIN offers ON offers.id = desk_moves.offer_id"
-            " WHERE desk_moves.conversation_id = ? AND desk_moves.move = 'ASK_LOWER'"
-            " ORDER BY desk_moves.rowid",
-            (conversation["id"],),
-        )
-    )
-    named = {conversation["lowest_rival_told"], conversation["unclear_price_paise"]}
-    if asked_at and not is_open_request(asked_at[:-1]):
-        named.add(counter_price(asked_at[-1], asked_at[:-1]))
-    return named
+    return {conversation["lowest_rival_told"], conversation["unclear_price_paise"]}
 
 
 def _from_nowhere(
@@ -1316,18 +1290,18 @@ def record_offer(
     rival = found and found[0]
     rival_terms = lines.rival_terms(found[1], terms) if found else ("", "")
 
-    def reply(move: Move, asked_at: tuple[int, ...] = talk.asked_at) -> DeskReply:
+    def reply(move: Move, pushes: tuple[str, ...] = talk.pushes) -> DeskReply:
         told = rival if move is Move.MENTION_RIVAL else None
+        reason = _reasons(limits, job, json.loads(task["can_offer"]), pushes)
         if move is Move.ASK_LOWER:
-            can_offer = json.loads(task["can_offer"])
-            say, hindi, english = _ask_lower(
-                limits, offer, asked_at, job, can_offer, talk.impatient
-            )
+            last = asks_for_last_price(pushes, talk.impatient)
+            say, hindi, english = _ask_lower(last, reason, job)
             return DeskReply(move, say, None, hindi, english)
         hindi = english = None
         if move is Move.MENTION_RIVAL:
-            hindi = job.rival_in_hindi.format(price=format_rupees(rival), terms=rival_terms[1])
-            english = lines.rival(rival, job, limits.quantity, rival_terms[0])
+            english, hindi = lines.rival(
+                rival, job, limits.quantity, rival_terms, None if pushes else reason
+            )
         elif move is Move.ASK_MISSING:
             count = limits.quantity if offer.quantity is None else None
             english, hindi = lines.missing(
@@ -1349,14 +1323,17 @@ def record_offer(
         elif move is Move.ASK_DETAILS:
             hindi = _details_in_hindi(terms, limits, job.buys)
             english = _details_in_english(terms, limits, job.buys)
-        say = _wording(move, limits, offer, task["item"], terms, job, rival, rival_terms[0])
+        because = f", {reason.english}" if reason and not pushes else ""
+        say = _wording(
+            move, limits, offer, task["item"], terms, job, rival, rival_terms[0], because
+        )
         return DeskReply(move, say, told, hindi, english)
 
     if same_round:
-        return reply(Move.ASK_LOWER, talk.asked_at[:-1])
+        return reply(Move.ASK_LOWER, talk.pushes[:-1])
     if rival is not None and _just_told_rival(db, conversation, offer):
         # The agent saved the same sentence twice, and has not said the other offer yet.
-        return reply(Move.MENTION_RIVAL)
+        return reply(Move.MENTION_RIVAL, talk.pushes[:-1])
     if offer.open_questions and _just_did(db, conversation, Move.ASK_DETAILS):
         return reply(Move.ASK_DETAILS)
     move = next_move(limits, talk, offer, rival)

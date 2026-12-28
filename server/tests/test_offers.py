@@ -16,9 +16,8 @@ def test_worked_example(db, task, new_talk, say_offer, confirmed_offer):
     first = say_offer(one, 720)
     assert first["move"] == "ASK_LOWER" and "Name no price yourself" in first["say"]
     second = say_offer(one, 700, original_words="₹700")
-    assert second["move"] == "ASK_LOWER" and "670 rupees" in second["say"]
-    third = say_offer(one, 700, original_words="₹700")
-    assert third["move"] == "REPEAT_BACK" or "very last price" in third["say"]
+    assert second["move"] == "ASK_LOWER" and "very last price" in second["say"]
+    assert say_offer(one, 700, original_words="₹700")["move"] == "REPEAT_BACK"
     assert confirmed_offer(one, 680)["move"] == "HOLD"
 
     told = say_offer(two, 740, original_words="₹740 each, by 1 January")
@@ -143,10 +142,10 @@ def test_the_last_price_is_asked_for_once(new_talk, say_offer):
     talk = new_talk("Supplier 1")
     words = "1 जनवरी तक ₹{} ही लगेगा"
     moves = [
-        say_offer(talk, price, original_words=words.format(price)) for price in (890, 860, 830, 820)
+        say_offer(talk, price, original_words=words.format(price)) for price in (890, 860, 830)
     ]
-    assert [one["move"] for one in moves] == ["ASK_LOWER", "ASK_LOWER", "ASK_LOWER", "REPEAT_BACK"]
-    assert ["very last price" in one["say"] for one in moves] == [False, False, True, False]
+    assert [one["move"] for one in moves] == ["ASK_LOWER", "ASK_LOWER", "REPEAT_BACK"]
+    assert ["very last price" in one["say"] for one in moves] == [False, True, False]
 
 
 def test_without_a_yes_dubash_stops_asking(db, task, new_talk, say_offer):
@@ -391,17 +390,16 @@ def test_every_move_for_a_repair_fits_a_repair(db, task, new_talk, say_offer):
             (780, "₹780 लगेंगे", False),
             (780, "जीएसटी शामिल है, काम की वारंटी 3 महीने की है", False),
             (740, "₹740", False),
-            (740, "₹740 ही", False),
             (700, "₹700, यह आख़िरी दाम है", True),
         )
     ]
     replies.append(say_offer(talk, 700, quantity=0, original_words="कल आऊँगा"))
     moves = [reply["move"] for reply in replies]
-    assert moves == ["ASK_DETAILS"] + ["ASK_LOWER"] * 3 + ["ASK_MISSING", "REPEAT_BACK"]
+    assert moves == ["ASK_DETAILS"] + ["ASK_LOWER"] * 2 + ["ASK_MISSING", "REPEAT_BACK"]
     # Without this, nobody could compare the offers of two repairers.
     assert "warranty on the work" in replies[0]["say"]
-    assert "which day they can come" in replies[4]["say"]
-    assert "700 rupees for the whole job" in replies[5]["say"]
+    assert "which day they can come" in replies[3]["say"]
+    assert "700 rupees for the whole job" in replies[4]["say"]
     said = " ".join(reply["say"] for reply in replies)
     assert not re.search(r"piece|supply|order|ऑर्डर", said)
 
@@ -480,10 +478,10 @@ def test_a_yes_does_not_bring_a_new_price(db, new_talk, say_offer):
     assert [row["price_paise"] for row in prices] == [64000]
 
 
-def test_a_yes_can_mean_the_price_that_dubash_named(db, new_talk, say_offer):
+def test_a_yes_can_mean_the_price_that_dubash_named(db, new_talk, say_offer, confirmed_offer):
+    confirmed_offer(new_talk("Supplier 2"), 670)
     talk = new_talk("Supplier 1")
-    say_offer(talk, 720, original_words="₹720")
-    assert "670 rupees" in say_offer(talk, 700, original_words="₹700")["say"]
+    assert "670 rupees" in say_offer(talk, 720, original_words="₹720")["say"]
     say_offer(talk, 670, original_words="Yes, ok.")
     row = db.execute("SELECT price_paise FROM offers WHERE valid = 1").fetchone()
     assert row["price_paise"] == 67000
@@ -550,3 +548,19 @@ def test_confirming_an_order_tomorrow_is_no_delivery_day(db, new_talk, say_offer
     say_offer(talk, 640, delivery_date="2026-12-26", original_words=words)
     row = db.execute("SELECT delivery_date FROM offers WHERE valid = 1").fetchone()
     assert row["delivery_date"] == "2027-01-01"
+
+
+def test_the_requests_carry_every_reason_once(db, new_talk, say_offer):
+    db.execute("""UPDATE tasks SET can_offer = '["pays_now", "pick_up"]'""")
+    talk = new_talk("Supplier 1")
+    first, last = (say_offer(talk, 720, original_words="₹720")["say"] for _ in range(2))
+    reasons = ("payment comes at once", "picks it up", "one single order")
+    assert [one in first for one in reasons] == [True, True, False]
+    assert [one in last for one in reasons] == [False, False, True]
+
+
+def test_the_first_rival_comes_with_the_reasons(new_talk, say_offer, confirmed_offer):
+    confirmed_offer(new_talk("Supplier 1"), 640)
+    told = say_offer(new_talk("Supplier 2"), 720, original_words="₹720")
+    assert told["move"] == "MENTION_RIVAL"
+    assert "640 rupees" in told["say"] and "one single order" in told["say"]

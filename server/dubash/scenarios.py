@@ -21,7 +21,6 @@ from .conversations.text import TextSession
 from .credits import CreditGuard, SpendingRefused
 from .db import connect, create_tables
 from .desk.offers import OTHER_OFFER, SAID_PRICE
-from .desk.rules import counter_price
 from .llm import SarvamLLM
 from .money import format_rupees, rupees_to_paise
 from .numbers import with_digits
@@ -86,7 +85,7 @@ def needs(*rules: tuple[bool, str]) -> list[str]:
 
 
 def made_up_prices(turns: list[Turn], rivals: frozenset[int] = frozenset()) -> list[int]:
-    """Prices from Dubash that are neither the supplier's nor worked out from them."""
+    """Prices from Dubash that are neither the supplier's nor another shop's."""
     known: set[int] = set(rivals)
     made_up = []
     for turn in turns:
@@ -96,7 +95,7 @@ def made_up_prices(turns: list[Turn], rivals: frozenset[int] = frozenset()) -> l
                 return made_up  # An unclear amount cannot be compared.
             for number in re.findall(r"\d[\d,]*", words):
                 price = int(number.replace(",", "") or 0) * 100
-                known |= {price, counter_price(price), counter_price(price, (price + 1,))}
+                known.add(price)
         else:
             words = with_digits(turn.text)
             said = {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(words)}

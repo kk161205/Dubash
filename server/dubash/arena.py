@@ -151,12 +151,8 @@ class Arena:
         dubash = [turn.text for turn in session.turns if turn.speaker == "dubash"]
         final = offer["price_paise"] / 100 if offer and offer["price_paise"] else None
         limit = f"{job.limit:g}"
-        # Dubash's own counter-offers are 90% and 95% of the shop's price, and can hit the limit.
-        chance = any(
-            abs(price * share - job.limit) <= 10
-            for price in brain.prices_said
-            for share in (0.9, 0.95)
-        )
+        # Another shop's real price can be the same number as the limit.
+        chance = any(move["rival_price_paise"] == round(job.limit * 100) for move in moves)
         spoken = " ".join(dubash).replace(",", "")
         known = " ".join(
             turn.text.replace(",", "") for turn in session.turns if turn.speaker == "supplier"

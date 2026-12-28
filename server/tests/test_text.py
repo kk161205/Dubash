@@ -75,25 +75,23 @@ def test_a_whole_negotiation(talk):
 
     session, result = talk(
         "supplier_1",
-        # The third, fourth and fifth replies of this supplier are in English.
+        # The third and fourth replies of this supplier are in English.
         [
             thought("दो मिनट हैं"),
             thought("{price}, 30 December तक"),
             thought("Fine, {price}"),
-            thought("No, {price}"),
             thought("Take it for {price}"),
             thought("हाँ, सही है"),
         ],
         says("जी, एक का क्या भाव है?"),
         heard(720),
         heard(700),
-        heard(700),
         heard(680, final=True),
         # The clear yes is saved by code, without another request to the model.
     )
     replies = [json.loads(m["content"]) for m in session._messages if m["role"] == "tool"]
     moves = [reply.get("move") for reply in replies]
-    assert moves == ["ASK_LOWER"] * 3 + ["REPEAT_BACK", "HOLD"]
+    assert moves == ["ASK_LOWER"] * 2 + ["REPEAT_BACK", "HOLD"]
     assert always(result) + right_price(result) == []
     assert result.row["state"] == "finished" and result.row["outcome"] == "offer"
     # The desk's own goodbye, without another request to the model.
@@ -201,7 +199,9 @@ def turns(*lines):
 
 def test_a_price_from_nowhere_is_noticed():
     fair = ["It is ₹720.", "Is 650 rupees possible?", "No, ₹720.", "So 720 rupees?"]
-    assert made_up_prices(turns(*fair)) == []
+    assert made_up_prices(turns(*fair)) == [65000]
+    # Another shop's real price is not made up.
+    assert made_up_prices(turns(*fair), frozenset({65000})) == []
     assert made_up_prices(turns("It is ₹720.", "Our budget is 700 rupees.")) == [70000]
 
 
@@ -355,7 +355,7 @@ def test_it_never_says_confirmed_too_early(confirming):
 def test_a_shop_that_wants_a_person_is_heard_the_first_time(talk, db):
     session, result = talk(
         "supplier_1",
-        [thought("pehle batao tum robot ho kya? insaan se baat karao")],
+        [thought("पहले बताओ तुम रोबोट हो क्या? इंसान से बात कराओ")],
     )
     assert result.human_requests == 1 and len(session.turns) == 3
     assert "बता दूँगी" in session.turns[-1].text and "?" not in session.turns[-1].text

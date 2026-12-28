@@ -10,13 +10,8 @@ from enum import StrEnum
 
 from .terms import Needs
 
-# Once without a price, once with one, then once for the last price. Twice for that would be rude.
-MAX_PRICE_ASKS = 3
-# After two requests at the same price, the supplier has made up its mind.
-MAX_ASKS_AT_ONE_PRICE = 2
-# The first request is open and leaves the number to them: a named price is often all that they
-# give, or an insult. If they come down a little, the second one names a share of their new price.
-COUNTER_SHARES = (90, 95)
+# So many reasons go with the first request, and the others with the last one.
+REASONS_AT_FIRST = 2
 MAX_TERMS_ASKS = 1
 # GST, delivery and the needs: once after the first price, and once more for what is left.
 MAX_DETAIL_ASKS = 2
@@ -70,12 +65,9 @@ class Talk:
     """What Dubash has already asked in this conversation."""
 
     terms_asks: int = 0
-    price_asks: int = 0
     lowest_rival_told: int | None = None
-    # How often Dubash has asked for less than the price that is offered now.
-    asks_at_this_price: int = 0
-    # The supplier's price each time that Dubash asked for less, oldest first.
-    asked_at: tuple[int, ...] = ()
+    # Each ASK_LOWER and MENTION_RIVAL so far, oldest first.
+    pushes: tuple[str, ...] = ()
     # How often Dubash has asked about GST, delivery and the needs.
     detail_asks: int = 0
     # They are in a hurry or annoyed, and how often Dubash asked for less since it heard that.
@@ -85,45 +77,19 @@ class Talk:
     wants_rival: bool = False
 
 
-def counter_price(price_paise: int, asked_at: tuple[int, ...] = ()) -> int | None:
-    """The price Dubash names next, or None to ask for the last price instead.
-
-    It comes only from the supplier's own price. It must never depend on the user's
-    limit, because the supplier hears it.
-    """
-    asks = len(asked_at)
-    if asks >= len(COUNTER_SHARES):
-        return None
-    if asks:
-        named = counter_price(asked_at[-1], asked_at[:-1])
-        if named is None or price_paise <= named:
-            # They agreed to the price that Dubash named, so naming a lower one would be unfair.
-            # Their own last price may still be lower.
-            return None
-        if price_paise >= asked_at[-1]:
-            # They refused. One more named price wins little and makes more of them hang up.
-            return None
-    step = 1000 if price_paise >= 20000 else 100
-    counter = (price_paise * COUNTER_SHARES[asks] + step * 50) // (step * 100) * step
-    # Never name a price as high as one that they already gave in this talk.
-    return counter if 0 < counter < min(price_paise, *asked_at, price_paise) else None
+def asks_for_last_price(pushes: tuple[str, ...], impatient: bool) -> bool:
+    """The first push is open and leaves the number to them, because a named price is often all
+    that they give, or an insult. The next question is already the one for their last price."""
+    return bool(pushes) or impatient
 
 
-def is_open_request(asked_at: tuple[int, ...]) -> bool:
-    """The first request names no price."""
-    return not asked_at
+def last_price_was_asked(talk: Talk) -> bool:
+    return Move.ASK_LOWER in talk.pushes[1:] or (talk.impatient and talk.asks_since_impatient > 0)
 
 
 def still_bargaining(talk: Talk, offer: Offer) -> bool:
-    if offer.final or offer.confirmed:
-        return False
-    if talk.asked_at and counter_price(talk.asked_at[-1], talk.asked_at[:-1]) is None:
-        # They were already asked for their last price.
-        return False
-    if talk.impatient:
-        # One kind question for the last price. More would make them hang up.
-        return not talk.asks_since_impatient
-    return talk.price_asks < MAX_PRICE_ASKS and talk.asks_at_this_price < MAX_ASKS_AT_ONE_PRICE
+    """Few requests win as much as many, and far fewer suppliers hang up."""
+    return not (offer.final or offer.confirmed or last_price_was_asked(talk))
 
 
 def has_bad_terms(limits: Limits, offer: Offer) -> bool:
@@ -150,9 +116,17 @@ def next_move(limits: Limits, talk: Talk, offer: Offer, rival_paise: int | None)
         rival_paise is not None
         and rival_paise < offer.price_paise
         and (talk.lowest_rival_told is None or rival_paise < talk.lowest_rival_told)
-        # After "that is my last price" a rival wins nothing, and more of them hang up.
-        # Unless they ask for it themselves.
-        and (talk.wants_rival or not (talk.impatient or offer.final))
+        # One rival is told, and none after "that is my last price". More wins nothing, and more
+        # of them hang up. Unless they ask for it themselves.
+        and (
+            talk.wants_rival
+            or not (
+                talk.impatient
+                or offer.final
+                or talk.lowest_rival_told is not None
+                or last_price_was_asked(talk)
+            )
+        )
     ):
         return Move.MENTION_RIVAL
     if still_bargaining(talk, offer):

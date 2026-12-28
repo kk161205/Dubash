@@ -19,23 +19,11 @@ HINDI_MONTHS = dict(
     )
 )
 
-# How the price is asked for. The numbers of earlier requests choose one, so it does not repeat.
-LOWER_ENGLISH = (
-    "could you do {price} rupees{each}?",
-    "would {price} rupees{each} be possible?",
-    "can we make it {price} rupees{each}?",
-)
-LOWER_HINDI = (
-    "{price} रुपये में हो पाएगा?",
-    "{price} रुपये तक आ पाएँगे?",
-    "क्या {price} रुपये लग सकते हैं?",
-)
 # The first request names no price, so that they can come down further than Dubash would have asked.
 OPEN_ENGLISH = "what better price could you do?"
 OPEN_HINDI = "कुछ कम करके क्या भाव दे पाएँगे?"
-RIVAL_ENGLISH = (
-    "I do have another offer at {price} rupees{each}{terms}. Could you do better than that?"
-)
+RIVAL_ENGLISH = "I do have another offer at {price} rupees{each}{terms}. "
+BETTER_ENGLISH = "could you do better than that?"
 
 
 def day_in_hindi(day: date) -> str:
@@ -51,18 +39,6 @@ def _each(job: Job, count: int) -> str:
     if job.unit:
         return f" for each {job.unit.one}"
     return " for the whole job" if not job.buys else " each" if count > 1 else ""
-
-
-def lower(
-    price: int, reason: Reason | None, asked: int, job: Job, count: int = 2
-) -> tuple[str, str]:
-    amount, each = format_rupees(price), _each(job, count)
-    english = LOWER_ENGLISH[asked % 3].format(price=amount, each=each)
-    hindi = LOWER_HINDI[asked % 3].format(price=amount)
-    return (
-        _starts(f"{reason.english}, {english}" if reason else english),
-        f"{reason.hindi} {hindi}" if reason else f"जी, {hindi}",
-    )
 
 
 def open_request(reason: Reason | None) -> tuple[str, str]:
@@ -94,8 +70,21 @@ def last_price(reason: Reason | None, job: Job) -> str:
     return _starts(f"{reason.english}, {english}" if reason else english)
 
 
-def rival(price: int, job: Job, count: int = 2, terms: str = "") -> str:
-    return RIVAL_ENGLISH.format(price=format_rupees(price), each=_each(job, count), terms=terms)
+def rival(
+    price: int,
+    job: Job,
+    count: int = 2,
+    terms: tuple[str, str] = ("", ""),
+    reason: Reason | None = None,
+) -> tuple[str, str]:
+    amount = format_rupees(price)
+    english = RIVAL_ENGLISH.format(price=amount, each=_each(job, count), terms=terms[0])
+    hindi = job.rival_in_hindi.format(price=amount, terms=terms[1])
+    because = f"{reason.hindi.removeprefix('जी, ')} " if reason else ""
+    return (
+        english + _starts(f"{reason.english}, {BETTER_ENGLISH}" if reason else BETTER_ENGLISH),
+        f"{hindi} {because}क्या आप इससे बेहतर कर पाएँगे?",
+    )
 
 
 def missing(
