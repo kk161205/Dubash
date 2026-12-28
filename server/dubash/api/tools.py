@@ -139,6 +139,14 @@ def read_yes(value: Any) -> bool:
     return value is True or str(value).strip().lower() == "true"
 
 
+# "A well-known company" is no brand that anyone could check.
+NO_NAME = re.compile(
+    r"(?:(?:a|an|the|any|some|very|good|best|well|known|famous|reputed|big|branded|brand|company|acch?[ai]"
+    r"|achh?[ai]|badi|अच्छी|अच्छा|बड़ी|जानी|मानी|मशहूर|नामी|ब्रांडेड|ब्रांड|कंपनी)[\s-]*)+",
+    re.IGNORECASE,
+)
+
+
 def read_terms(body: RecordOffer) -> Terms:
     """What the agent heard about the terms. The desk checks it against the supplier's words."""
 
@@ -164,7 +172,7 @@ def read_terms(body: RecordOffer) -> Terms:
         delivery_paise=rupees_to_paise(number(body.delivery_rupees, 10_000_000)),
         delivery_percent=number(body.delivery_percent, 100),
         warranty_months=int(months) if months.isascii() and months.isdigit() else None,
-        brand=brand or None,
+        brand=None if NO_NAME.fullmatch(brand) else brand or None,
     )
 
 

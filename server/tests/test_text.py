@@ -1,6 +1,7 @@
 """The text conversation and its checks, with a scripted model."""
 
 import json
+from dataclasses import fields
 from datetime import date
 from types import SimpleNamespace
 
@@ -11,7 +12,7 @@ from dubash.api import tools
 from dubash.conversations.guards import calls_it_fine, safe_reaction
 from dubash.conversations.store import Turn, language_of
 from dubash.conversations.text import TextSession, agent_prompt, agent_tools
-from dubash.desk.brief import build_brief
+from dubash.desk.brief import NOBODY, ConfirmBrief, build_brief
 from dubash.desk.rules import Move
 from dubash.scenarios import (
     AGREES,
@@ -292,3 +293,13 @@ def test_ready_words_answer_what_was_asked():
     assert tools.ready_words(reply, words, "Asha", True, None) is None
     said = tools.ready_words(reply, words, "Asha", True, "जी, इसी हफ़्ते चाहिए")
     assert said == "जी, इसी हफ़्ते चाहिए। 650 रुपये में हो पाएगा?"
+
+
+def test_a_user_without_a_name_is_my_customer():
+    brief = ConfirmBrief(
+        **{one.name: "x" for one in fields(ConfirmBrief) if one.name != "user_name"},
+        user_name=NOBODY,
+    )
+    prompt = agent_prompt(brief)
+    assert "your customer has approved their offer" in prompt and NOBODY not in prompt
+    assert '"my customer" in English' in prompt

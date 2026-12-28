@@ -76,7 +76,12 @@ class Talker(Protocol):
 
 def agent_prompt(brief: AgentBrief | ConfirmBrief) -> str:
     name = "confirm_prompt.md" if isinstance(brief, ConfirmBrief) else "system_prompt.md"
-    return _fill((AGENT / name).read_text(encoding="utf-8"), brief)
+    prompt = _fill((AGENT / name).read_text(encoding="utf-8"), brief)
+    if isinstance(brief, ConfirmBrief) and NOBODY in prompt:
+        # It once said "अपने ग्राहक has approved your offer" in English.
+        prompt = prompt.replace(NOBODY, "your customer")
+        prompt += '\nSpeak of them as "my customer" in English and "मेरे ग्राहक" in Hindi.\n'
+    return prompt
 
 
 def agent_greeting(brief: AgentBrief | ConfirmBrief) -> str:

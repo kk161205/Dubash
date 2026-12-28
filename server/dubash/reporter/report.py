@@ -61,8 +61,46 @@ def _why(best: dict[str, Any], others: list[dict[str, Any]], names: dict[str, st
     }
 
 
-# Up to this much more is worth a word, if the best price has a drawback.
-CLOSE = 1.10
+# Up to this much more is worth a word, if the dearer offer comes with something better.
+CLOSE = 1.15
+
+
+def months_in_words(months: int) -> tuple[str, str]:
+    return f"{months} month{'s' * (months != 1)} of warranty", f"{months} महीने की वारंटी"
+
+
+def _gains(one: dict[str, Any], best: dict[str, Any], names: dict[str, str]) -> list[Any]:
+    """What a dearer offer has that the best one lacks, in English and Hindi.
+
+    A tester saw ₹225 called the best, while ₹245 came with a warranty that nobody mentioned."""
+    more, less, name = one["terms"], best["terms"], names[best["contact_id"]]
+    found = []
+    if (months := more.warranty_months or 0) > (less.warranty_months or 0):
+        english, hindi = months_in_words(months)
+        has = less.warranty_months
+        found.append(
+            (
+                f"gives {english}",
+                f"{hindi} देते हैं",
+                f"{name} {'gives' if has is not None else 'did not mention'}"
+                f" {f'only {has}' if has else 'none' if has == 0 else 'one'}",
+                f"{name} सिर्फ़ {has} महीने की देते हैं"
+                if has
+                else f"{name} वारंटी नहीं देते"
+                if has == 0
+                else f"{name} ने वारंटी के बारे में कुछ नहीं बताया",
+            )
+        )
+    if more.bill and not less.bill:
+        found.append(
+            (
+                "gives a GST bill",
+                "जीएसटी बिल देते हैं",
+                f"{name} {'gives none' if less.bill is False else 'did not promise one'}",
+                f"{name} {'बिल नहीं देते' if less.bill is False else 'ने बिल का वादा नहीं किया'}",
+            )
+        )
+    return found
 
 
 def why_not_cheaper(best: Terms, name: str, cheaper: Terms, other: str) -> tuple[str, str]:
@@ -78,7 +116,7 @@ def why_not_cheaper(best: Terms, name: str, cheaper: Terms, other: str) -> tuple
     if (months := best.warranty_months or 0) > ((less := cheaper.warranty_months) or 0):
         silent = less is None
         return (
-            f"{name} gives {months} months of warranty and {other} "
+            f"{name} gives {months_in_words(months)[0]} and {other} "
             + (f"only {less}" if less else "did not mention one" if silent else "gives none"),
             f"{name} {months} महीने की वारंटी देते हैं और {other} "
             + (f"सिर्फ़ {less}" if less else "ने बताई नहीं" if silent else "वारंटी नहीं देते"),
@@ -108,15 +146,51 @@ def _instead(good: list[dict[str, Any]], names: dict[str, str]) -> dict[str, Any
     """The next offer that costs a little more and has fewer drawbacks than the best one."""
     best = good[0]
     for one in good[1:]:
-        fewer = len(one["terms"].drawbacks()) < len(best["terms"].drawbacks())
-        if fewer and one["all_in_paise"] <= best["all_in_paise"] * CLOSE:
+        lacks, has = one["terms"].drawbacks(), best["terms"].drawbacks()
+        gains = [] if set(lacks) - set(has) else _gains(one, best, names)
+        better = len(lacks) < len(has) or gains
+        if better and one["all_in_paise"] <= best["all_in_paise"] * CLOSE:
             return {
                 "name": names[one["contact_id"]],
                 "in the end": f"₹{with_commas(one['all_in_paise'])}",
                 "more": one["all_in_paise"] - best["all_in_paise"],
                 "terms": one["terms"],
+                "gains": gains,
             }
     return None
+
+
+def _trade_off(facts: dict[str, Any], hindi: bool) -> str:
+    """ "City Traders costs ₹20 more and gives a warranty." The user chooses, not the code."""
+    best, other = facts["best offer"], facts.get("instead")
+    if not best or not other or best["terms"].drawbacks() or not other.get("gains"):
+        return ""
+    each = per_one(facts.get("item", ""), facts.get("job") == "repair")
+    name, more = other["name"], f"₹{with_commas(other['more'])}"
+    gains = other["gains"]
+    if hindi:
+        price = f"{each[1]}{other['in the end']} माँगते हैं"
+        price += f", यानी {more} ज़्यादा" if other["more"] > 0 else ""
+        return (
+            f"{name} {price}, पर {' और '.join(one[1] for one in gains)}।"
+            f" {' और '.join(one[3] for one in gains)}।"
+        )
+    price = f"{other['in the end']}{each[0]}"
+    price += f", {more} more," if other["more"] > 0 else ""
+    return (
+        f"{name} asks {price} but {' and '.join(one[0] for one in gains)}."
+        f" {' and '.join(one[2] for one in gains)}."
+    )
+
+
+def _choice(facts: dict[str, Any], hindi: bool) -> str:
+    """How to take the other offer. A plain yes is always for the best one."""
+    other = facts.get("instead")
+    if not facts["best offer"] or not other:
+        return ""
+    if hindi:
+        return f"अगर आपको {other['name']} वाला ऑफ़र चाहिए, तो उनका नाम बोलिए।"
+    return f"If you prefer {other['name']}, just say the name."
 
 
 def listed(parts: list[str], last: str) -> str:
@@ -142,14 +216,15 @@ def _drawbacks(facts: dict[str, Any], hindi: bool) -> str:
     if hindi:
         gap = f"सिर्फ़ {more} ज़्यादा, " if other["more"] > 0 else ""
         cost = f", {cost}" if cost else ""
-        return f"{said} {other['name']} {gap}{other['in the end']} में देते हैं{cost}।"
+        also = "".join(f" और {one[1]}" for one in other.get("gains", []))
+        return f"{said} {other['name']} {gap}{other['in the end']} में देते हैं{cost}{also}।"
     gap = f", only {more} more{each}" if other["more"] > 0 else ""
     price = f"{other['in the end']}{each}{f' {cost}' if cost else ''}"
     terms: Terms = other["terms"]
     good = {
         "no_bill": terms.bill and "gives a GST bill",
         "no_warranty": terms.warranty_months
-        and f"gives {terms.warranty_months} months of warranty",
+        and f"gives {months_in_words(terms.warranty_months)[0]}",
         "no_delivery": terms.delivery and "delivers",
         "local_brand": terms.brand and f"has the brand {terms.brand}",
     }
@@ -252,6 +327,7 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
         facts["passed over"] = _why(best, list(confirmed.values()), names)
         facts["instead"] = _instead(good, names)
         facts["cheaper"] = _cheaper(good, names)
+        facts["dearer but better"] = any(_gains(one, best, names) for one in good[1:])
         same = [
             names[row["contact_id"]]
             for row in good[1:]
@@ -367,6 +443,8 @@ def _passed_over(facts: dict[str, Any], others: int, hindi: bool) -> str:
         )
     if not over and facts.get("instead"):
         return ""
+    if not over and facts.get("dearer but better"):
+        return "बाकी दाम इससे ज़्यादा हैं।" if hindi else "The other offers cost clearly more."
     if not over:
         if hindi:
             return "बाकी दाम इससे बेहतर नहीं हैं।" if others > 1 else "दूसरा दाम इससे बेहतर नहीं है।"
@@ -457,5 +535,14 @@ def _first_and_last(facts: dict[str, Any], language: str) -> tuple[str, str]:
 def write_report(facts: dict[str, Any], language: str) -> str:
     """In short sentences, because it is also read aloud."""
     first, last = _first_and_last(facts, language)
-    drawbacks = _drawbacks(facts, language == "Hindi")
-    return " ".join(filter(None, (first, drawbacks, _others(facts, language), last)))
+    hindi = language == "Hindi"
+    choice = _choice(facts, hindi)
+    if choice:
+        name = facts["best offer"]["name"]
+        last = (
+            f"अभी कुछ पक्का नहीं हुआ है। क्या मैं {name} के साथ आगे बढ़ूँ?"
+            if hindi
+            else f"Nothing is agreed yet. Shall I go ahead with {name}?"
+        )
+    parts = (first, _drawbacks(facts, hindi), _trade_off(facts, hindi), _others(facts, language))
+    return " ".join(filter(None, (*parts, choice, last)))

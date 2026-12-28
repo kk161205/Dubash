@@ -127,7 +127,10 @@ ONLY_YES = re.compile(
 # "Khud le jao": they do not bring it.
 PICK_IT_UP = re.compile(
     r"\bkhud (?:hi |aa ?kar |aa ?ke )*(?:le ?ja\w*|utha\w*|aa ?kar)\b|\b(?:you|yourself) "
-    r"(?:have to |must |can )?(?:collect|pick (?:it )?up|take it)\b"
+    r"(?:have to |must |can |will have to |need to )?(?:collect|pick (?:it |them )?up)\b"
+    r"|\byou (?:have to|must|will have to|need to) take (?:it|them)\b"
+    r"|\btake (?:it|them) (?:away )?yourself\b"
+    r"|\btake (?:it|them) from (?:the|our|my) (?:shop|store|godown|warehouse)\b"
     r"|\b(?:no|not|don.?t|do not) deliver\w*\b(?! (?:charges?|cost|fees?|extra))"
     r"|\bdelivery aapko (?:hi )?karn|(?:डिलीवरी|delivery) आपको (?:ही )?करन"
     r"|\bdelivery (?:is |service )?not (?:there|available|possible|provided)\b"
@@ -391,6 +394,17 @@ def _delivery_on_top(words: str) -> tuple[bool, float | None]:
     return False, None
 
 
+def _delivery_included(words: str) -> bool:
+    """Whether the words say that delivery is in the price. A guess must not overrule that."""
+    return any(
+        SAYS_INCLUDED.search(part)
+        and re.search(TOPICS["delivery"], part, re.IGNORECASE)
+        and not NOT_INCLUDED.search(part)
+        and not PICK_IT_UP.search(part)
+        for part in PARTS_OF_ANSWER.split(words)
+    )
+
+
 def _gst_on_top(words: str) -> tuple[bool, float | None]:
     """Whether they said that GST comes on top, and the rate if it can be read."""
     only_gst = not re.search(TOPICS["delivery"], words, re.IGNORECASE)
@@ -461,7 +475,9 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
             gst="included" if "gst" in asked else heard.gst,
             delivery="included" if "delivery" in asked else heard.delivery,
         )
-    if PICK_IT_UP.search(words):
+    # "Can you take it today?" and "if you take it now" only close the deal.
+    told = "".join(one for one in SENTENCE.findall(words) if not one.rstrip().endswith("?"))
+    if PICK_IT_UP.search(told) and not _delivery_included(told):
         heard = replace(heard, delivery="none", delivery_paise=None, delivery_percent=None)
         asked = asked | {"delivery"}
     no_gst = any(

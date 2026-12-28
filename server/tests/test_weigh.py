@@ -11,12 +11,20 @@ from test_tasks import READ, web
 
 from dubash.assistant import job_in_words
 from dubash.desk.brief import build_brief
-from dubash.desk.offers import confirmed_offers, second_opening
+from dubash.desk.offers import best_offers, confirmed_offers, second_opening
 from dubash.desk.terms import Needs, Terms
 from dubash.planner.plan import make_plan
 from dubash.suppliers.brain import SupplierBrain
 from dubash.suppliers.cards import load_card
-from dubash.weigh import Question, answer, price_wished, question_about, wants_less
+from dubash.weigh import (
+    Question,
+    answer,
+    offers_to_weigh,
+    picked,
+    price_wished,
+    question_about,
+    wants_less,
+)
 
 
 @pytest.mark.parametrize(
@@ -259,3 +267,51 @@ def test_a_place_is_no_wish_for_delivery(web, words, delivery):
     read = json.dumps({**READ, "needs_delivery": True})
     web.llm.answer = lambda *_, **__: read
     assert make_plan(web.llm, words, date(2026, 12, 25)).needs.delivery is delivery
+
+
+def test_a_dearer_offer_says_what_the_money_buys():
+    offers = [
+        offer("Sharma Store", 225),
+        offer("City Traders", 245, Terms(gst="included", bill=True, warranty_months=1)),
+    ]
+    english, hindi = answer(Question("why"), offers, [], "Sharma Store", 300_00, False)
+    assert "City Traders comes to ₹245 each, ₹20 more, but gives 1 month of warranty." in english
+    assert "पर 1 महीने की वारंटी के साथ" in hindi
+
+
+@pytest.mark.parametrize(
+    ("words", "shop"),
+    [
+        ("City Traders", "City Traders"),
+        ("go with City Traders", "City Traders"),
+        ("मुझे सिटी ट्रेडर्स वाला चाहिए", "City Traders"),
+        ("the one with the warranty", "City Traders"),
+        ("वारंटी वाला ले लो", "City Traders"),
+        ("Sharma Store", None),
+        ("not City Traders", None),
+        ("why not City Traders", None),
+        ("I want it in another city", None),
+        ("does City Traders deliver on Sunday?", None),
+        ("yes", None),
+    ],
+)
+def test_the_user_can_take_the_other_offer(words, shop):
+    terms = Terms(gst="included", bill=True, warranty_months=1)
+    offers = [offer("Sharma Store", 225), offer("City Traders", 245, terms)]
+    found = picked(words, offers, "Sharma Store")
+    assert (found and found["name"]) == shop
+
+
+def test_another_offer_needs_its_own_yes(dubash, web, db):
+    dubash.hear("chairs")
+    wait(dubash, web)
+    first = dubash._offer
+    offers = best_offers(db, dubash.task)
+    names = {one["id"]: one["name"] for one in offers_to_weigh(db, dubash.task)[0]}
+    other = next(one["id"] for one in offers if one["id"] != first)
+    dubash.hear(f"I prefer {names[other]}")
+    assert dubash.state == "deciding" and dubash._offer == other
+    assert f"Shall I go ahead with {names[other]}?" in dubash.line.text
+    assert db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0
+    dubash.hear(f"Yes, {names[other]}")
+    assert db.execute("SELECT offer_id FROM approvals").fetchone()[0] == other

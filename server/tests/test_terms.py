@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from dubash.api.tools import RecordOffer, read_terms
 from dubash.chat import claims_unknown_terms
 from dubash.desk.jobs import count_of
 from dubash.desk.offers import best_offers
@@ -461,3 +462,71 @@ def test_the_length_in_the_words_beats_the_model(words, months):
 def test_bilkul_is_no_bill():
     assert only_what_was_said(FREE, "हाँ, बिल्कुल सही है।", ALL_ASKED).delivery == "included"
     assert only_what_was_said(FREE, "बिलकुल", set()).bill is None
+
+
+@pytest.mark.parametrize(
+    ("silent", "english", "hindi"),
+    [
+        (None, "Cheap did not mention one.", "Cheap ने वारंटी के बारे में कुछ नहीं बताया।"),
+        (0, "But Cheap gives no warranty.", "ध्यान दीजिए: वारंटी नहीं।"),
+    ],
+)
+def test_the_report_names_what_a_little_more_buys(
+    db, task, new_talk, confirmed_offer, silent, english, hindi
+):
+    """From an outside tester: ₹225 was the best, and nobody said why ₹245 was not."""
+    all_in = {"gst": "included", "delivery": "included"}
+    make_offer(db, new_talk, confirmed_offer, "Cheap", 600, warranty_months=silent, **all_in)
+    make_offer(db, new_talk, confirmed_offer, "Better", 650, warranty_months=1, **all_in)
+    facts = gather_facts(db, task)
+    said = write_report(facts, "English")
+    assert "The best offer is from Cheap" in said and english in said
+    assert "₹50 more" in said and "gives 1 month of warranty" in said
+    assert said.endswith(
+        "If you prefer Better, just say the name."
+        " Nothing is agreed yet. Shall I go ahead with Cheap?"
+    )
+    said = write_report(facts, "Hindi")
+    assert hindi in said and "Better" in said and "₹50 ज़्यादा" in said
+    assert "1 महीने की वारंटी देते हैं" in said
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Can you take it today? It is ₹325.",
+        "If you take it now, 320.",
+        "Will you take it?",
+        "Delivery is included. You take it today, okay.",
+    ],
+)
+def test_take_it_is_no_pick_up(words):
+    assert only_what_was_said(FREE, words, ALL_ASKED).delivery != "none"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "You have to take it yourself.",
+        "You must collect it.",
+        "You can pick it up from the shop.",
+        "Take it from our godown.",
+        "खुद आके ले जाना।",
+        "We don't deliver.",
+    ],
+)
+def test_a_real_pick_up(words):
+    assert only_what_was_said(FREE, words, ALL_ASKED).delivery == "none"
+
+
+@pytest.mark.parametrize(
+    ("brand", "kept"),
+    [
+        ("a well-known company", None),
+        ("अच्छी कंपनी", None),
+        ("Local", "Local"),
+        ("Nilkamal", "Nilkamal"),
+    ],
+)
+def test_a_brand_needs_a_name(brand, kept):
+    assert read_terms(RecordOffer(conversation_id="c", brand=brand)).brand == kept

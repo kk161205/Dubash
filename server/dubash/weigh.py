@@ -15,7 +15,7 @@ from .desk.terms import DRAWBACKS, PROBLEMS, Terms
 from .desk.units import per_one
 from .money import with_commas
 from .numbers import with_digits
-from .reporter.report import in_hindi, why_not_cheaper
+from .reporter.report import in_hindi, months_in_words, why_not_cheaper
 
 Kind = Literal["cheapest", "why", "why_not", "compare"]
 Said = tuple[str, str]
@@ -170,6 +170,55 @@ def named(words: str, names: list[str]) -> str | None:
     return None
 
 
+PICKS = re.compile(
+    r"\b(?:go with|go ahead with|take|choose|pick|prefer|want|book|order|instead|yes|ok|okay"
+    r"|haan|han|wal[aei]|le lo|lelo|chahiye|chun\w*|pakka|final|confirm|kar do|kardo|better)\b"
+    r"|हाँ|हां|वाला|वाले|वाली|ले लो|ले लीजिए|चाहिए|चुन|पक्का|फ़ाइनल|फाइनल|ठीक|कर दो|कर दीजिए|से ही",
+    re.IGNORECASE,
+)
+WITH_WARRANTY = re.compile(
+    r"\b(?:one|offer|shop) (?:with|that has|that gives) (?:the |a )?(?:\S+ )?(?:warranty|guarantee)"
+    r"|\b(?:warranty|guarantee) (?:wal[aei]|one)\b|(?:वारंटी|गारंटी) (?:के साथ )?वाल",
+    re.IGNORECASE,
+)
+
+
+def picked(words: str, offers: list[dict[str, Any]], chosen_id: str | None) -> dict | None:
+    """The other offer that the user takes instead of the one they were told first."""
+    if WHY.search(words) or NOT.search(words) or "?" in words or len(words.split()) > 14:
+        return None
+    others = [one for one in offers if one["id"] != chosen_id]
+    if WITH_WARRANTY.search(words):
+        able = [one for one in others if one["terms"].warranty_months]
+        return able[0] if len(able) == 1 else None
+    if not PICKS.search(words) and len(words.split()) > 3:
+        return None
+    hit = [one for one in offers if named(words, [one["name"]])]
+    # "In another city" does not name City Traders.
+    if len(hit) != 1 or hit[0]["id"] == chosen_id:
+        return None
+    one = hit[0]["name"].lower()
+    if one.startswith("city ") and re.search(r"\bcity\b(?! (?:trad|wal))", words, re.IGNORECASE):
+        return None
+    return hit[0]
+
+
+def without_name(words: str, name: str) -> str:
+    """ "Yes, with City Traders" is a yes, if City Traders is the offer that waits."""
+    first = IN_HINDI.get(name.split()[0].lower(), re.escape(name.split()[0]))
+    return re.sub(
+        rf"\s*(?:\bwith\s+)?(?:\b{re.escape(name)}\b|(?:{first})(?:\s+(?:स्टोर\S*|ट्रेडर\S*))?)"
+        r"(?:\s+(?:ke saath|के साथ))?",
+        "",
+        words,
+        flags=re.IGNORECASE,
+    )
+
+
+def in_full(shop: dict[str, Any], item: str, repair: bool) -> Said:
+    return _in_full(shop, per_one(item, repair))
+
+
 def question_about(words: str, names: list[str]) -> Question | None:
     name = named(words, names)
     if WHY.search(words) and (name or CHOSEN.search(words) or NOT.search(words)):
@@ -202,8 +251,8 @@ def _comes_with(terms: Terms) -> Said:
     if terms.warranty_months is not None:
         months = terms.warranty_months
         add(
-            f"{months} months of warranty" if months else "no warranty",
-            f"{months} महीने की वारंटी" if months else "वारंटी नहीं",
+            months_in_words(months)[0] if months else "no warranty",
+            months_in_words(months)[1] if months else "वारंटी नहीं",
         )
     if terms.brand:
         add(f"the brand {terms.brand}", f"ब्रांड {terms.brand}")
@@ -248,9 +297,13 @@ def _against(
         return f"{start[0]}.", f"{start[1]}।"
     more = shop["all_in_paise"] - chosen["all_in_paise"]
     if more > 0:
+        months = shop["terms"].warranty_months or 0
+        longer = months > (chosen["terms"].warranty_months or 0)
+        gain = months_in_words(months) if longer else None
         return (
-            f"{start[0]}, ₹{with_commas(more)} more.",
-            f"{start[1]}, यानी ₹{with_commas(more)} ज़्यादा।",
+            f"{start[0]}, ₹{with_commas(more)} more{f', but gives {gain[0]}' if gain else ''}.",
+            f"{start[1]}, यानी ₹{with_commas(more)} ज़्यादा"
+            f"{f', पर {gain[1]} के साथ' if gain else ''}।",
         )
     worse = [
         DRAWBACKS[one]

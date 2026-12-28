@@ -64,7 +64,17 @@ from .requests import (
     add_task,
 )
 from .suppliers.market import estimate
-from .weigh import NOT_THE_PRICE, answer, offers_to_weigh, price_wished, question_about, wants_less
+from .weigh import (
+    NOT_THE_PRICE,
+    answer,
+    in_full,
+    offers_to_weigh,
+    picked,
+    price_wished,
+    question_about,
+    wants_less,
+    without_name,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1057,6 +1067,8 @@ class Assistant:
 
     def _decide(self, words: str) -> None:
         answer, over = says_yes(words), leaves_it(words)
+        if answer is None and (offer := self._offer_facts(self._offer)):
+            answer = says_yes(without_name(words, offer["supplier"])) or None
         if answer and self._proposal and not self._is_the_deal(self._proposal):
             # "Shall I ask about the warranty?" "Yes" must never confirm the deal.
             if self._change(words, None, accepted=self._proposal):
@@ -1069,6 +1081,8 @@ class Assistant:
         if not answer:
             # Only the very next words answer it. A later yes is for the offer.
             self._proposal = None
+        if not (answer or over) and self._takes_another(words):
+            return
         if not (answer or over) and self._tell_days(words):
             return
         if not (answer or over) and (topic := asks_shops_about(words) or asks_about_term(words)):
@@ -1119,6 +1133,28 @@ class Assistant:
                 "All right. Nothing was ordered." + more[0],
                 "ठीक है। कुछ भी ऑर्डर नहीं हुआ है।" + more[1],
             )
+
+    def _takes_another(self, words: str) -> bool:
+        """ "City Traders" after two offers. It is told in full, and still needs its own yes."""
+        db = connect(self.database)
+        try:
+            names = {one["id"]: one["name"] for one in offers_to_weigh(db, self.task)[0]}
+            offers = [{**one, "name": names[one["id"]]} for one in best_offers(db, self.task)]
+            task = db.execute("SELECT * FROM tasks WHERE id = ?", (self.task,)).fetchone()
+        finally:
+            db.close()
+        shop = picked(words, offers, self._offer)
+        if not shop:
+            return False
+        self._offer = shop["id"]
+        english, hindi = in_full(shop, task["item"], task["job"] == "repair")
+        self._say(
+            f"{shop['name']} then: {english}. Nothing is agreed yet."
+            f" Shall I go ahead with {shop['name']}?",
+            f"ठीक है, {shop['name']}: {hindi}। अभी कुछ पक्का नहीं हुआ है।"
+            f" क्या मैं {shop['name']} के साथ आगे बढ़ूँ?",
+        )
+        return True
 
     def _tell_days(self, words: str) -> bool:
         """ "Can they deliver tomorrow?" is about each shop's day, and not about the cost."""
