@@ -865,3 +865,9 @@ audio {
     min-height: 2rem;
   }
 }
+/* The smallest phones keep the page on one screen. */
+@media (max-width: 34rem) and (max-height: 42rem) {
+  .proof {
+    display: none;
+  }
+}

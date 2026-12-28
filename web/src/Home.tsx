@@ -104,6 +104,10 @@ export function Home({ open }: { open: (page: string) => void }) {
             </button>
             <button onClick={() => install.current?.showModal()}>Windows app</button>
           </div>
+          <p className="quiet proof">
+            Sealed tests with AI suppliers: right choice in <strong>36 of 36</strong> jobs, about
+            half of the possible savings won.
+          </p>
         </section>
         <Replay
           second={second}
