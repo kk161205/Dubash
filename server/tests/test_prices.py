@@ -181,7 +181,7 @@ def test_another_shops_price_changes_nothing(new_talk, say_offer):
 
 
 @pytest.mark.parametrize(
-    "words", ["जल्दी बताओ, लोग खड़े हैं।", "Lena hai toh bolo", "I already told you"]
+    "words", ["Do not waste my time.", "Lena hai toh bolo", "I already told you"]
 )
 def test_a_shop_in_a_hurry_is_asked_once_more(new_talk, say_offer, words):
     talk = new_talk("Supplier 1")
@@ -189,6 +189,21 @@ def test_a_shop_in_a_hurry_is_asked_once_more(new_talk, say_offer, words):
     assert first["move"] == "ASK_LOWER" and "very last price" in first["say"]
     then = say_offer(talk, 545, original_words="No, 545")
     assert then["move"] != "ASK_LOWER"
+
+
+def test_a_crowd_in_the_shop_is_only_small_talk():
+    """From practice runs: 11 of 24 shops were asked for less only once, because of such words."""
+    for words in (
+        "नमस्ते जी, बताइए। आजकल दुकान पर बहुत भीड़ है",
+        "अभी थोड़ा busy हूँ, जल्दी बताइए",
+        "last season के stock हैं, जल्दी निकालने हैं",
+    ):
+        assert not loses_patience(words)
+        assert not loses_patience(words, asked_for_less=True)
+    assert not loses_patience("यह जल्दी ख़राब नहीं होता", asked_for_less=True)
+    assert loses_patience("नहीं होगा, दुकान में भीड़ है", asked_for_less=True)
+    assert loses_patience("480 ही, मैं busy हूँ", asked_for_less=True, stays=True)
+    assert loses_patience("रेट फिक्स है") and loses_patience("How many times will you ask?")
 
 
 def test_quick_delivery_is_no_hurry():

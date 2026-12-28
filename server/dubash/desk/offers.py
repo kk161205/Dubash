@@ -146,16 +146,27 @@ INVITES = re.compile(
 )
 # They are in a hurry, or tired of the bargain.
 LOSES_PATIENCE = re.compile(
-    r"\b(?:insult\w*|hurry|quick(?:ly)?|be fast|wast(?:e|ing)|no time"
-    r"|(?:customers?|people) (?:are )?waiting"
-    r"|rush|busy"
+    r"\b(?:insult\w*|wast(?:e|ing)|no time"
     r"|(?:already|just) (?:told|said)|i (?:told|said)|again and again|how many times|leave it"
-    r"|(?:price|rate) (?:is )?fix(?:ed)?|fixed (?:price|rate)|jaldi|lena h(?:ai|o) toh?|bol diya"
-    r"|bata diya|keh diya|baa?r baa?r|bheed|line lagi|(?:time|samay) nahi\w*)\b"
-    r"|जल्दी|(?:टाइम|समय|वक़्त|वक्त|time) नहीं|लेना (?:है|हो) तो|(?:बोल|बता|कह) दिया|बार[- ]बार"
-    r"|(?:लोग|ग्राहक|कस्टमर) (?:खड़|बैठ|आ रह|इंतज़ार)|भीड़|(?:wait|इंतज़ार|इंतजार) (?:कर|kar)"
-    r"|रश|बिज़ी|बिजी|व्यस्त|लाइन लगी|फिर भी|रेट फ़?िक्स|फिक्स रेट"
+    r"|(?:price|rate) (?:is )?fix(?:ed)?|fixed (?:price|rate)|lena h(?:ai|o) toh?|bol diya"
+    r"|bata diya|keh diya|baa?r baa?r|(?:time|samay) nahi\w*)\b"
+    r"|(?:टाइम|समय|वक़्त|वक्त|time) नहीं|लेना (?:है|हो) तो|(?:बोल|बता|कह) दिया|बार[- ]बार"
+    r"|फिर भी|रेट फ़?िक्स|फिक्स रेट"
     r"|दिमाग़|दिमाग|परेशान",
+    re.IGNORECASE,
+)
+# Shops say this all day. It means something only next to a no.
+IN_A_RUSH = re.compile(
+    r"\b(?:hurry|quick(?:ly)?|be fast|(?:customers?|people) (?:are )?waiting|rush|busy|jaldi|bheed"
+    r"|line lagi)\b"
+    r"|जल्दी|(?:लोग|ग्राहक|कस्टमर) (?:खड़|बैठ|आ रह|इंतज़ार)|भीड़|(?:wait|इंतज़ार|इंतजार) (?:कर|kar)"
+    r"|रश|बिज़ी|बिजी|व्यस्त|लाइन लगी",
+    re.IGNORECASE,
+)
+# "It does not break quickly", "order quickly", "tell me quickly".
+NOT_THE_CALL = re.compile(
+    r"\b(?:kharab|nikal\w*|order\w*|bata\w*|tell|break\w*|wear\w*|khatam|sell\w*|bik\w*)\b"
+    r"|ख़राब|खराब|निकाल|निकल|ऑर्डर|बता|ख़त्म|खत्म|बिक|टूट",
     re.IGNORECASE,
 )
 SENDS_IT = re.compile(
@@ -638,11 +649,13 @@ def wants_rival(words: str) -> bool:
     )
 
 
-def loses_patience(words: str) -> bool:
-    return any(
-        LOSES_PATIENCE.search(clause) and not SENDS_IT.search(clause)
-        for clause in CLAUSES.findall(words)
-    )
+def loses_patience(words: str, asked_for_less: bool = False, stays: bool = False) -> bool:
+    """`stays` is a repeated price. A crowd in the shop counts only next to a no or that."""
+    clauses = [clause for clause in CLAUSES.findall(words) if not SENDS_IT.search(clause)]
+    if any(LOSES_PATIENCE.search(clause) for clause in clauses):
+        return True
+    rush = any(IN_A_RUSH.search(one) and not NOT_THE_CALL.search(one) for one in clauses)
+    return rush and asked_for_less and (stays or bool(SAID_NO.search(words)))
 
 
 def prices_given(words: str) -> set[int | None]:
@@ -1346,8 +1359,16 @@ def record_offer(
     limits, job = load_limits(db, task["id"]), job_of(db, task["id"])
     if heard.price_paise is not None and _from_nowhere(db, conversation, heard, original_words):
         heard = replace(heard, price_paise=None)
-    if conversation["impatient_after"] is None and any(
-        loses_patience(words) for words in (original_words or "", *earlier)
+    before = db.execute(
+        "SELECT MAX(price_paise) AS price, EXISTS (SELECT 1 FROM desk_moves WHERE conversation_id"
+        " = ? AND move IN ('ASK_LOWER', 'MENTION_RIVAL')) AS asked FROM offers"
+        " WHERE conversation_id = ? AND valid = 1",
+        (conversation["id"], conversation["id"]),
+    ).fetchone()
+    stays = bool(before["price"]) and before["price"] in prices_given(original_words or "")
+    if conversation["impatient_after"] is None and (
+        loses_patience(original_words or "", bool(before["asked"]), stays)
+        or any(loses_patience(words) for words in earlier)
     ):
         db.execute(
             "UPDATE conversations SET impatient_after = price_asks WHERE id = ?",
