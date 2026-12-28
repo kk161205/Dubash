@@ -488,12 +488,12 @@ class HagglerBrain:
     def _is_right(self, price: float, words: str) -> bool | None:
         """Whether Dubash repeated the right price. None if it said no price that we can read."""
         right = {self.price, self.price * self.job.quantity}
-        said = numbers_said(words)
-        if price in said:
+        priced = re.findall(r"₹(\d[\d,]*(?:\.\d+)?)", with_rupees(words, self.job.quantity))
+        # The 30 of "30 pieces" and the 24 of "24 months" are no prices.
+        amounts = {float(one.replace(",", "")) for one in priced}
+        if price in amounts:
             return price in right
-        priced = re.findall(r"₹(\d[\d,]*)", with_rupees(words, self.job.quantity))
-        others = {int(one.replace(",", "")) for one in priced} - right
-        return True if right & said and not others else None
+        return True if right & numbers_said(words) and not amounts - right else None
 
     # The words
 

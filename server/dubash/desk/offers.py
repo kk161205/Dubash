@@ -1,6 +1,7 @@
 """Saves what a supplier says and answers with one move."""
 
 import json
+import math
 import re
 import sqlite3
 from collections.abc import Iterable
@@ -164,8 +165,19 @@ FOR_ALL = re.compile(
 )
 # "One is 38,000 for all of them": the number belongs to all, whatever else is said.
 ALL_COST = re.compile(
-    r"₹(\d[\d,]*)\s*(?:ही |hi )?(?:for (?:all|everything)\b|(?:poore|pure|sab) (?:ke|ka)\b"
+    r"₹(\d+(?:,\d+)*)\s*(?:ही |hi )?(?:for (?:all|everything)\b|(?:poore|pure|sab) (?:ke|ka)\b"
     r"|(?:पूरे|सब|सभी) (?:के|का)(?![\u0900-\u0963]))(?!\s*(?:लिए|liye))",
+    re.IGNORECASE,
+)
+# "₹600 सब का same rate है" is the price of each.
+SAME_FOR_EACH = re.compile(
+    r"\b(?:same|each|apiece|colou?rs?|sizes?|models?|types?|ek hi|yahi)\b"
+    r"|यही|एक ही|एक (?:जैसा|समान)|हर |रंग|कलर|साइज़|साइज|सेम|मॉडल|वैरायटी",
+    re.IGNORECASE,
+)
+FOR_ALL_KINDS = re.compile(
+    r"(?:for all|sab(?:hi)?|सब|सभी)(?: (?:ke|ka|के|का|liye|लिए))*[\s,]+"
+    r"(?:colou?rs?|sizes?|models?|types?|रंग|कलर|साइज़|साइज|मॉडल|same|सेम|एक ही)",
     re.IGNORECASE,
 )
 FOR_ONE = re.compile(
@@ -659,10 +671,38 @@ def _tomorrow(words: str) -> date | None:
     return day if day and day > india_today() and not CLOSED.search(words) else None
 
 
+def _is_for_each(words: str) -> bool:
+    """Whether a price "for all" is the price of each, as in "₹400 सब का एक ही rate"."""
+    for found in ALL_COST.finditer(words):
+        # What is said near this number: up to the next number, or the end of the sentence.
+        before = re.split(r"\d|[.।!?]", words[: found.start()])[-1]
+        after = re.split(r"\d|[.।!?]", words[found.end() :])[0]
+        if SAME_FOR_EACH.search(before) or SAME_FOR_EACH.search(after):
+            return True
+    return bool(FOR_ALL_KINDS.search(words))
+
+
+def _share_of_total(total: int, quantity: int, near: int) -> int | None:
+    """One piece of a price for all, or None if the number may just as well be for one."""
+    share, rest = divmod(total, quantity)
+    if rest or not share or share % 100:
+        return None
+    # ₹600 "for all 60" is ₹10 each. If that is far from the going price, Dubash asks.
+    closer = abs(math.log(share / near)) < abs(math.log(total / near))
+    return share if closer and near / 5 <= share <= near * 5 else None
+
+
 def _only_what_was_said(
-    heard: Offer, words: str | None, limits: Limits, day_asked: bool = True
+    heard: Offer,
+    words: str | None,
+    limits: Limits,
+    day_asked: bool = True,
+    near: int | None = None,
 ) -> Offer:
-    """Check the agent's claims against the supplier's own words."""
+    """Check the agent's claims against the supplier's own words.
+
+    `near` is about what one costs: this shop's earlier price or the usual one.
+    """
     if words is None:
         return replace(heard, confirmed=False, final=False)
     words = with_rupees(words, limits.quantity)
@@ -698,16 +738,21 @@ def _only_what_was_said(
     elif day and not (SAID_NO.search(words) or CLOSED.search(words) or "?" in words):
         # "I can come on Sunday" is Sunday, even if the agent sent the last day that suits the user.
         day = day_said(words, india_today(), day)
-    total_said = bool(FOR_ALL.search(words)) and not FOR_ONE.search(words)
+    for_each = _is_for_each(words)
+    total_said = bool(FOR_ALL.search(words)) and not FOR_ONE.search(words) and not for_each
     totals = {rupees_to_paise(one.replace(",", "")) for one in ALL_COST.findall(words)}
-    share, rest = divmod(min(totals, default=0) or 0, limits.quantity)
+    totals = set() if for_each else totals - {0}
+    near = near or limits.max_price_paise
     if len(totals) == 1 and limits.quantity > 1:
-        price = share if share and not rest and share % 100 == 0 else None
+        price = _share_of_total(totals.pop(), limits.quantity, near)
     elif price is not None and total_said and price * limits.quantity in said:
         # "36,000 for all of them" was divided correctly by the agent.
         pass
     elif said and total_said:
         # A total is not the price of one piece, so Dubash asks for that.
+        price = None
+    elif for_each and said and near and min(said) > near * 5:
+        # "38,000, the same for all" is no price of one ₹400 blanket.
         price = None
     elif len(said) == 1:
         price = said.pop()
@@ -1159,7 +1204,12 @@ def record_offer(
         Move.MENTION_RIVAL,
         Move.REPEAT_BACK,  # A yes keeps the day that was repeated.
     )
-    heard = _only_what_was_said(heard, original_words, limits, day_asked)
+    known = db.execute(
+        "SELECT COALESCE((SELECT price_paise FROM offers WHERE conversation_id = ? AND valid = 1"
+        " AND price_paise > 0), (SELECT usual_price_paise FROM tasks WHERE id = ?)) AS near",
+        (conversation["id"], conversation["task_id"]),
+    ).fetchone()
+    heard = _only_what_was_said(heard, original_words, limits, day_asked, known["near"])
     if heard.quantity is not None and heard.quantity > limits.quantity:
         # "I have 200" means enough for this order. The repeat asks about the order itself.
         heard = replace(heard, quantity=limits.quantity)

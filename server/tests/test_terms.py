@@ -334,7 +334,10 @@ def test_an_answer_about_gst_says_nothing_about_delivery():
     heard = Terms(gst="extra", gst_percent=18, delivery="included")
     asked = {"gst", "delivery"}
     assert only_what_was_said(heard, "GST of 18% comes on top.", asked).delivery is None
-    assert only_what_was_said(heard, "हाँ, GST के साथ।", asked).delivery == "included"
+    # "Yes" is about the GST that they name.
+    for words in ("हाँ, GST के साथ।", "Yes, the price is with GST.", "Haan ji, pakka bill milega"):
+        assert only_what_was_said(heard, words, asked).delivery is None
+    assert only_what_was_said(heard, "हाँ, दोनों इसी में हैं", asked).delivery == "included"
 
 
 def test_a_share_in_words():
@@ -380,3 +383,81 @@ def test_delivery_is_included_only_if_the_shop_says_so(words, delivery):
 )
 def test_a_doubt_about_the_bill_is_not_a_yes(words):
     assert only_what_was_said(Terms(bill=True), words, {"bill"}) == Terms()
+
+
+FREE = Terms(gst="included", bill=True, delivery="included", warranty_months=12)
+ALL_ASKED = {"gst", "bill", "delivery", "warranty"}
+
+
+@pytest.mark.parametrize(
+    ("words", "percent"),
+    [
+        ("आठ प्रतिशत डिलीवरी अलग", 8),
+        ("delivery ka dhai percent lagega", 2.5),
+        ("डिलीवरी साढ़े तीन परसेंट ऊपर", 3.5),
+        ("सब में GST है, delivery का अलग", None),
+        ("GST इसी में है और delivery अलग से", None),
+        ("Delivery is not included", None),
+        ("delivery free nahi hai", None),
+        ("डिलीवरी का खर्चा आपका", None),
+        ("GST ke saath, delivery ke bina", None),
+        ("With GST, freight at actuals", None),
+        ("Delivery kuch percent alag", None),
+    ],
+)
+def test_a_clear_extra_for_delivery_beats_the_model(words, percent):
+    terms = only_what_was_said(FREE, words, ALL_ASKED)
+    assert (terms.delivery, terms.delivery_percent) == ("extra", percent)
+    assert terms.delivery_paise is None
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Delivery का अलग से कुछ नहीं",
+        "GST 18% extra, delivery free",
+        "Delivery free, 50% advance चाहिए",
+        "Delivery इसी में, 100% पक्का",
+        "GST extra, no delivery charge",
+        "delivery upar 3rd floor tak free",
+        "delivery bhi isi mein hai, GST alag",
+    ],
+)
+def test_free_delivery_stays_free(words):
+    assert only_what_was_said(FREE, words, ALL_ASKED).delivery == "included"
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["GST अठारह परसेंट अलग", "GST का bill मिलेगा, 18% ऊपर से", "GST not included", "GST alag lagega"],
+)
+def test_a_clear_extra_for_gst_beats_the_model(words):
+    assert only_what_was_said(FREE, words, ALL_ASKED).gst == "extra"
+
+
+@pytest.mark.parametrize("words", ["GST का अलग से कुछ नहीं", "GST bill अलग से मिलेगा", "GST शामिल है"])
+def test_included_gst_stays_included(words):
+    assert only_what_was_said(FREE, words, ALL_ASKED).gst == "included"
+
+
+@pytest.mark.parametrize(
+    ("words", "months"),
+    [
+        ("Warranty 6 months है।", 6),
+        ("वारंटी छह महीने की है", 6),
+        ("Warranty of two years", 24),
+        ("डेढ़ साल की वारंटी", 18),
+        ("6 महीने", 6),
+        ("Warranty नहीं है", 0),
+        ("Warranty company deti hai, saal bhar", 12),
+        ("हम 10 साल से काम कर रहे हैं", 12),
+        ("Warranty 6 months. Delivery in 2 months", 6),
+    ],
+)
+def test_the_length_in_the_words_beats_the_model(words, months):
+    assert only_what_was_said(FREE, words, ALL_ASKED).warranty_months == months
+
+
+def test_bilkul_is_no_bill():
+    assert only_what_was_said(FREE, "हाँ, बिल्कुल सही है।", ALL_ASKED).delivery == "included"
+    assert only_what_was_said(FREE, "बिलकुल", set()).bill is None

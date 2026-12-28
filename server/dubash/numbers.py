@@ -198,6 +198,20 @@ def _few(found: re.Match[str]) -> str:
     return f"{value} "
 
 
+def small_number(*words: str) -> float | None:
+    """The value of "ढाई", "twenty four" or "साढ़े तीन", or None if it is no number under 100."""
+    first, *rest = (_plain(word) for word in words)
+    units = {**ENGLISH, **UNITS, **TENS}
+    if not rest:
+        return WHOLE.get(first, units.get(first))
+    last = units.get(rest[0])
+    if last is None:
+        return None
+    if first in PARTS:
+        return last + PARTS[first]
+    return TENS[first] + last if first in TENS and last < 10 else None
+
+
 def with_digits(text: str) -> str:
     """Write amounts of 100 or more in digits. Anything unclear stays as it was."""
     text = re.sub(r"(?<![\d-])(\d)-(\d)-(\d)(?![\d-])", r"\1\2\3", text.translate(INDIAN_DIGITS))

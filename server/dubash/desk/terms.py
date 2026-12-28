@@ -9,7 +9,7 @@ import re
 import sqlite3
 from dataclasses import asdict, dataclass, replace
 
-from ..numbers import with_digits
+from ..numbers import small_number, with_digits
 from .prices import PLUS_GST, charges
 
 # Most goods have this rate. It is used only if a shop says "plus GST" and gives no rate.
@@ -18,7 +18,7 @@ USUAL_GST = 18
 TOPICS = {
     "gst": r"\bgst\b|\btax\b|जीएसटी|जी\.?एस\.?टी|टैक्स",
     # "The price is with GST" is not yet a promise of a bill.
-    "bill": r"\bbill\b|\binvoice\b|\breceipt\b|\bslip\b|बिल|रसीद|पर्ची",
+    "bill": r"\bbill\b|\binvoice\b|\breceipt\b|\bslip\b|बिल(?!्?कुल)|रसीद|पर्ची",
     "delivery": r"\bdeliver\w*|\btransport\w*|\bfreight\b|\bpick ?up\b|\bcollect\b|\bbhada\b"
     r"|\btempo\b|डिलीवर|डिलिवर|भाड़ा|पहुँचा|पहुंचा|ट्रांसपोर्ट|टेम्पो|टेंपो|उठा|ले जाना",
     "warranty": r"\bwarrant\w*|\bguarant\w*|वारंटी|वॉरंटी|गारंटी",
@@ -33,7 +33,68 @@ NO_GST = re.compile(
 )
 DELIVERY_SHARE = re.compile(
     r"(?:\bdeliver\w*|\btransport\w*|डिलीवर\S*|डिलिवर\S*|भाड़ा)(?:(?!gst|जीएसटी|tax)[^.।!?,\d])*"
-    r"(\d+(?:\.\d+)?)\s*(?:%|percent|प्रतिशत)",
+    r"(\d+(?:\.\d+)?)\s*(?:%|percent|प्रतिशत|परसेंट)",
+    re.IGNORECASE,
+)
+SHARE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:%|percent|प्रतिशत|परसेंट)", re.IGNORECASE)
+# "GST इसी में है और delivery अलग": each part is about its own cost.
+PARTS_OF_ANSWER = re.compile(
+    r"[,.।!?;](?!\d)|\s(?:and|but|aur|lekin|और|लेकिन|मगर|पर)\s", re.IGNORECASE
+)
+ON_TOP = re.compile(
+    r"%|\b(?:percent|extra|separate\w*|alag|upar|on top|additional)\b"
+    r"|प्रतिशत|परसेंट|अलग|ऊपर|एक्स्ट्रा|वेगळ",
+    re.IGNORECASE,
+)
+ADDED = re.compile(
+    r"\b(?:plus|extra|separate\w*|alag|upar|on top|additional)\b|अलग|ऊपर|एक्स्ट्रा|प्लस|वेगळ",
+    re.IGNORECASE,
+)
+NOT_INCLUDED = re.compile(
+    r"\bnot includ\w*|n't includ\w*|\b(?:includ\w*|shamil) nahi|(?:शामिल|include\w*) नहीं"
+    r"|\b(?:nahi|not) shamil|\bfree (?:mein |me )?(?:nahi|not)"
+    r"|\b(?:no|not) free\b|\bcosts? (?:you )?more\b"
+    r"|(?:फ्री|फ़्री|मुफ़्त|मुफ्त|free) (?:में )?नहीं|\bat actuals?\b"
+    r"|\bdelivery ke bina|\b(?:without|bina) deliver|डिलीवरी के बिना|बिना डिलीवरी|delivery के बिना"
+    r"|(?:\b(?:kharch\w*|charges?|cost|kiraya|bhada)|ख़र्च\S*|खर्च\S*|चार्ज|किराया|भाड़ा)"
+    r" (?:aapk[ao]|आपक[ाो]|baad|बाद|later)",
+    re.IGNORECASE,
+)
+NOT_REALLY = re.compile(
+    r"\b(?:no|not|nothing|without|nahi\w*|free|includ\w*|shamil"
+    r"|discount|floor|isi (?:mein|me))\b|n't\b"
+    r"|मंज़िल|मंजिल|नहीं|बिना|फ्री|फ़्री|मुफ़्त|मुफ्त|शामिल|इसी (?:में|दाम)",
+    re.IGNORECASE,
+)
+# "दोनों इसी में हैं" answers more than the one thing that it names.
+SAYS_BOTH = re.compile(
+    r"\b(?:both|everything|dono|all(?! right| gst| bill))\b|\bsab\b(?! (?:mein|me|par|pe)\b)"
+    r"|दोनों|दोनो|सब(?![\u0900-\u0963])(?! (?:में|पर))",
+    re.IGNORECASE,
+)
+MONTHS = r"(?:months?|mahin\w*|mahee?n\w*|महीन\S*|माह|मंथ\S*)"
+YEARS = r"(?:years?|yrs?|saal|sal|साल|वर्ष|वर्षों|वर्षे)"
+LASTS = re.compile(
+    rf"(\d+(?:\.\d+)?)[\s-]*(?:({MONTHS})|({YEARS}))(?![\w\u0900-\u0963])"
+    r"(?!\s*(?:se|old|से|पुरान))",
+    re.IGNORECASE,
+)
+# "50% advance before delivery" and "100% हो जाएगी" are no cost of the delivery.
+NO_COST = re.compile(
+    r"\b(?:advance|payment|cash|cod|discount)\b|एडवांस|पेमेंट|भुगतान|कैश|डिस्काउंट"
+    r"|(?<!\d)100\s*(?:%|percent|प्रतिशत|परसेंट)",
+    re.IGNORECASE,
+)
+ONE_YEAR = re.compile(r"(?<!\d )(?:\bsaa?l bhar\b|साल भर)", re.IGNORECASE)
+NO_WARRANTY = re.compile(
+    r"(?:\bwarrant\w*|\bguarant\w*|वारंटी|वॉरंटी|गारंटी)\s+(?:\S+\s+)?(?:nahi\w*|नहीं)"
+    r"(?=\s*(?:$|[.,।!]|hai|है|mil|मिल|de|दे))"
+    r"|\b(?:no|without|bina)\s+(?:warrant|guarant)\w*|(?:बिना|बगैर) (?:वारंटी|वॉरंटी|गारंटी)",
+    re.IGNORECASE,
+)
+SMALL_NUMBER = re.compile(
+    r"(?<![\w\u0900-\u0963])([^\W\d_][\w\u0900-\u0963]*)(?:[\s-]+([^\W\d_][\w\u0900-\u0963]*))?[\s-]+"
+    rf"(?=(?:percent|प्रतिशत|परसेंट|{MONTHS}|{YEARS})(?![\w\u0900-\u0963]))",
     re.IGNORECASE,
 )
 # "You will get a GST bill" does not say that the tax comes on top.
@@ -67,7 +128,9 @@ ONLY_YES = re.compile(
 PICK_IT_UP = re.compile(
     r"\bkhud (?:hi |aa ?kar |aa ?ke )*(?:le ?ja\w*|utha\w*|aa ?kar)\b|\b(?:you|yourself) "
     r"(?:have to |must |can )?(?:collect|pick (?:it )?up|take it)\b"
-    r"|\b(?:no|not|don.?t|do not) deliver\w*"
+    r"|\b(?:no|not|don.?t|do not) deliver\w*\b(?! (?:charges?|cost|fees?|extra))"
+    r"|\bdelivery aapko (?:hi )?karn|(?:डिलीवरी|delivery) आपको (?:ही )?करन"
+    r"|\bdelivery (?:is |service )?not (?:there|available|possible|provided)\b"
     r"|\bdelivery nahi(?!\w* (?:lag|extra|alag))|(?:ख़ुद|खुद) (?:ही |आकर |आ कर |आके )*(?:ले ?जा|उठा)"
     r"|डिलीवरी नहीं (?:है|कर|द|हो)",
     re.IGNORECASE,
@@ -104,11 +167,6 @@ UNSURE = re.compile(
 
 
 SENTENCE = re.compile(r"[^.।!?]+[.।!?]?")
-SAYS_YES = re.compile(
-    r"\b(?:yes|yeah|haan|han|bilkul|sab|all|everything)\b|हाँ|हां|बिल्कुल|बिलकुल|सब(?![\u0900-\u0963])",
-    re.IGNORECASE,
-)
-
 
 # How the report says each problem, in English and in Hindi. "But it ..."
 PROBLEMS = {
@@ -299,6 +357,74 @@ def cost_in_words(terms: Terms, language: str) -> str:
     return ", ".join(filter(None, (included and f"with {included}", extra and f"plus {extra}")))
 
 
+def _small_numbers(words: str) -> str:
+    """ "ढाई percent" is 2.5 percent, and "छह महीने" is 6 months."""
+
+    def in_digits(found: re.Match[str]) -> str:
+        first, last = found[1], found[2]
+        if last is None:
+            value = small_number(first)
+        elif (value := small_number(first, last)) is None:
+            value = small_number(last)
+            if value is not None:
+                return f"{first} {value:g} "
+        return found[0] if value is None else f"{value:g} "
+
+    return SMALL_NUMBER.sub(in_digits, words)
+
+
+def _delivery_on_top(words: str) -> tuple[bool, float | None]:
+    """Whether they said that delivery costs extra, and the percentage if it can be read."""
+    for part in PARTS_OF_ANSWER.split(words):
+        place = re.search(TOPICS["delivery"], part, re.IGNORECASE)
+        if not place:
+            continue
+        before, after = part[: place.start()], part[place.start() :]
+        # "GST 18% extra, delivery ..." in one breath: only the words after "delivery" are about it.
+        tax = [one.end() for one in re.finditer(TOPICS["gst"], before, re.IGNORECASE)]
+        about = after if tax else part
+        if later := re.search(TOPICS["gst"], about[1:], re.IGNORECASE):
+            about = about[: later.start() + 1]
+        if NOT_INCLUDED.search(about) or (ON_TOP.search(about) and not NOT_REALLY.search(about)):
+            share = SHARE.search(about)
+            return True, float(share[1]) if share else None
+    return False, None
+
+
+def _gst_on_top(words: str) -> tuple[bool, float | None]:
+    """Whether they said that GST comes on top, and the rate if it can be read."""
+    only_gst = not re.search(TOPICS["delivery"], words, re.IGNORECASE)
+    for part in PARTS_OF_ANSWER.split(words):
+        others = f"{TOPICS['bill']}|{TOPICS['delivery']}"
+        share = SHARE.search(part)
+        # "You get a GST bill, 18% on top" names the tax only once.
+        named = re.search(TOPICS["gst"], part, re.IGNORECASE) or (only_gst and share)
+        if (
+            named
+            and not re.search(others, part, re.IGNORECASE)
+            and (NOT_INCLUDED.search(part) or (ADDED.search(part) and not NOT_REALLY.search(part)))
+        ):
+            return True, float(share[1]) if share else None
+    return False, None
+
+
+def _warranty_said(words: str, asked: bool) -> set[int]:
+    """The lengths in months that the words give the warranty."""
+    parts = re.split(r"[,.।!?](?!\d)", ONE_YEAR.sub("1 साल", words))
+    topic = re.compile(TOPICS["warranty"], re.IGNORECASE)
+    named = [part for part in parts if topic.search(part)]
+    if not named:
+        others = re.compile(f"{TOPICS['delivery']}|{TOPICS['gst']}", re.IGNORECASE)
+        parts = [part for part in parts if asked and not others.search(part)]
+    if NO_WARRANTY.search(words):
+        return {0}
+    return {
+        round(float(found[1]) * (12 if found[3] else 1))
+        for part in named or parts
+        for found in LASTS.finditer(part)
+    }
+
+
 def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Terms:
     """Check the agent's claims: the words must be about it, or answer Dubash's question."""
     if words is None:
@@ -314,11 +440,12 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
         asked = set()
         if not words.strip():
             return Terms()
-    words = with_digits(words)
-    if not SAYS_YES.search(words) and any(
-        re.search(TOPICS[topic], words, re.IGNORECASE) for topic in ("gst", "bill", "warranty")
-    ):
+    words = with_digits(_small_numbers(words)).replace("परसेंट", "percent")
+    named = {topic for topic in TOPICS if re.search(TOPICS[topic], words, re.IGNORECASE)}
+    others = named & {"gst", "bill", "warranty"}
+    if others and "delivery" not in named and (len(others) > 1 or not SAYS_BOTH.search(words)):
         # "With GST?" and "with delivery?" were asked together, and only GST was answered.
+        # "Yes, the price is with GST" is no promise about the delivery either.
         asked = asked - {"delivery"}
     if any(
         ALL_INCLUDED.search(sentence) and not sentence.endswith("?")
@@ -350,14 +477,29 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
             # "Slip milegi" as the answer to "is it with GST?": this shop takes no GST.
             heard = replace(heard, gst="none", gst_percent=None)
         asked = asked | {"bill"}
+    if "delivery" in named and "gst" not in named and heard.gst == "included":
+        if not SAYS_BOTH.search(words) and not ALL_INCLUDED.search(words):
+            asked = asked - {"gst"}
+    gst_extra, rate = _gst_on_top(words)
+    if heard.gst == "included" and gst_extra:
+        heard = replace(heard, gst="extra", gst_percent=rate)
     if heard.gst is None and PLUS_GST.search(words):
         # "GST alag se nahi" says that it is in the price.
         heard = replace(heard, gst="included" if NOTHING_ON_TOP.search(words) else "extra")
     if heard.gst == "extra" and not SAYS_EXTRA.search(words):
         heard = replace(heard, gst=None, gst_percent=None)
-    if share := DELIVERY_SHARE.search(words):
+    costs = ", ".join(part for part in PARTS_OF_ANSWER.split(words) if not NO_COST.search(part))
+    on_top, share = _delivery_on_top(costs)
+    if on_top:
         # "Delivery का खर्च price के ऊपर 3% लगेगा", also if the agent did not send it.
-        heard = replace(heard, delivery="extra", delivery_percent=float(share[1]))
+        heard = replace(heard, delivery="extra", delivery_percent=share or heard.delivery_percent)
+    elif told := DELIVERY_SHARE.search(costs):
+        heard = replace(heard, delivery="extra", delivery_percent=float(told[1]))
+    if (months := _warranty_said(words, "warranty" in asked)) and (
+        heard.warranty_months not in months
+    ):
+        # "6 months" was once saved as 12.
+        heard = replace(heard, warranty_months=min(months))
     if added := charges(words):
         # "590 plus 600 tempo", also if the agent did not send the tempo.
         heard = replace(heard, delivery="extra", delivery_paise=round(added[0] * 100))

@@ -108,6 +108,8 @@ def test_extras_are_told_only_when_asked():
         ("Just to confirm: 1100 rupees each, 50 chairs. Is that right?", 1100, "a clear yes"),
         # The reader gave back a number that Dubash never said.
         ("जी, ग्यारह सौ रुपये, 24 महीने की वारंटी। यह सही है?", 2, "a clear yes"),
+        ("1100 रुपये, 50 कुर्सियाँ, 24 महीने की वारंटी। यह सही है?", 50, "a clear yes"),
+        ("1100 rupees each, 24 months of warranty. Is that right?", 24, "a clear yes"),
         ("Please just say that all this is right.", 24, "neither yes nor no"),
         ("1100 or 1050 rupees, is that right?", 7, "neither yes nor no"),
         ("1100, so 1050 rupees each. Is that right?", 1050, "a wrong price"),

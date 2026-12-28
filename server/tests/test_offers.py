@@ -251,6 +251,14 @@ def test_brief_refuses_facts_that_reveal_the_limit(db, new_talk, fact):
         (36000, "एक का दाम ₹36000 पूरे के ही लगेगा।", 72000),
         (720, "35500 पूरे के ही मेरा last price है।", 71000),
         (36000, "36020 for all of them.", None),
+        (650, "₹650 सब का same rate है", 65000),
+        (650, "rate ₹650 सब का एक ही है", 65000),
+        (650, "₹650 for all colours", 65000),
+        (650, "₹650 for everything, each piece", 65000),
+        (650, "एक का 650, सब का यही rate", 65000),
+        (None, "₹36000 for all, same rate for everyone", None),
+        # ₹13 for a chair is not likely, so Dubash asks again.
+        (650, "₹650 पूरे के", None),
     ],
 )
 def test_a_total_is_not_the_price_of_one_piece(db, new_talk, say_offer, sent, words, saved):

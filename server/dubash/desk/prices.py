@@ -16,7 +16,8 @@ NUMBER = re.compile(r"(?<![\d.,])\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|(?<![\d.])\d+(?:
 MARKED = re.compile(r"(?:₹|\brs\.?)\s*$", re.IGNORECASE)
 AFTER_MARK = re.compile(rf"\s*(?:/-|{RUPEES}(?![a-z]))", re.IGNORECASE)
 NOT_A_PRICE = re.compile(
-    r"\s*-?\s*(?:%|percent|per cent|प्रतिशत|फ़ीसदी|फीसदी|pieces?|pcs?|peace|nos?\b|units?|chairs?"
+    r"\s*-?\s*(?:%|percent|per cent|प्रतिशत|परसेंट"
+    r"|फ़ीसदी|फीसदी|pieces?|pcs?|peace|nos?\b|units?|chairs?"
     r"|kursi\w*|bricks?|eggs?|cups?|pens?|plates?|copies|cards?|tiles?|bottles?|bags?|sets?|dozen|darjan|days?|din|weeks?|hafte|months?|mahin\w*|years?|saal|hours?"
     r"|ghante|minutes?|baje|am\b|pm\b|kg|kilo|quintals?|tonn?e?s?\b|met(?:re|er)s?\b|packets?|box(?:es)?\b|bori|rolls?\b|grams?|gm|ml|lit\w*|inch\w*|feet|ft|cm|mm|watt|volt"
     r"|th\b|st\b|nd\b|rd\b|taa?rikh|shops?|suppliers?"
