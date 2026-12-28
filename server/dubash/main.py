@@ -63,9 +63,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.guard = guard
     app.state.llm = app.state.speech = app.state.translator = app.state.documents = None
     app.state.search = WebSearch(
-        settings.tavily_api_key,
-        saved=SavedShops(settings.data_path / "shops.json"),
-        exa_key=settings.exa_api_key,
+        settings.tavily_api_key, saved=SavedShops(settings.data_path / "shops.json")
     )
     if settings.sarvam_api_key:
         client = SarvamAI(api_subscription_key=settings.sarvam_api_key.get_secret_value())
@@ -76,7 +74,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.manager = ConversationManager(
         settings, guard, app.state.llm, app.state.speech, translator=app.state.translator
     )
-    search = app.state.search if app.state.search.has_key else None
+    search = app.state.search if settings.tavily_api_key else None
     app.state.assistant = make_assistant(
         settings, app.state.manager, app.state.llm, search, app.state.speech, app.state.translator
     )

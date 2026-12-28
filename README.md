@@ -49,7 +49,7 @@ Practice suppliers are AIs, each with its own voice, mood and hidden lowest pric
 | Bulbul | The suppliers' voices and the spoken report |
 | Saaras | Turning the user's spoken task into text |
 
-The supplier search itself uses [Tavily](https://tavily.com), because Sarvam has no web search. [Exa](https://exa.ai) takes over when Tavily has reached its limit. It needs one free key, `TAVILY_API_KEY` or `EXA_API_KEY`. Without one the app hides the search, and everything else works.
+The supplier search itself uses [Tavily](https://tavily.com), because Sarvam has no web search. It needs a free key, `TAVILY_API_KEY`. Without one the app hides the search, and everything else works.
 
 ## How it works
 
