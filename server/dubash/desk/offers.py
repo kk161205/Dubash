@@ -11,13 +11,15 @@ from typing import Any
 
 from ..clock import india_today, now, spoken_date, to_text
 from ..db import new_id
+from ..dozens import one_of_a_dozen, pieces_in_dozens
 from ..money import format_rupees, rupees_to_paise
 from ..numbers import with_digits
 from ..planner.days import day_named, day_relative, day_said, weekday_named
 from . import lines
 from .brief import NOBODY
+from .conditions import conditions_said
 from .jobs import Job, count_of, job_of, together, true_reasons
-from .prices import numbers_said, with_rupees
+from .prices import advances, charges, numbers_said, with_rupees
 from .rules import (
     MAX_REPEATS,
     Limits,
@@ -31,6 +33,7 @@ from .rules import (
 )
 from .terms import (
     ONLY_A_SLIP,
+    SHARE,
     Needs,
     Terms,
     add_terms,
@@ -456,8 +459,14 @@ def best_offers(db: sqlite3.Connection, task_id: str) -> list[dict[str, Any]]:
     def rank(offer: dict[str, Any]) -> tuple[Any, ...]:
         terms: Terms = offer["terms"]
         near = offer["all_in_paise"] <= lowest * NEARLY_THE_SAME
+        # A price with a condition, such as half of it in advance, is a little worse too.
+        minus = len(terms.drawbacks()) + bool(terms.condition())
         more = (
-            (len(terms.drawbacks()), -(terms.warranty_months or 0), not terms.bill)
+            (
+                minus,
+                -(terms.warranty_months or 0),
+                not terms.bill,
+            )
             if near
             else (0, 0, False)
         )
@@ -647,6 +656,8 @@ HALF = re.compile(
 
 def _can_do_all(words: str, quantity: int) -> bool:
     """ "25 pieces का order ठीक है", also if the agent did not send the 25."""
+    # "Yes, with fifty percent advance" is about no 50 pieces.
+    words = SHARE.sub(" ", with_digits(words))
     return quantity > 1 and any(
         quantity in numbers_said(clause)
         and not clause.endswith("?")
@@ -720,6 +731,7 @@ def _only_what_was_said(
     limits: Limits,
     day_asked: bool = True,
     near: int | None = None,
+    by_the_dozen: bool = False,
 ) -> Offer:
     """Check the agent's claims against the supplier's own words.
 
@@ -727,7 +739,10 @@ def _only_what_was_said(
     """
     if words is None:
         return replace(heard, confirmed=False, final=False)
-    words = with_rupees(words, limits.quantity)
+    # "Ek dozen 5160" is 430 for one, and "2 dozen" are 24 pieces.
+    of_a_dozen = one_of_a_dozen(words) if limits.quantity > 1 else None
+    beside = {rupees_to_paise(one) for one in (*charges(with_digits(words)), *advances(words))}
+    words = with_rupees(pieces_in_dozens(words), limits.quantity)
     said, refused = _amounts(words)
     if heard.quantity is not None and heard.quantity < limits.quantity:
         counted = heard.quantity in numbers_said(words) or COUNT_IN_WORDS.search(words)
@@ -765,7 +780,10 @@ def _only_what_was_said(
     totals = {rupees_to_paise(one.replace(",", "")) for one in ALL_COST.findall(words)}
     totals = set() if for_each else totals - {0}
     near = near or limits.max_price_paise
-    if len(totals) == 1 and limits.quantity > 1:
+    if of_a_dozen:
+        # "430 each, 5160 a dozen" names the price of one too.
+        price = next((one for one in said if one and abs(one - of_a_dozen) <= 100), of_a_dozen)
+    elif len(totals) == 1 and limits.quantity > 1:
         price = _share_of_total(totals.pop(), limits.quantity, near)
     elif price is not None and total_said and price * limits.quantity in said:
         # "36,000 for all of them" was divided correctly by the agent.
@@ -778,6 +796,11 @@ def _only_what_was_said(
         price = None
     elif len(said) == 1:
         price = said.pop()
+        if by_the_dozen and near and abs(math.log(price / 12 / near)) < abs(math.log(price / near)):
+            price = round(price / 12)  # "5160 last", after "a dozen is 5400".
+    elif price is not None and not said and price in beside:
+        # "Yes, but 500 for the ladder" is no price of 500.
+        price = None
     elif price in refused - said:
         # "650 is not possible" is not an offer of 650.
         price = None
@@ -792,12 +815,17 @@ def _only_what_was_said(
 
 
 def _save(
-    db: sqlite3.Connection, conversation_id: str, heard: Offer, original_words: str | None
+    db: sqlite3.Connection,
+    conversation_id: str,
+    heard: Offer,
+    original_words: str | None,
+    new_terms: bool = False,
 ) -> tuple[str, Offer]:
     """Save the offer, and return it as the desk understands it.
 
     An offer counts as confirmed only if Dubash was told to repeat these same terms, so
     the agent cannot skip repeating them back. New terms replace the older offer.
+    With `new_terms`, the yes came with a cost or a condition that was not repeated yet.
     """
     moment = to_text(now())
     previous = db.execute(
@@ -839,6 +867,7 @@ def _save(
             and original_words is not None
             and original_words != previous["original_words"]
             and _said_yes(original_words.replace("’", "'"))
+            and not new_terms
         )
         confirmed = bool(previous["confirmed"]) or (
             (heard.confirmed or answered_yes)
@@ -1244,7 +1273,10 @@ def record_offer(
         " AND price_paise > 0), (SELECT usual_price_paise FROM tasks WHERE id = ?)) AS near",
         (conversation["id"], conversation["task_id"]),
     ).fetchone()
-    heard = _only_what_was_said(heard, original_words, limits, day_asked, known["near"])
+    by_the_dozen = any(one_of_a_dozen(words) for words in earlier)
+    heard = _only_what_was_said(
+        heard, original_words, limits, day_asked, known["near"], by_the_dozen
+    )
     if heard.quantity is not None and heard.quantity > limits.quantity:
         # "I have 200" means enough for this order. The repeat asks about the order itself.
         heard = replace(heard, quantity=limits.quantity)
@@ -1256,14 +1288,26 @@ def record_offer(
             asked |= {"gst"}  # A shop that gives only a slip puts no tax on top.
     if "delivery" in asked and load_terms(db, conversation["id"]).delivery == "extra":
         asked -= {"delivery"}  # "How much is the delivery?" has no yes.
-    terms = add_terms(
-        db, conversation["id"], only_what_was_said(heard_terms or Terms(), original_words, asked)
-    )
-    offer_id, offer = _save(db, conversation["id"], heard, original_words)
+    before = load_terms(db, conversation["id"])
+    told = only_what_was_said(heard_terms or Terms(), original_words, asked)
+    if original_words:
+        told = replace(told, **conditions_said(original_words, limits.quantity))
+        if (
+            before.least
+            and not told.least
+            and (_said_yes(original_words) or _can_do_all(original_words, limits.quantity))
+        ):
+            told = replace(told, least=0)
+    terms = add_terms(db, conversation["id"], told)
+    new_terms = terms.asks_more_than(before)
+    if new_terms:
+        heard = replace(heard, confirmed=False)
+    offer_id, offer = _save(db, conversation["id"], heard, original_words, new_terms)
     offer = replace(
         offer,
         all_in_paise=offer.price_paise and terms.all_in(offer.price_paise, limits.quantity),
         lacks_need=bool(terms.problems(limits.needs)),
+        least=terms.least or 0,
         open_questions=len(questions(terms, limits.needs, job.buys)),
     )
     talk, same_round = _talk_so_far(db, conversation, offer)
@@ -1293,6 +1337,8 @@ def record_offer(
                 job,
                 pick_up=terms.delivery == "none",
             )
+        elif move is Move.ASK_TERMS and terms.least:
+            english, hindi = lines.fewer_wanted(limits.quantity, job)
         elif move is Move.ASK_TERMS:
             english, hindi = lines.terms_wanted(limits.quantity, limits.needed_by, job)
         elif move is Move.REPEAT_BACK:

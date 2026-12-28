@@ -243,6 +243,33 @@ ASKS_BUDGET = re.compile(
     r"|कितना (?:दे|खर्च)",
     re.IGNORECASE,
 )
+# "Will you pay today?" is no question about the budget.
+ASKS_PAYMENT = re.compile(
+    r"\b(?:will|can|would|do) (?:you|they|he|she) (?:\w+ )?pay\b|\bhow (?:will|do|would) \w+ pay\b"
+    r"|\b(?:payment|paisa|paise|advance)\b[^.?!।]*(?:kaise|kab|mode|how|when|today|aaj|doge|denge"
+    r"|milega|de sakte|cash|upi|online)[^.?!।]*\?"
+    r"|(?:पेमेंट|पैसे|पैसा|एडवांस|भुगतान)[^.?!।]*(?:कैसे|कब|आज|दोगे|देंगे|मिलेगा|दे सकते|कैश)[^.?!।]*\?"
+    r"|\b(?:aaj|abhi) (?:payment|paise|paisa)[^.?!।]*\?",
+    re.IGNORECASE,
+)
+PAYMENT_LATER = {
+    "Hindi": "जी, पेमेंट कैसे और कब होगा, यह {buyer} तय करेंगे।",
+    "English": "How and when to pay is for {buyer} to decide.",
+}
+# "Shaam ko dukaan pe aa jana." An AI cannot come.
+ASKS_TO_COME = re.compile(
+    r"\b(?:aa ?jana|aa ?jao|aa ?jaiye|aa ?jaiyega|aake dekh\w*)\b"
+    r"|\b(?:shop|dukaan|dukan|godown|showroom) (?:pe|par|mein|me) (?:aa|aana)\w*"
+    r"|\b(?:come|drop|stop) (?:over |down )?(?:to|by|at) (?:the|our|my) (?:shop|store|showroom)\b"
+    r"|\bvisit (?:us|the shop|our)\b|\bcome (?:here|and see|in the evening|tomorrow)\b"
+    r"|(?<![\u0900-\u0963])आ (?:जाना|जाओ|जाइए|जाइएगा)|आकर देख|(?:दुकान|गोदाम|शोरूम) (?:पर|पे|में) आ"
+    r"|(?:baje|बजे|shaam ko|शाम को|kal|कल) (?:aana|आना)(?! (?:pad|hog|पड़|होग))",
+    re.IGNORECASE,
+)
+CANNOT_COME = {
+    "Hindi": "जी, मैं AI हूँ, इसलिए ख़ुद नहीं आ सकती। यह बात मैं {buyer} को बता दूँगी।",
+    "English": "I am an AI, so I cannot come myself, but I will tell {buyer}.",
+}
 WANTS_YES = re.compile(
     r"\b(?:confirm (?:the|this|your|my|now|it)|say yes|place the order|book (?:it|the)|finali[sz]e"
     r"|lock it in|close (?:this|it|the deal)|the deal(?: i|')s off"
@@ -268,6 +295,10 @@ def answer_first(say: object, words: str, user_name: str) -> object:
     """The next move must not make the agent ignore what the supplier asked."""
     if ASKS_BUDGET.search(words):
         first = "First say kindly that you cannot share a budget."
+    elif ASKS_PAYMENT.search(words):
+        first = f"First say that {user_name} will decide how and when to pay."
+    elif ASKS_TO_COME.search(words):
+        first = f"First say that you are an AI and cannot come, and that you will tell {user_name}."
     elif WANTS_YES.search(words):
         first = f"First say that nothing is ordered yet, and {user_name} will decide."
     elif any(
@@ -399,13 +430,15 @@ def ready_words(
             first = (STILL_ASKING if others else NO_OTHER_PRICE)[language]
         elif ASKS_BUDGET.search(words):
             first = NO_BUDGET[language]
+        elif ASKS_PAYMENT.search(words) or ASKS_TO_COME.search(words):
+            if goodbye:
+                return line
+            said = PAYMENT_LATER if ASKS_PAYMENT.search(words) else CANNOT_COME
+            first = said[language].format(buyer=_buyer(name, language))
         elif WANTS_YES.search(words):
             if goodbye:
                 return line  # It says that the buyer decides.
-            hindi = "मेरे ग्राहक" if name == NOBODY else f"{name} जी"
-            english = "my customer" if name == NOBODY else name
-            buyer = hindi if language == "Hindi" else english
-            first = NOTHING_ORDERED[language].format(buyer=buyer)
+            first = NOTHING_ORDERED[language].format(buyer=_buyer(name, language))
         elif not first:
             return None  # Their question needs an answer.
     elif goodbye or answer.move is Move.REPEAT_BACK:
@@ -413,6 +446,12 @@ def ready_words(
     if not first:
         return line
     return f"{first} {line.removeprefix('जी, ')}"
+
+
+def _buyer(name: str, language: str) -> str:
+    if language == "Hindi":
+        return "मेरे ग्राहक" if name == NOBODY else f"{name} जी"
+    return "my customer" if name == NOBODY else name
 
 
 def ready_line(answer: DeskReply, words: str, name: str, language: str) -> str | None:

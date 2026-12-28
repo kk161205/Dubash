@@ -57,6 +57,8 @@ class Offer:
     lacks_need: bool = False
     # GST, delivery or a need that nobody has answered yet.
     open_questions: int = 0
+    # The smallest order that they take, if the user wants fewer.
+    least: int = 0
 
     @property
     def has_missing_terms(self) -> bool:
@@ -125,8 +127,10 @@ def still_bargaining(talk: Talk, offer: Offer) -> bool:
 
 
 def has_bad_terms(limits: Limits, offer: Offer) -> bool:
-    return (offer.quantity is not None and offer.quantity < limits.quantity) or (
-        offer.delivery_date is not None and offer.delivery_date > limits.needed_by
+    return (
+        bool(offer.least)
+        or (offer.quantity is not None and offer.quantity < limits.quantity)
+        or (offer.delivery_date is not None and offer.delivery_date > limits.needed_by)
     )
 
 

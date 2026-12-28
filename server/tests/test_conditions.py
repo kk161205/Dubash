@@ -1,0 +1,180 @@
+"""Prices with a string attached. The critic played these shops by hand on 28 December."""
+
+import json
+from datetime import date
+
+import pytest
+
+from dubash.api.tools import ASKS_BUDGET, ASKS_PAYMENT, ASKS_TO_COME
+from dubash.conversations.guards import PROMISES_ITSELF, WANTS_PERSON, safe_reaction
+from dubash.conversations.store import language_of
+from dubash.desk.conditions import conditions_said
+from dubash.desk.offers import best_offers
+from dubash.desk.terms import Terms
+from dubash.dozens import one_of_a_dozen
+from dubash.planner.days import day_named
+from dubash.reporter.report import gather_facts, write_report
+
+TODAY = date(2026, 12, 28)
+
+
+@pytest.mark.parametrize(
+    ("words", "paise"),
+    [
+        ("ek dozen 5160 last, 2 dozen lo", 43000),
+        ("chairs dozen ke hisaab se dete hain, ek dozen ka 5400", 45000),
+        ("एक दर्जन 5400", 45000),
+        ("5400 per dozen", 45000),
+        ("2 dozen ka 10320", 43000),
+        ("5160 ka ek dozen", 43000),
+        ("430 each, 2 dozen lo", None),
+        ("2 dozen, 430 each", None),
+        ("430 में दे दूँगा", None),
+    ],
+)
+def test_the_price_of_one_from_a_dozen(words, paise):
+    assert one_of_a_dozen(words) == paise
+
+
+def test_a_price_for_a_dozen_is_never_the_price_of_one(db, new_talk, say_offer):
+    talk = new_talk("Dozen shop")
+    say_offer(talk, 5400, original_words="ek dozen ka 5400, 1 January tak")
+    price = "SELECT price_paise FROM offers WHERE valid = 1"
+    assert db.execute(price).fetchone()[0] == 45000
+    # The next price is by the dozen too, although nobody says it again.
+    say_offer(
+        talk,
+        5160,
+        original_words="achha 5160 last",
+        earlier_words=["ek dozen ka 5400, 1 January tak"],
+    )
+    assert db.execute(price).fetchone()[0] == 43000
+
+
+@pytest.mark.parametrize(
+    ("words", "condition"),
+    [
+        ("440 only with 50% advance today, else 500", "50% paid in advance today"),
+        ("yes with fifty percent advance", "50% paid in advance"),
+        ("Yes, only if you pay today", "the payment made today"),
+        ("आज पेमेंट करो तो 430", "the payment made today"),
+        ("5000 advance dena padega", "5000 rupees paid in advance"),
+        ("पूरा पेमेंट पहले", "the full amount paid in advance"),
+        ("कैश में 430", "payment in cash"),
+        ("kam se kam 2 dozen lena padega", "a minimum order of 24"),
+        ("24 se kam nahi bechte", "a minimum order of 24"),
+        ("sirf dozen mein milta hai", "a minimum order of 24"),
+        ("advance nahi chahiye", ""),
+        ("will you pay today?", ""),
+        ("today's price is 440", ""),
+        ("430 se kam nahi hoga", ""),
+        ("We don't go below 430 for this order", ""),
+        ("at least 430 lagega", ""),
+        ("minimum order 10 pieces", ""),
+    ],
+)
+def test_the_condition_of_a_price(words, condition):
+    assert Terms(**conditions_said(words, 20)).condition() == condition
+
+
+def test_a_condition_is_read_back_and_the_user_sees_it(db, task, new_talk, say_offer):
+    talk = new_talk("City")
+    first = "440 only with 50% advance today, else 500. 1 January tak, last price"
+    reply = say_offer(talk, 440, original_words=first, final=True)
+    assert reply["move"] == "REPEAT_BACK" and "50% paid in advance today" in reply["say"]
+    assert say_offer(talk, 440, confirmed=True, original_words="Yes, right.")["move"] == "HOLD"
+    db.execute("UPDATE conversations SET state = 'finished', outcome = 'offer'")
+    facts = gather_facts(db, task)
+    assert "This price needs 50% paid in advance today." in write_report(facts, "English")
+    assert "आज ही 50% एडवांस देने पर" in write_report(facts, "Hindi")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["Yes, but with 50% advance", "हाँ, पर 500 सीढ़ी का मत भूलना", "हाँ, 200 तो लेबर का लगेगा"],
+)
+def test_a_yes_with_a_new_cost_is_read_back_again(db, new_talk, say_offer, answer):
+    talk = new_talk("City")
+    first = say_offer(talk, 430, original_words="430 last price, 1 January tak", final=True)
+    assert first["move"] == "REPEAT_BACK"
+    again = say_offer(talk, 430, confirmed=True, original_words=answer)
+    assert again["move"] == "REPEAT_BACK"
+    offer = db.execute("SELECT * FROM offers WHERE valid = 1").fetchone()
+    assert (offer["price_paise"], offer["confirmed"]) == (43000, 0)
+    assert say_offer(talk, 430, confirmed=True, original_words="Yes, right.")["move"] == "HOLD"
+
+
+def test_a_shop_that_sells_only_more_is_asked_once(db, task, new_talk, say_offer):
+    talk = new_talk("Bulk")
+    words = "430 each last price, 1 January tak, minimum order 60 pieces"
+    reply = say_offer(talk, 430, original_words=words, final=True)
+    assert reply["move"] == "ASK_TERMS"
+    assert say_offer(talk, 430, original_words="Nahi, itna kam nahi")["move"] == "DECLINE"
+    assert not best_offers(db, task)
+
+
+def test_the_shop_may_still_take_the_small_order(new_talk, say_offer):
+    talk = new_talk("Bulk")
+    words = "430 each last price, 1 January tak, minimum order 60 pieces"
+    say_offer(talk, 430, original_words=words, final=True)
+    assert say_offer(talk, 430, original_words="Theek hai, de denge")["move"] == "REPEAT_BACK"
+
+
+def test_no_gst_on_top_without_a_bill(db, new_talk, say_offer):
+    talk = new_talk("Local", terms=False)
+    say_offer(
+        talk,
+        370,
+        original_words="370, 1 January tak. लोकल पर GST बिल नहीं मिलेगा",
+        gst="extra",
+        bill=False,
+    )
+    terms = json.loads(db.execute("SELECT terms FROM offer_terms").fetchone()[0])
+    assert (terms["gst"], terms["bill"]) == ("none", False)
+
+
+@pytest.mark.parametrize(
+    ("words", "day"),
+    [
+        ("2 tareekh tak", date(2027, 1, 2)),
+        ("दो तारीख तक", date(2027, 1, 2)),
+        ("30 tareekh", date(2026, 12, 30)),
+        ("by the 2nd", date(2027, 1, 2)),
+        ("on the 2nd floor", None),
+        ("5 January", date(2027, 1, 5)),
+        ("2 din mein", None),
+    ],
+)
+def test_a_day_without_a_month_is_the_next_one(words, day):
+    assert day_named(words, TODAY) == day
+
+
+def test_an_ai_does_not_promise_to_come_or_pay():
+    assert safe_reaction("जी, शाम को आ जाऊँगी", "Hindi") is None
+    assert safe_reaction("Sure, I will come in the evening", "English") is None
+    assert PROMISES_ITSELF.search("मैं आज ही पेमेंट कर दूँगी")
+    assert not PROMISES_ITSELF.search("जी, मैं उन्हें बता दूँगी")
+    assert ASKS_TO_COME.search("shaam ko dukaan pe aa jana")
+    assert not ASKS_TO_COME.search("main kal aa jaunga")
+    assert ASKS_PAYMENT.search("Will you pay today?")
+    assert not ASKS_BUDGET.search("Will you pay today?")
+
+
+@pytest.mark.parametrize(
+    ("words", "wants"),
+    [
+        ("pehle batao tum robot ho kya? insaan se baat karao", True),
+        ("किसी इंसान से बात कराओ", True),
+        ("I want to talk to a real person", True),
+        ("I don't talk to machines", True),
+        ("malik se baat karke batata hoon", False),
+        ("Are you a real person?", False),
+        ("robot ho kya?", False),
+    ],
+)
+def test_who_wants_a_person(words, wants):
+    assert bool(WANTS_PERSON.search(words)) is wants
+
+
+def test_one_hinglish_line_is_hindi():
+    assert language_of("50 piece loge to 460, 100 loge to 410 padega") == "Hindi"

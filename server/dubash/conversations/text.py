@@ -23,7 +23,14 @@ from ..desk.terms import TOPICS
 from ..llm import talking
 from ..numbers import with_digits
 from ..suppliers.brain import SupplierBrain
-from .guards import HUMAN_CLAIM, ORDERS, calls_it_fine, says_confirmed
+from .guards import (
+    HUMAN_CLAIM,
+    ORDERS,
+    PROMISES_ITSELF,
+    WANTS_PERSON,
+    calls_it_fine,
+    says_confirmed,
+)
 from .store import Turn, language_in_talk, language_of, outcome_of, save_conversation
 
 AGENT = PROGRAM / "agent"
@@ -56,6 +63,15 @@ AGREES_NOTHING = (
 )
 
 
+CANNOT_COME = (
+    "(Nobody heard that. You are an AI, so you cannot come, pay or fetch anything. Say it again in"
+    " the same language: you will pass it on to your customer.)"
+)
+PERSON_WANTED = {
+    "Hindi": "जी, मैं AI असिस्टेंट हूँ। मैं {buyer} को बता दूँगी कि आप सीधे उनसे बात करना चाहते हैं। धन्यवाद, नमस्ते।",
+    "English": "I understand. I am an AI assistant, so I will tell {buyer} that you want to speak"
+    " to them directly. Thank you, goodbye.",
+}
 NOT_CONFIRMED_YET = (
     "(Nobody heard that. Nothing is confirmed yet, because the shop has not agreed to the whole"
     " order. Call confirm_terms, or say it again without that.)"
@@ -160,6 +176,7 @@ class TextSession:
         self._stop = stop or threading.Event()
         self._tools = agent_tools(confirming)
         self._clock_ms = 0
+        self._buyer = NOBODY
         self.turns: list[Turn] = []
 
     def run(self) -> None:
@@ -174,6 +191,7 @@ class TextSession:
             again = None if self._confirming else second_opening(db, self._id)
         finally:
             db.close()
+        self._buyer = brief.user_name
         self._messages = [
             {"role": "system", "content": agent_prompt(brief)},
             {"role": "user", "content": "(The supplier has answered.)"},
@@ -219,6 +237,8 @@ class TextSession:
 
     def _dubash(self) -> str:
         """Let Dubash use tools until it has something to say."""
+        if goodbye := self._person_wanted():
+            return goodbye
         spoken: list[str] = []
         corrected, wrong_at, asked_desk = 0, 0, False
         for tries in range(MAX_TOOL_ROUNDS):
@@ -239,7 +259,8 @@ class TextSession:
                 orders = not self._confirming and ORDERS.search(message.content)
                 fine = not self._confirming and calls_it_fine(message.content)
                 early = self._confirming and says_confirmed(message.content) and not self._matched()
-                if wrong or human or orders or fine or early:
+                comes = PROMISES_ITSELF.search(message.content)
+                if wrong or human or orders or fine or early or comes:
                     # The model misheard a price, such as 270 for 260. It must not be said.
                     wrong_at = wrong_at or len(self._messages)
                     corrected += 1
@@ -255,6 +276,8 @@ class TextSession:
                             if orders
                             else NOT_CONFIRMED_YET
                             if early
+                            else CANNOT_COME
+                            if comes
                             else AGREES_NOTHING,
                         }
                     )
@@ -310,6 +333,20 @@ class TextSession:
                 spoken.append(ready)
                 break
         return " ".join(spoken) or "..."
+
+    def _person_wanted(self) -> str | None:
+        """The first time is enough. The model once went on asking for the price."""
+        last = self.turns[-1] if self.turns else None
+        if last is None or last.speaker != "supplier" or not WANTS_PERSON.search(last.text):
+            return None
+        saved = self._use_tool("request_human", json.dumps({"reason": last.text}))
+        done = self._use_tool("finish_conversation", json.dumps({"outcome": "human"}))
+        if "error" in saved or "error" in done or not outcome_of(self._settings, self._id):
+            return None
+        name = self._buyer
+        hindi = "मेरे ग्राहक" if name == NOBODY else f"{name} जी"
+        buyer = hindi if last.language == "Hindi" else "my customer" if name == NOBODY else name
+        return PERSON_WANTED[last.language or "English"].format(buyer=buyer)
 
     def _plain_yes(self, tries: int) -> SimpleNamespace | None:
         """A clear yes to the terms is saved by code. The model once heard three and saved none."""

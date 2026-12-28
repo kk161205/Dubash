@@ -43,6 +43,35 @@ HUMAN_CLAIM = re.compile(
 )
 
 
+# "जी, शाम को आ जाऊँगी". An AI comes nowhere, and it pays and fetches nothing.
+PROMISES_ITSELF = re.compile(
+    r"(?:आ(?: ही)? जाऊ|आऊ|पहुँच(?: जा)?ऊ|पहुंच(?: जा)?ऊ|ले जाऊ|उठा लूँ|उठा लूं)[\u0900-\u0963]*"
+    r"|(?:पैसे|पेमेंट|एडवांस|payment|advance) (?:आज ही |अभी )?"
+    r"(?:कर|दे|भेज) (?:दूँ|दूं|देती)[\u0900-\u0963]*"
+    r"|\b(?:aa jaungi|aa jaoongi|aaungi|aaoongi|le jaungi|utha lungi)\b"
+    r"|\bI(?:'ll| will| can)(?: \w+)? "
+    r"(?:come|visit|drop by|pick (?:it|them) up|collect|pay|fetch)\b",
+    re.IGNORECASE,
+)
+# "Insaan se baat karao". Asking whether this is a person is something else.
+_PERSON = r"(?:insaan|insan|aadmi|admi|bande|इंसान|इन्सान|आदमी|बंदे)"
+WANTS_PERSON = re.compile(
+    rf"{_PERSON} (?:se|ko|से|को) (?:hi |ही )?(?:(?:baat|baath|बात) )?"
+    r"(?:kara|karv|karw|karn|karu|karo|kareng|do\b|bula|करा|करव|करन|करूँ|करूं|करेंग|दो|दीजिए|बुला)"
+    r"|\b(?:malik|owner|customer|buyer|sahab|sir|मालिक|ग्राहक|ओनर|साहब) (?:se|से) "
+    r"(?:seedh[ei] |सीधे )?"
+    r"(?:baat|बात) (?:kara|karw|karv|करा|करव)"
+    r"|\b(?:talk|speak|connect me|put me through)(?: directly)? (?:to|with) "
+    r"(?:a |an |some |the |your )?"
+    r"(?:real |actual |live )?(?:person|human|someone real|buyer|owner|customer|boss|manager)\b"
+    r"|\b(?:get|give|put) me (?:a|the) (?:real )?(?:person|human)\b"
+    r"|(?:robot|machine|ai|रोबोट|मशीन|एआई) (?:se|से) (?:baat |बात )?(?:nahi|nahin|नहीं)"
+    r"|\b(?:don.?t|won.?t|not|never) (?:talk|speak)(?:ing)? (?:to|with) "
+    r"(?:a |any )?(?:robot|machine|ai|bot)s?\b",
+    re.IGNORECASE,
+)
+
+
 def says_confirmed(words: str) -> bool:
     """A question such as "is it confirmed?" claims nothing."""
     return any(
@@ -87,7 +116,7 @@ def safe_reaction(text: str | None, language: str) -> str | None:
     text = " ".join(without_markup(text or "").split()).strip(' "')
     if not text or len(text.split()) > MOST_WORDS or language_of(text) != language:
         return None
-    wrong = (NOT_IN_A_REACTION, HUMAN_CLAIM, ORDERS, AGREES, OTHER_OFFER)
+    wrong = (NOT_IN_A_REACTION, HUMAN_CLAIM, ORDERS, AGREES, OTHER_OFFER, PROMISES_ITSELF)
     if any(one.search(with_digits(text)) for one in wrong):
         return None
     return text if text[-1] in ".!।" else text + ("।" if language == "Hindi" else ".")

@@ -20,7 +20,7 @@ NOT_A_PRICE = re.compile(
     r"|फ़ीसदी|फीसदी|pieces?|pcs?|peace|nos?\b|units?|chairs?"
     r"|kursi\w*|bricks?|eggs?|cups?|pens?|plates?|copies|cards?|tiles?|bottles?|bags?|sets?|dozen|darjan|days?|din|weeks?|hafte|months?|mahin\w*|years?|saal|hours?"
     r"|ghante|minutes?|baje|am\b|pm\b|kg|kilo|quintals?|tonn?e?s?\b|met(?:re|er)s?\b|packets?|box(?:es)?\b|bori|rolls?\b|grams?|gm|ml|lit\w*|inch\w*|feet|ft|cm|mm|watt|volt"
-    r"|th\b|st\b|nd\b|rd\b|taa?rikh|shops?|suppliers?"
+    r"|th\b|st\b|nd\b|rd\b|ta+r[ie]+kh|shops?|suppliers?"
     r"|jan\w*|feb\w*|mar(?:ch)?\b|apr\w*|may\b|june?|july?|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*"
     r"|पीस|नग|कुर्सि\S*|कुर्सी|बोतल\S*|बैग\S*|दिन|हफ़्त\S*|हफ्त\S*|महीन\S*|साल|घंट\S*|मिनट|बजे|किलो|क्विंटल|लीटर|मीटर|इंच"
     r"|बोरी|बोरे|पैकेट|डिब्ब\S*|फुट"
@@ -50,13 +50,19 @@ MONTH = (
     r"|जनवरी|फ़रवरी|फरवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर)"
 )
 DATE_AFTER = re.compile(
-    rf"\s*(?:st|nd|rd|th)?\s*(?:of\s+)?(?:{MONTH}|\btaa?rikh|तारीख)", re.IGNORECASE
+    rf"\s*(?:st|nd|rd|th)?\s*(?:of\s+)?(?:{MONTH}|\bta+r[ie]+kh|तारीख)", re.IGNORECASE
 )
 DATE_BEFORE = re.compile(rf"{MONTH}\s*$", re.IGNORECASE)
 # What the shop adds for bringing it is not the price of the thing.
 CHARGE = (
-    r"(?:tempo|transport\w*|deliver\w*|freight|bhada|bhaada|auto|courier|cartage|loading|visit"
-    r"|टेम्पो|टेंपो|ट्रांसपोर्ट|डिलीवर\S*|डिलिवर\S*|भाड़ा|ऑटो|गाड़ी|विज़िट|विजिट)"
+    r"(?:tempo|transport\w*|deliver\w*|freight|bhada|bhaada|auto|courier|cartage|loading|unloading|hamali|labou?r|ladder|seedhi|sidhi|visit"
+    r"|टेम्पो|टेंपो|ट्रांसपोर्ट|डिलीवर\S*|डिलिवर\S*|भाड़ा|ऑटो|गाड़ी|विज़िट|विजिट"
+    r"|लोडिंग|हमाली|लेबर|मज़दूरी|मजदूरी|सीढ़ी|सीढ़ी|लदाई)"
+)
+# "₹5,000 advance" is a part of the price, and not the price.
+IN_ADVANCE = re.compile(
+    rf"\s*(?:/-|{RUPEES})?\s*(?:ka |का |as |in )?(?:advance|token|bayana|deposit|एडवांस|टोकन|बयाना)",
+    re.IGNORECASE,
 )
 # "40 की delivery हो जाएगी" brings 40 pieces.
 BROUGHT = re.compile(
@@ -65,7 +71,8 @@ BROUGHT = re.compile(
 # "I can deliver 40 by 2 January" once read as a cost of ₹40.
 WILL_BRING = re.compile(r"\bdeliver(?: (?:all|the|these|your))?\s*$", re.IGNORECASE)
 CHARGE_AFTER = re.compile(
-    rf"\s*(?:/-|{RUPEES})?\s*(?:for |ka |ki |ke |का |की |के |extra |more )?(?:the )?{CHARGE}",
+    rf"\s*(?:/-|{RUPEES})?\s*(?:to |toh |तो )?"
+    rf"(?:for |ka |ki |ke |का |की |के |extra |more )?(?:the )?{CHARGE}",
     re.IGNORECASE,
 )
 ALL_OF_THEM = re.compile(
@@ -109,6 +116,16 @@ def charges(text: str) -> list[float]:
     ]
 
 
+def advances(words: str) -> list[float]:
+    """What they want in advance, in rupees."""
+    text = with_digits(words)
+    return [
+        float(found[0].replace(",", ""))
+        for found in NUMBER.finditer(text)
+        if IN_ADVANCE.match(text, found.end())
+    ]
+
+
 def _is_charge(text: str, found: re.Match[str]) -> bool:
     marked = MARKED.search(text[: found.start()]) or AFTER_MARK.match(text, found.end())
     if not marked and ALL_OF_THEM.search(text[: found.start()]):
@@ -131,7 +148,8 @@ def with_rupees(words: str, quantity: int = 1) -> str:
     marked = {
         found.start()
         for found in numbers
-        if MARKED.search(text[: found.start()]) or AFTER_MARK.match(text, found.end())
+        if (MARKED.search(text[: found.start()]) or AFTER_MARK.match(text, found.end()))
+        and not IN_ADVANCE.match(text, found.end())
     }
     charged = {found.start() for found in numbers if _is_charge(text, found)}
     # If one price has its sign, a bare number beside it is something else.
@@ -156,6 +174,8 @@ def with_rupees(words: str, quantity: int = 1) -> str:
 def _looks_like_price(text: str, found: re.Match[str], quantity: int) -> bool:
     value = float(found[0].replace(",", ""))
     if value > 10_000_000 or not value or NOT_A_PRICE.match(text, found.end()):
+        return False
+    if IN_ADVANCE.match(text, found.end()):
         return False
     if CONTACT_AFTER.match(text, found.end()) or NAME_BEFORE.search(text[: found.start()]):
         return False

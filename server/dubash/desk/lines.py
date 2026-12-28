@@ -135,6 +135,14 @@ def terms_wanted(count: int, day: date, job: Job) -> tuple[str, str]:
     )
 
 
+def fewer_wanted(count: int, job: Job) -> tuple[str, str]:
+    """They sell only larger orders."""
+    return (
+        f"The order is for {job.count(count)[0]} only. Could you sell just {count}?",
+        f"जी, ऑर्डर सिर्फ़ {job.count(count)[1]} का है। क्या आप इतने ही दे पाएँगे?",
+    )
+
+
 def repeat(
     order: str, price: int, count: int, day: date, terms: Terms, job: Job
 ) -> tuple[str, str]:
@@ -194,4 +202,6 @@ def terms_in_hindi(terms: Terms) -> list[str]:
         parts.append("वारंटी के साथ")
     elif terms.warranty_months:
         parts.append(f"{terms.warranty_months} महीने की वारंटी")
+    if condition := terms.condition(hindi=True):
+        parts.append(condition)
     return parts

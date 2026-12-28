@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, ValidationError
 from ..desk.jobs import Kind
 from ..desk.prices import how_many, numbers_said
 from ..desk.terms import TOPICS, Needs
+from ..dozens import DOZEN, PER_DOZEN, price_of_a_dozen
 from ..languages import A_FEW, LANGUAGES, UserLanguage, language_of_request
 from ..money import format_rupees, rupees_to_paise
 from ..numbers import with_digits
@@ -265,30 +266,11 @@ def _other_brand(brand: str | None, item: str | None) -> str | None:
     return None if named else brand or None
 
 
-DOZEN = r"(?:dozens?|darjan|दर्जन)"
 SO_MANY_DOZEN = re.compile(
     rf"(?<![\w\u0900-\u0963.,])(\d+(?:\.\d+)?|{'|'.join(A_FEW)})\s+(?:a )?{DOZEN}"
     rf"|(?<![\d.,])(\d+){DOZEN}",
     re.IGNORECASE,
 )
-RUPEES_WORD = r"(?:rupees?|rupay[ae]|rupiye|rs\.?|रुपये|रुपए|रूपये)"
-A_PRICE = r"(\d[\d,]*(?:\.\d+)?)"
-# "90 a dozen", "90 rupaye darjan", "90/dozen" and "a dozen for 90".
-PER_DOZEN = re.compile(
-    rf"(?:₹|rs\.?)\s*{A_PRICE}\s*(?:(?:a|per|each|ek|prati|har|प्रति|हर|एक|for a)\s+|/\s*)?{DOZEN}"
-    rf"|{A_PRICE}\s*(?:{RUPEES_WORD}\s*(?:(?:a|per|each|ek|prati|har|प्रति|हर|एक|for a)\s+|/\s*)?"
-    rf"|(?:a|per|each|ek|prati|har|प्रति|हर|एक|for a)\s+|/\s*){DOZEN}"
-    rf"|{A_PRICE}\s*{DOZEN}\s*(?:se|max|tak|से|तक)"
-    rf"|(?<![\w\u0900-\u0963])(?:(?:a|per|each|every|ek|prati|har|प्रति|हर|एक)\s+)?{DOZEN}\s*"
-    rf"(?:ka|ke|का|के|for|at|is)\s*(?:₹|rs\.?)?\s*{A_PRICE}",
-    re.IGNORECASE,
-)
-
-
-def price_of_a_dozen(words: str) -> float | None:
-    found = PER_DOZEN.findall(with_digits(words))
-    # The latest one counts, because people change their mind.
-    return float(next(filter(None, found[-1])).replace(",", "")) if found else None
 
 
 def _dozens(words: str, quantity: int | None) -> int | None:

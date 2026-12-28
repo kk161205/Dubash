@@ -185,6 +185,28 @@ def day_relative(words: str, today: date) -> date | None:
     return None
 
 
+# "2 tareekh tak", "दूसरी तारीख" and "by the 2nd": the next day with that number.
+ORDINALS = {
+    "pehli": 1, "पहली": 1, "doosri": 2, "dusri": 2, "दूसरी": 2, "teesri": 3, "tisri": 3, "तीसरी": 3,
+    "chauthi": 4, "चौथी": 4, "paanchvi": 5, "पाँचवीं": 5, "पांचवीं": 5,
+}  # fmt: skip
+IN_WORDS = {word: count for word, count in COUNTS.items() if word != "a"} | ORDINALS
+DAY_OF_MONTH = re.compile(
+    rf"(?<![\w\u0900-\u0963.,])(\d{{1,2}}|{'|'.join(sorted(IN_WORDS, key=len, reverse=True))})"
+    r"(?:st|nd|rd|th)?\s*(?:ta+r[ie]+kh|तारीख़?|तारीख़?)"
+    r"|\b(?:by|on|before|till|until)\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b(?!\s*(?:floor|time|shop|street))",
+    re.IGNORECASE,
+)
+
+
+def _next_with_number(number: int, today: date) -> date | None:
+    for ahead in range(62):
+        day = today + timedelta(days=ahead)
+        if day.day == number:
+            return day
+    return None
+
+
 def day_named(words: str, today: date) -> date | None:
     """The date in "by 5 January", if the request names one date and no other."""
     words = unicodedata.normalize("NFC", words)
@@ -196,6 +218,12 @@ def day_named(words: str, today: date) -> date | None:
                 days.add(day if day >= today else day.replace(year=today.year + 1))
             except ValueError:
                 pass
+    if not days:
+        for digits, ordinal in DAY_OF_MONTH.findall(words):
+            said = (digits or ordinal).lower()
+            number = int(said) if said.isdecimal() else IN_WORDS[said]
+            if day := _next_with_number(number, today):
+                days.add(day)
     return days.pop() if len(days) == 1 else None
 
 

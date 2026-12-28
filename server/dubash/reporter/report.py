@@ -91,6 +91,15 @@ def _gains(one: dict[str, Any], best: dict[str, Any], names: dict[str, str]) -> 
                 else f"{name} ने वारंटी के बारे में कुछ नहीं बताया",
             )
         )
+    if less.condition() and not more.condition():
+        found.append(
+            (
+                "sets no condition",
+                "कोई शर्त नहीं रखते",
+                f"{name} wants {less.condition()}",
+                f"{name} का दाम {less.condition(hindi=True)} है",
+            )
+        )
     if more.bill and not less.bill:
         found.append(
             (
@@ -281,6 +290,15 @@ def _warranty(facts: dict[str, Any], rest: str, hindi: bool) -> str:
         return "इसमें वारंटी नहीं है।" if hindi else "It comes without a warranty."
     english, in_hindi_words = months_in_words(months)
     return f"इसमें {in_hindi_words} है।" if hindi else f"It comes with {english}."
+
+
+def _condition(facts: dict[str, Any], rest: str, hindi: bool) -> str:
+    """ "440 only with 50% advance today" is not a price of 440, so the user hears both."""
+    best = facts["best offer"]
+    condition = best and best["terms"].condition(hindi)
+    if not condition or condition in rest:
+        return ""
+    return f"यह दाम {condition} ही है।" if hindi else f"This price needs {condition}."
 
 
 def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
@@ -589,4 +607,5 @@ def write_report(facts: dict[str, Any], language: str) -> str:
         )
     parts = [_drawbacks(facts, hindi), _trade_off(facts, hindi), _others(facts, language)]
     warranty = _warranty(facts, " ".join(filter(None, parts)), hindi)
-    return " ".join(filter(None, (first, warranty, *parts, choice, last)))
+    condition = _condition(facts, " ".join(filter(None, parts)), hindi)
+    return " ".join(filter(None, (first, condition, warranty, *parts, choice, last)))

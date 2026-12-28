@@ -37,6 +37,7 @@ from .desk.sense import Sense, judge, meant_thousands, roughly
 from .desk.terms import TOPICS, Needs, load_terms
 from .desk.units import ANY as ANY_UNIT
 from .desk.units import all_of, per_one, thing_of, unit_of
+from .dozens import price_of_a_dozen
 from .finder.suppliers import find_suppliers
 from .finder.web import SearchFailed
 from .languages import LANGUAGES, language_of_request
@@ -49,7 +50,6 @@ from .planner.plan import (
     TaskCard,
     make_plan,
     mentions_price,
-    price_of_a_dozen,
 )
 from .refused import refusal, refused_order
 from .reporter.report import closest_offer, in_hindi, listed

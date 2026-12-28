@@ -10,6 +10,7 @@ import sqlite3
 from dataclasses import asdict, dataclass, replace
 
 from ..numbers import small_number, with_digits
+from . import conditions
 from .prices import PLUS_GST, charges
 
 # Most goods have this rate. It is used only if a shop says "plus GST" and gives no rate.
@@ -145,6 +146,9 @@ PICK_IT_UP = re.compile(
     r"|डिलीवरी नहीं (?:है|कर|द|हो)",
     re.IGNORECASE,
 )
+GST_BILL = re.compile(
+    r"(?:gst|tax|जीएसटी|टैक्स)\s+(?:ka |का |wala |वाला )?(?:bill|invoice|बिल)", re.I
+)
 SLIP_NOT_ONLY = re.compile(
     r"\bnot (?:a |just )?(?:a )?slip\b|पक्का बिल|\bpakka bill\b", re.IGNORECASE
 )
@@ -188,6 +192,7 @@ PROBLEMS = {
     "other_brand": ("has another brand", "दूसरा ब्रांड रखते हैं"),
     "brand_unknown": ("did not name the brand", "ब्रांड नहीं बताया"),
     "no_delivery": ("does not deliver", "डिलीवरी नहीं करते"),
+    "minimum_order": ("sells only larger orders", "इससे बड़ा ऑर्डर ही लेते हैं"),
     "delivery_unknown": ("did not say if they deliver", "डिलीवरी के बारे में नहीं बताया"),
 }
 
@@ -245,6 +250,17 @@ class Terms:
     # 0 means that there is none.
     warranty_months: int | None = None
     brand: str | None = None
+    # What they want in return for this price.
+    advance: bool | None = None
+    advance_percent: float | None = None
+    advance_paise: int | None = None
+    pay_today: bool | None = None
+    cash: bool | None = None
+    # The smallest order that they take, if the user's is smaller. 0 if they take that one too.
+    least: int | None = None
+
+    def condition(self, hindi: bool = False) -> str:
+        return conditions.in_hindi(self) if hindi else conditions.in_english(self)
 
     def all_in(self, price_paise: int, quantity: int) -> int:
         """What one piece costs in the end, as far as it is known."""
@@ -257,6 +273,16 @@ class Terms:
         if self.delivery == "extra" and self.delivery_paise:
             paise += -(-self.delivery_paise // quantity)
         return paise
+
+    def asks_more_than(self, before: "Terms") -> bool:
+        """A new cost or condition. A yes that comes with one is not yet a yes to it."""
+        costs = ("delivery_paise", "delivery_percent")
+        return (
+            (self.condition() != before.condition() and bool(self.condition()))
+            or (self.gst == "extra" and before.gst != "extra")
+            or (self.delivery == "extra" and before.delivery != "extra")
+            or any((getattr(self, one) or 0) > (getattr(before, one) or 0) for one in costs)
+        )
 
     @property
     def delivery_cost_is_open(self) -> bool:
@@ -280,7 +306,7 @@ class Terms:
 
     def problems(self, needs: Needs) -> list[str]:
         """The needs that are not met, as keys of PROBLEMS. No answer counts as not met."""
-        found = []
+        found = ["minimum_order"] if self.least else []
         if needs.bill and not self.bill:
             found.append("no_bill" if self.bill is False else "bill_unknown")
         if needs.warranty_months and (self.warranty_months or 0) < needs.warranty_months:
@@ -316,6 +342,7 @@ class Terms:
         return (
             f"GST: {gst[self.gst]}. GST bill: {bill[self.bill]}."
             f" Delivery: {delivery}. Warranty: {warranty}. Brand: {self.brand or 'not said'}."
+            + (f" Their condition for this price: {self.condition()}." if self.condition() else "")
         )
 
     def in_words(self) -> str:
@@ -346,6 +373,8 @@ class Terms:
             parts.append("with a GST bill" if self.bill else "without a GST bill")
         if self.warranty_months:
             parts.append(f"with {self.warranty_months} months of warranty")
+        if condition := self.condition():
+            parts.append(f"with {condition}")
         return ", ".join(parts)
 
 
@@ -502,9 +531,11 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
         asked = asked | {"gst", "bill"}
     elif ONLY_A_SLIP.search(words) and not SLIP_NOT_ONLY.search(words):
         heard = replace(heard, bill=False)
-        if "gst" in asked and not re.search(TOPICS["gst"], words, re.IGNORECASE):
+        about_tax = re.search(TOPICS["gst"], GST_BILL.sub("bill", words), re.IGNORECASE)
+        if not about_tax and ("gst" in asked or heard.gst == "extra"):
             # "Slip milegi" as the answer to "is it with GST?": this shop takes no GST.
-            heard = replace(heard, gst="none", gst_percent=None)
+            # "No GST bill" does not ask for GST on top either. That was once added.
+            heard = replace(heard, gst="none" if "gst" in asked else None, gst_percent=None)
         asked = asked | {"bill"}
     if "delivery" in named and "gst" not in named and heard.gst == "included":
         if not SAYS_BOTH.search(words) and not ALL_INCLUDED.search(words):

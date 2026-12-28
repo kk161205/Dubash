@@ -350,3 +350,24 @@ def test_it_never_says_confirmed_too_early(confirming):
         says("धन्यवाद, नमस्ते।", finish_conversation={"outcome": "offer"}),
     )
     assert not any("कन्फर्म" in text for text in said) and state == "Agreed"
+
+
+def test_a_shop_that_wants_a_person_is_heard_the_first_time(talk, db):
+    session, result = talk(
+        "supplier_1",
+        [thought("pehle batao tum robot ho kya? insaan se baat karao")],
+    )
+    assert result.human_requests == 1 and len(session.turns) == 3
+    assert "बता दूँगी" in session.turns[-1].text and "?" not in session.turns[-1].text
+    assert db.execute("SELECT outcome FROM conversations").fetchone()["outcome"] == "human"
+
+
+def test_an_ai_that_promises_to_come_is_corrected(talk):
+    session, _ = talk(
+        "supplier_1",
+        [thought("शाम को मिलते हैं, दो मिनट हैं"), thought("ठीक है, बाद में।", goodbye=True)],
+        says("जी, शाम को आ जाऊँगी"),
+        says("जी, यह मैं उन्हें बता दूँगी। एक का क्या भाव है?"),
+        says("धन्यवाद, नमस्ते।"),
+    )
+    assert not any("आ जाऊँगी" in turn.text for turn in session.turns)
