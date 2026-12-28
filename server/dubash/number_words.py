@@ -195,13 +195,18 @@ SPEECH = (
 )
 
 
+def _hundreds(count: float | None, before: float) -> bool:
+    """Seven hundred, or "twelve hundred" for 1200, but not "ten hundred"."""
+    return count is None or count <= 9 or (count % 10 != 0 and not before)
+
+
 def _value(pieces: list[Piece]) -> float | None:
     """One clear amount, or None. "Six seven hundred" is two amounts, so it is none."""
     total, now, part, scale = 0.0, None, 0.0, 10_000.0
     tens = article = False
     for kind, value in pieces:
         if kind in (HUNDRED, OPEN_HUNDRED, THOUSAND, OPEN_THOUSAND):
-            if value >= scale or (value == 100 and now is not None and now > 9):
+            if value >= scale or (value == 100 and not _hundreds(now, total)):
                 return None
             total += ((1 if now is None else now) + part) * value
             now, part, scale, tens, article = None, 0.0, value, False, False

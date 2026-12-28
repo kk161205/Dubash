@@ -12,7 +12,7 @@ from test_assistant import TODAY, WHOLE, dubash, wait  # noqa: F401
 from test_tasks import web  # noqa: F401
 
 from dubash.assistant import Assistant
-from dubash.chat import NotUnderstood, talk
+from dubash.chat import NotUnderstood, schema_for, talk
 from dubash.languages import LANGUAGES
 from dubash.suppliers.cards import market_of
 from dubash.translate import as_a_woman
@@ -325,3 +325,64 @@ def test_the_reply_follows_the_language_of_the_last_words():
     assert talk(LLM(), "are they real shops?", [], **facts).reply == "AI shops."
     said[:] = [{**CHAT, "language": "Hindi", "reply": "जी, अब हिंदी में बात करते हैं।"}]
     assert talk(LLM(), "speak Hindi please", [], **facts).language == "Hindi"
+
+
+BENGALI_PROMISE = "আমি City Traders এবং Verma Stores-কে একবার আরও জিজ্ঞেস করছি। একটু দাঁড়ান।"
+BENGALI = {**CHAT, "language": "Bengali"}
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "একটু কম হবে?",
+        "દામ થોડા ઓછા થશે?",
+        "ಸ್ವಲ್ಪ ಕಡಿಮೆ ಆಗುತ್ತಾ?",
+        "കുറച്ചുകൂടി കുറയ്ക്കാമോ?",
+        "थोडं कमी होईल का?",
+        "ଟିକେ କମ୍ ହେବ କି?",
+        "ਥੋੜਾ ਘੱਟ ਹੋ ਸਕਦਾ ਹੈ?",
+        "கொஞ்சம் குறைக்க முடியுமா?",
+        "కొంచెం తగ్గించగలరా?",
+        "ధర కొంచెం తక్కువ చేయండి",
+        "விலை ரொம்ப அதிகம்",
+        "দাম একটু বেশি",
+    ],
+)
+def test_a_bit_less_starts_calls_in_every_language(chatty, web, words):
+    chatty.hear("chairs")
+    wait(chatty, web)
+    asked = len(chatty.prompts)
+    chatty.hear(words)
+    assert chatty.state == "working" and chatty._wished and len(chatty.prompts) == asked
+    wait(chatty, web)
+
+
+def test_the_model_can_tell_that_they_want_less(chatty, web):
+    chatty.hear("chairs")
+    wait(chatty, web)
+    chatty.replies = [{**BENGALI, "less": True, "reply": BENGALI_PROMISE, "english": "Asking."}]
+    chatty.hear("আর একটু দেখুন না দামটা")
+    assert chatty.state == "working" and chatty._wished
+    wait(chatty, web)
+
+
+@pytest.mark.parametrize("kind", ["talk", "details"])
+def test_no_language_hides_a_promise_without_calls(chatty, web, kind):
+    chatty.hear("chairs")
+    wait(chatty, web)
+    promise = {
+        **BENGALI,
+        "kind": kind,
+        "reply": BENGALI_PROMISE,
+        "english": "I am asking City Traders and Verma Stores once more. Please wait a little.",
+    }
+    chatty.replies = [promise, promise]
+    chatty.hear("ওদের সঙ্গে কথা বলুন")
+    assert chatty.state == "deciding" and BENGALI_PROMISE not in chatty.line.text
+
+
+@pytest.mark.parametrize("language", list(LANGUAGES))
+def test_the_checks_get_words_that_they_can_read(language):
+    fields = schema_for(language)["json_schema"]["schema"]
+    assert ("english" in fields["required"]) is (language not in ("Hindi", "English"))
+    assert list(fields["properties"]) == fields["required"]

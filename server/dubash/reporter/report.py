@@ -75,12 +75,13 @@ def why_not_cheaper(best: Terms, name: str, cheaper: Terms, other: str) -> tuple
         )
     if best.cost_is_known and not cheaper.cost_is_known:
         return f"{other} did not say all the extra costs", f"{other} ने ऊपर का सारा ख़र्च नहीं बताया"
-    if (months := best.warranty_months or 0) > (less := cheaper.warranty_months or 0):
+    if (months := best.warranty_months or 0) > ((less := cheaper.warranty_months) or 0):
+        silent = less is None
         return (
             f"{name} gives {months} months of warranty and {other} "
-            + (f"only {less}" if less else "named none"),
+            + (f"only {less}" if less else "did not mention one" if silent else "gives none"),
             f"{name} {months} महीने की वारंटी देते हैं और {other} "
-            + (f"सिर्फ़ {less}" if less else "ने कोई नहीं बताई"),
+            + (f"सिर्फ़ {less}" if less else "ने बताई नहीं" if silent else "वारंटी नहीं देते"),
         )
     if best.bill and not cheaper.bill:
         return (

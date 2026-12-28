@@ -79,6 +79,8 @@ kind: what their latest words are.
   going?". So are thanks, greetings and opinions, and "can you ...?" without a particular thing.
 again: the number of the earlier job that they want done again, or null.
 decision: "no" if they turn down the offer that waits for their answer, otherwise "none".
+less: true if an offer waits for their answer and they want it for a lower price or find it too
+  dear, otherwise false. Fewer pieces are not a lower price.
 goodbye: true if they are ending the conversation.
 name: their name if they just told you, otherwise null.
 place: the area and town where they live or work if they just told you, in English, otherwise null.
@@ -106,6 +108,7 @@ SCHEMA = {
                 "kind": {"type": "string", "enum": ["job", "details", "talk"]},
                 "again": {"type": ["integer", "null"]},
                 "decision": {"type": "string", "enum": ["no", "none"]},
+                "less": {"type": "boolean"},
                 "goodbye": {"type": "boolean"},
                 "name": {"type": ["string", "null"]},
                 "place": {"type": ["string", "null"]},
@@ -117,6 +120,7 @@ SCHEMA = {
                 "kind",
                 "again",
                 "decision",
+                "less",
                 "goodbye",
                 "name",
                 "place",
@@ -129,6 +133,25 @@ SCHEMA = {
     },
 }
 
+# Asked for first, so that the reply is only put into the other language.
+IN_ENGLISH = """
+english: what you say to them now, in English. The same rules hold for it.
+reply: here, exactly the same as "english", in {language}. Nothing more and nothing less."""
+
+
+def schema_for(language: str) -> dict[str, Any]:
+    """The checks read Hindi and English. For any other language they also need the English."""
+    if language in READ_BY_CHECKS:
+        return SCHEMA
+    schema = json.loads(json.dumps(SCHEMA))
+    inner = schema["json_schema"]["schema"]
+    reply = inner["properties"].pop("reply")
+    inner["properties"] |= {"english": {"type": "string"}, "reply": reply}
+    inner["required"].insert(-1, "english")
+    return schema
+
+
+READ_BY_CHECKS = ("Hindi", "English")
 MONEY = re.compile(
     r"(?:₹|\brs\.?)\s*(\d[\d,]*)|(\d[\d,]*)\s*(?:rs\b|rupee|rupay|रुपय|रुपए|रूपय|টাকা|রুপি|રૂપિયા"
     r"|ರೂಪಾಯಿ|രൂപ|ଟଙ୍କା|ਰੁਪਏ|ரூபா|రూపాయ)",
@@ -157,12 +180,19 @@ class Reply(BaseModel):
     kind: Literal["job", "details", "talk"]
     again: int | None = None
     decision: Literal["no", "none"] = "none"
+    less: bool = False
     goodbye: bool = False
     name: str | None = None
     place: str | None = None
     remember: list[str] = Field(default=[], max_length=10)
     language: UserLanguage = "Hindi"
     reply: str = Field(min_length=1)
+    # The same in English, for the languages that the checks here cannot read.
+    english: str = ""
+
+    @property
+    def checked(self) -> str:
+        return f"{self.reply}\n{self.english}"
 
 
 CLAIMS = {
@@ -207,16 +237,20 @@ ANSWERS_NOTE = re.compile(
 
 # "I will look for the best offer and check back with you", while no job starts.
 PROMISES_WORK = re.compile(
-    r"\bI(?:'ll| will|'m going to| am going to| shall|'m| am)\s+(?:(?:now|also|just|then)\s+)?"
+    r"\bI(?:'ll| will|'m going to| am going to| shall|'m| am)\s+(?:(?!not\b|never\b)\w+\s+){0,2}?"
     r"(?:look|search|find|call|contact|ask|check|repeat|get back|start|compar|negotiat|bargain"
     r"|arrang|get you|work)\w*"
     r"|(?:ढूँढ|ढूंढ|खोज|पूछ|कॉल कर|पता कर|शुरू कर|तलाश कर|बात कर|दोहरा)[ा-ौ]*\s?"
-    r"(?:कर |के |लेती |रही )?(?:हूँ|हूं|\S*[ऊूउ][ँं]?गी)",
+    r"(?:कर |के |लेती |रही )?(?:हूँ|हूं|\S*[ऊूउ][ँं]?गी)"
+    r"|\b(?:one|just a|a) (?:moment|minute|second) please\b|\b(?:please|just) (?:wait|hold on)\b"
+    r"|\bwait a (?:moment|minute|bit|little|second)\b|\bhold on\b"
+    r"|(?:थोड़ा|ज़रा|जरा|एक मिनट|कृपया) (?:रुकिए|रुकें|इंतज़ार|इंतजार|ठहरिए)",
     re.IGNORECASE,
 )
 # "Tell me how many, and I will ask the shops" promises nothing yet.
 NOT_YET = re.compile(
-    r"\?|\b(?:if|once|when|after|tell me|let me know|need to know|just say|can)\b"
+    r"\?|\b(?:if|once (?:you|i|we|they|it)|when|after|tell me|let me know"
+    r"|need to know|just say|can)\b"
     r"|अगर|बताइए|बता दीजिए|बता दें|जब|तो मैं|के बाद|सकती",
     re.IGNORECASE,
 )
@@ -233,7 +267,10 @@ PROMISES_CONTACT = re.compile(
 
 
 def promises_work(text: str) -> bool:
-    return bool(PROMISES_WORK.search(text)) and not NOT_YET.search(text)
+    return any(
+        PROMISES_WORK.search(sentence) and not NOT_YET.search(sentence)
+        for sentence in re.split(r"(?<=[.!?।])\s+|\n", text)
+    )
 
 
 def claims_work(text: str) -> bool:
@@ -241,7 +278,7 @@ def claims_work(text: str) -> bool:
     return bool(ASKS_AGAIN.search(text)) or any(
         CLAIMS_WORK.search(sentence)
         and not re.search(r"\?|\b(?:not|nobody|yet|will|shall)\b|n't\b|नहीं|किसी", sentence, re.I)
-        for sentence in re.split(r"(?<=[.!?।])\s+", text)
+        for sentence in re.split(r"(?<=[.!?।])\s+|\n", text)
     )
 
 
@@ -249,7 +286,7 @@ def claims_unknown_terms(text: str, offers: Sequence[dict[str, Any]]) -> bool:
     """Whether a sentence states a term that no supplier, or not that supplier, has given."""
     if not offers:
         return False
-    for sentence in re.split(r"(?<=[.!?।])\s+", text):
+    for sentence in re.split(r"(?<=[.!?।])\s+|\n", text):
         if CLAIMS_NOTHING.search(sentence):
             continue
         named = [one for one in offers if one["who"].lower() in sentence.lower()]
@@ -289,6 +326,7 @@ def talk(
     may_claim_deal: bool = False,
     offers: Sequence[dict[str, Any]] = (),
     at_work: bool = True,
+    deciding: bool = False,
 ) -> Reply:
     """What Dubash makes of `words`. `lines` are the earlier ones, oldest first."""
     system = PROMPT.format(
@@ -298,6 +336,8 @@ def talk(
         memory=memory,
         language=language,
     )
+    if language not in READ_BY_CHECKS:
+        system += IN_ENGLISH.format(language=language)
     messages = [
         {"role": "system", "content": system},
         *lines[-REMEMBERED_LINES:],
@@ -311,7 +351,7 @@ def talk(
             max_tokens=700,
             reasoning_effort=None,
             temperature=0.4,
-            response_format=SCHEMA,
+            response_format=schema_for(language),
         )
         try:
             reply = Reply.model_validate(json.loads(answer))
@@ -319,26 +359,33 @@ def talk(
             logger.warning("The chat answer was not readable")
             continue
         text = " ".join(reply.reply.split())[:MOST_LETTERS]
-        if amounts(text) - known:
+        said = f"{text}\n{reply.english}".strip()
+        if amounts(said) - known:
             wrong = "You named an amount that nobody gave you. Say it without any amount."
-        elif CLAIMS_DEAL.search(text) and not may_claim_deal:
+        elif CLAIMS_DEAL.search(said) and not may_claim_deal:
             wrong = "Nothing was ordered or confirmed. Do not say that it was."
-        elif not offers and not may_claim_deal and claims_work(text):
+        elif not offers and not may_claim_deal and claims_work(said):
             wrong = (
                 "Nobody was called and there is no offer. Do not say that you spoke to, compared"
                 " or found anything, or that you will ask anybody again. Say what you need to know"
                 " before you can call."
             )
-        elif reply.kind == "talk" and not at_work and promises_work(text):
+        elif reply.kind == "talk" and deciding and promises_work(said):
+            wrong = (
+                "Nobody is being called now, and your answer starts no call. Do not say that you"
+                " are asking or will ask, or that they should wait. Say that the offer is still"
+                " open, and ask if you shall go ahead with it."
+            )
+        elif reply.kind == "talk" and not at_work and promises_work(said):
             wrong = (
                 "No work is going on, and your answer starts none. Do not say that you will look,"
                 " ask, call or check. Say what you need to know to begin."
             )
-        elif PROMISES_CONTACT.search(text):
+        elif PROMISES_CONTACT.search(said):
             wrong = "You never contact the person. They come back to you when they want to."
-        elif attempt and ANSWERS_NOTE.search(text):
+        elif attempt and ANSWERS_NOTE.search(said):
             break  # Nobody heard what was wrong, so an excuse for it would be odd.
-        elif claims_unknown_terms(text, offers):
+        elif claims_unknown_terms(said, offers):
             wrong = (
                 "You said something about GST, a bill, delivery or a warranty that no supplier"
                 " said. Say that it was not confirmed."

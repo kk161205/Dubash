@@ -159,7 +159,7 @@ def test_a_cheaper_shop_has_an_exact_reason():
     assert "gives no GST bill" in why_not_cheaper(good, "City", Terms(bill=False), "Verma")[0]
     less = Terms(bill=True, gst="included", delivery="included")
     said = why_not_cheaper(good, "City", less, "Verma")[0]
-    assert said == "City gives 12 months of warranty and Verma named none"
+    assert said == "City gives 12 months of warranty and Verma did not mention one"
 
 
 @pytest.mark.parametrize(

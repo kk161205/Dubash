@@ -19,7 +19,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from .chat import NAMES_LANGUAGE, NotUnderstood, Reply, talk
+from .chat import NAMES_LANGUAGE, NotUnderstood, Reply, promises_work, talk
 from .clock import india_today, now, to_text
 from .config import Settings
 from .consent import leaves_it, says_yes
@@ -163,7 +163,17 @@ SAME_AGAIN = re.compile(
     r"|\bsame (?:order|job|thing)?\s*(?:again|once more)\b"
     r"|\bpichh?li baar (?:ki tarah|jais[aie]|wala)\b"
     r"|\bwahi (?:order|cheez|kaam|sab) (?:phir|fir|dobara)\b"
-    r"|पिछली बार (?:की तरह|जैस[ाेी])|वही (?:ऑर्डर|सामान|काम|चीज़|चीज) (?:फिर|दोबारा)",
+    r"|पिछली बार (?:की तरह|जैस[ाेी])|वही (?:ऑर्डर|सामान|काम|चीज़|चीज) (?:फिर|दोबारा)"
+    r"|(?:मागच्या|मागील|गेल्या) वेळ\S*\s?(?:सारख|प्रमाणे)|मागच्या वेळेसारख|(?:पुन्हा|परत) तेच|तेच (?:पुन्हा|परत)"
+    r"|(?:গতবারের|আগের বারের|আগের) মত|আবার (?:ওই )?একই|একই (?:\S+ )?আবার"
+    r"|(?:ગયા|ગઈ|છેલ્લી) (?:વખત|વખતે|વખતની|વખતના|વાર)\S* (?:જેવ|જેમ)|ફરી(?:થી)? એ જ|એ જ (?:\S+ )?ફરી"
+    r"|(?:ಕಳೆದ|ಹೋದ) (?:ಬಾರಿ|ಸಲ|ಸಾರಿ)\S*(?:ಂತೆ| ಹಾಗೆ| ತರಹ| ಥರ)|ಮತ್ತೆ ಅದೇ|ಅದೇ (?:\S+ )?ಮತ್ತೆ"
+    r"|കഴിഞ്ഞ (?:തവണ|പ്രാവശ്യ)\S* ?പോലെ|വീണ്ടും അതേ|അതേ (?:\S+ )?വീണ്ടും"
+    r"|(?:ଗତଥର|ଗତ ଥର|ପୂର୍ବଥର) (?:ପରି|ଭଳି)|ପୁଣି ସେହି|ସେହି (?:\S+ )?ପୁଣି"
+    r"|ਪਿਛਲੀ ਵਾਰ (?:ਵਾਂਗ|ਦੀ ਤਰ੍ਹਾਂ|ਵਾਲ)|(?:ਦੁਬਾਰਾ|ਫਿਰ) ਉਹੀ|ਉਹੀ (?:\S+ )?(?:ਦੁਬਾਰਾ|ਫਿਰ)"
+    r"|(?:போன|கடந்த|சென்ற) (?:தடவை|முறை) (?:மாதிரி|போல)|(?:மறுபடியும்|திரும்ப|மீண்டும்) அதே"
+    r"|அதே (?:\S+ )?(?:மறுபடி|திரும்ப|மீண்டும்)"
+    r"|(?:పోయిన|గత|కిందటి|క్రితం) ?సారి\S* ?(?:లాగ|లాగే|లా|మాదిరి)|మళ్[ళల]ీ అదే|అదే (?:\S+ )?మళ్[ళల]ీ",
     re.IGNORECASE,
 )
 DID_YOU_CALL = re.compile(
@@ -694,6 +704,7 @@ class Assistant:
                 may_claim_deal=self.state == "done",
                 offers=[step for step in self._steps() if step.get("terms")] if self.task else [],
                 at_work=self.state in ("working", "confirming", "deciding"),
+                deciding=self.state == "deciding",
             )
         except (NotUnderstood, SpendingRefused):
             return None
@@ -879,10 +890,10 @@ class Assistant:
         self._say(english, hindi)
         return True
 
-    def _wishes_for_less(self, words: str) -> bool:
+    def _wishes_for_less(self, words: str, sure: bool = False) -> bool:
         """The best shops are called once more. No offer is given up for it."""
         offer = self._offer_facts(self._offer)
-        if not offer or not wants_less(words, offer["price_paise"]):
+        if not offer or not (sure or wants_less(words, offer["price_paise"])):
             return False
         price = with_commas(offer["price_paise"])
         wished = price_wished(words, offer["price_paise"])
@@ -965,11 +976,15 @@ class Assistant:
         if answer is None or (long_no and not over):
             # The model may answer, or take a no for a no. Only code can take a yes.
             reply = self._talk(words)
+            # With a number, the words may as well mean fewer pieces or another limit.
+            less = reply and reply.less and not numbers_said(words)
+            if less and self._wishes_for_less(words, sure=True):
+                return
             if reply and reply.kind != "talk" and self._change(words, reply):
                 return
             if reply and reply.decision == "no":
                 answer = False
-            elif reply:
+            elif reply and not promises_work(reply.checked):
                 self._reply(reply)
                 return
         if answer is None:
@@ -1085,7 +1100,12 @@ class Assistant:
             changed = (
                 reply.kind != "talk" and self.state == "working" and self._change(words, reply)
             )
-            if not changed:
+            if not changed and reply.kind != "talk" and promises_work(reply.checked):
+                self._say(
+                    "I am still working on it, and nothing in the job has changed.",
+                    "मैं अभी काम कर रही हूँ, और काम में कुछ नहीं बदला है।",
+                )
+            elif not changed:
                 self._reply(reply)
         else:
             self._say(

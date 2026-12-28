@@ -59,6 +59,10 @@ def test_the_same_again_without_an_earlier_job_starts_none(dubash, web):
         ("Tell me how many you need, and I will ask the shops.", False),
         ("How many do you need?", False),
         ("I will remember that.", False),
+        ("I am once again asking both shops.", True),
+        ("Sure. I will ask them. Is there anything else?", True),
+        ("Please wait a little.", True),
+        ("I will not call anybody.", False),
         ("कितने चाहिए, बताइए, तो मैं दुकानों से पूछूँगी।", False),
     ],
 )
