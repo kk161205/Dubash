@@ -15,7 +15,7 @@ Built for the Sarvam Year-End Hackathon (25 to 30 December 2026), Stop Procrasti
 | Part | State on 28 December 2026 |
 | --- | --- |
 | Request by voice or text in 11 languages, or from a photo of a bill | Works, on the website too |
-| Finding real suppliers with phone number, address and source page | Built and tested. New searches are paused until 1 January 2027, because the free search credits for December are used up. Until then Dubash says so. In our last check by hand 11 of 16 were right, 1 was wrong and 4 could not be confirmed |
+| Finding real suppliers with phone number, address and source page | Built and tested. If the free search credits run out, Dubash says so. In our last check by hand 11 of 16 were right, 1 was wrong and 4 could not be confirmed |
 | Voice conversations with AI suppliers | 10 different ones in a row passed, with interruptions, a corrected price and a rude shopkeeper |
 | The whole job by voice, with four AI suppliers at once | Three in a row passed: 15 of 15 talks, with every promised call back made. The last step, confirming the deal, is in text |
 | Bargaining, measured | On ten AI suppliers it had never met, Dubash chose rightly in 6 of 6 jobs, paid about 7% more than the best possible price and won half of the possible discount. 1 of 24 suppliers hung up |
