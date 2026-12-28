@@ -295,10 +295,9 @@ def _warranty(facts: dict[str, Any], rest: str, hindi: bool) -> str:
 def _condition(facts: dict[str, Any], rest: str, hindi: bool) -> str:
     """ "440 only with 50% advance today" is not a price of 440, so the user hears both."""
     best = facts["best offer"]
-    condition = best and best["terms"].condition(hindi)
-    if not condition or condition in rest:
+    if not best or (condition := best["terms"].condition(hindi)) and condition in rest:
         return ""
-    return f"यह दाम {condition} ही है।" if hindi else f"This price needs {condition}."
+    return best["terms"].needs_condition(hindi)
 
 
 def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
@@ -321,8 +320,9 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
     for row in db.execute(
         "SELECT conversations.*, contacts.name, contacts.best_time FROM conversations"
         " JOIN contacts ON contacts.id = conversations.contact_id"
-        " WHERE task_id = ? AND kind = 'quote' ORDER BY started_at",
-        (task_id,),
+        " WHERE task_id = ? AND kind = 'quote' AND contact_id NOT IN"
+        " (SELECT contact_id FROM left_out WHERE task_id = ?) ORDER BY started_at",
+        (task_id, task_id),
     ).fetchall():
         if row["id"] not in counting:
             continue

@@ -429,7 +429,9 @@ def confirmed_offers(db: sqlite3.Connection, task_id: str) -> list[dict[str, Any
         " JOIN conversations ON conversations.id = offers.conversation_id"
         " WHERE conversations.task_id = ? AND conversations.kind = 'quote'"
         " AND offers.valid = 1 AND offers.confirmed = 1 AND offers.quantity >= ?"
-        " AND offers.delivery_date <= ? ORDER BY offers.confirmed_at",
+        " AND offers.delivery_date <= ? AND NOT EXISTS (SELECT 1 FROM left_out WHERE"
+        " left_out.task_id = conversations.task_id"
+        " AND left_out.contact_id = conversations.contact_id) ORDER BY offers.confirmed_at",
         (task_id, limits.quantity, limits.needed_by.isoformat()),
     ).fetchall():
         if row["conversation_id"] not in counting:

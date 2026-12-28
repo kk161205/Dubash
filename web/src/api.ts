@@ -56,7 +56,7 @@ export type Offer = {
   missing?: string[];
 };
 export type Terms = {
-  gst: "included" | "extra" | null;
+  gst: "included" | "extra" | "none" | null;
   gst_percent: number | null;
   bill: boolean | null;
   delivery: "included" | "extra" | "none" | null;

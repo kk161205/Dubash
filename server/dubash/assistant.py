@@ -67,6 +67,7 @@ from .suppliers.market import estimate
 from .weigh import (
     NOT_THE_PRICE,
     answer,
+    dropped,
     in_full,
     offers_to_weigh,
     picked,
@@ -1066,6 +1067,8 @@ class Assistant:
             db.close()
 
     def _decide(self, words: str) -> None:
+        if self._leaves_out(words):
+            return
         answer, over = says_yes(words), leaves_it(words)
         if answer is None and (offer := self._offer_facts(self._offer)):
             answer = says_yes(without_name(words, offer["supplier"])) or None
@@ -1133,6 +1136,51 @@ class Assistant:
                 "All right. Nothing was ordered." + more[0],
                 "ठीक है। कुछ भी ऑर्डर नहीं हुआ है।" + more[1],
             )
+
+    def _leaves_out(self, words: str) -> bool:
+        """ "I don't want Sharma Store." It is really gone, and the next best offer is told."""
+        db = connect(self.database)
+        try:
+            offers = offers_to_weigh(db, self.task)[0]
+            if not (shop := dropped(words, offers)):
+                return False
+            with transaction(db):
+                db.execute(
+                    "INSERT OR IGNORE INTO left_out VALUES (?, ?)", (self.task, shop["contact_id"])
+                )
+                left = best_offers(db, self.task)
+                if not left:
+                    db.execute(
+                        "UPDATE tasks SET state = 'NoGoodOffer' WHERE id = ?"
+                        " AND state = 'AwaitingDealApproval'",
+                        (self.task,),
+                    )
+            names = {one["id"]: one["name"] for one in offers}
+            task = db.execute("SELECT * FROM tasks WHERE id = ?", (self.task,)).fetchone()
+        finally:
+            db.close()
+        gone = shop["name"]
+        if not left:
+            self._offer, self.state = None, "asking"
+            self._said.append(f"The user does not want {gone}. No other offer is that low.")
+            self._say(
+                f"All right, {gone} is out. Nobody else has an offer within your limit."
+                " What is the most that you would pay now?",
+                f"ठीक है, {gone} को हटा दिया। आपकी सीमा के अंदर और किसी का दाम नहीं है।"
+                " अब आप ज़्यादा से ज़्यादा कितना देंगे?",
+            )
+            return True
+        if self._offer == shop["id"] or self._offer not in names:
+            self._offer = left[0]["id"]
+        best = next(one for one in offers if one["id"] == self._offer)
+        english, hindi = in_full(best, task["item"], task["job"] == "repair")
+        self._say(
+            f"All right, {gone} is out. The best offer left is from {best['name']}: {english}."
+            f" Nothing is agreed yet. Shall I go ahead with {best['name']}?",
+            f"ठीक है, {gone} को हटा दिया। अब सबसे अच्छा दाम {best['name']} का है: {hindi}।"
+            f" अभी कुछ पक्का नहीं हुआ है। क्या मैं {best['name']} के साथ आगे बढ़ूँ?",
+        )
+        return True
 
     def _takes_another(self, words: str) -> bool:
         """ "City Traders" after two offers. It is told in full, and still needs its own yes."""

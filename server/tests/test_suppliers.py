@@ -342,3 +342,12 @@ def test_a_supplier_stands_by_the_day_it_agreed_to():
     talk.already_offered(65000, date(2027, 1, 2))
     talk.reply_to("क्या यह सब सही है?")
     assert "2 January" in llm.prompts[0][0]["content"]
+
+
+def test_a_last_price_is_lower_than_a_little_less():
+    book = PriceBook(load_card("supplier_1").pricing)
+    assert [book.asked_for_less(), book.asked_for_less(), book.asked_for_less(last=True)] == [
+        70000,
+        70000,
+        68000,
+    ]

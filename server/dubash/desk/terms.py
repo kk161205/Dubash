@@ -262,6 +262,12 @@ class Terms:
     def condition(self, hindi: bool = False) -> str:
         return conditions.in_hindi(self) if hindi else conditions.in_english(self)
 
+    def needs_condition(self, hindi: bool = False) -> str:
+        """A whole sentence for the user, or nothing."""
+        if not (condition := self.condition(hindi)):
+            return ""
+        return f"यह दाम {condition} ही है।" if hindi else f"This price needs {condition}."
+
     def all_in(self, price_paise: int, quantity: int) -> int:
         """What one piece costs in the end, as far as it is known."""
         extra = 0.0

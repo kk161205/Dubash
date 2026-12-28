@@ -178,3 +178,21 @@ def test_who_wants_a_person(words, wants):
 
 def test_one_hinglish_line_is_hindi():
     assert language_of("50 piece loge to 460, 100 loge to 410 padega") == "Hindi"
+
+
+@pytest.mark.parametrize(
+    ("words", "delivery"),
+    [
+        ("Delivery is free above 40 pieces", "extra"),
+        ("50 ke upar delivery free", "extra"),
+        ("delivery free for 100 or more", "extra"),
+        ("40 पीस से ऊपर डिलीवरी फ्री", "extra"),
+        ("delivery 10 piece pe free ho jati hai", None),
+        ("Delivery is free for 20 pieces", None),
+        ("Delivery is free above 2000 rupees", None),
+        ("delivery is free within 40 km", None),
+        ("delivery free, 430 each", None),
+    ],
+)
+def test_free_delivery_for_larger_orders_only(words, delivery):
+    assert conditions_said(words, 20).get("delivery") == delivery

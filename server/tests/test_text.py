@@ -75,13 +75,13 @@ def test_a_whole_negotiation(talk):
 
     session, result = talk(
         "supplier_1",
-        # The third and fourth replies of this supplier are in English.
+        # The third to fifth replies of this supplier are in English.
         [
             thought("दो मिनट हैं"),
             thought("{price}, 30 December तक"),
             thought("Fine, {price}"),
             thought("Take it for {price}"),
-            thought("हाँ, सही है"),
+            thought("Yes, that is right"),
         ],
         says("जी, एक का क्या भाव है?"),
         heard(720),
@@ -95,7 +95,7 @@ def test_a_whole_negotiation(talk):
     assert always(result) + right_price(result) == []
     assert result.row["state"] == "finished" and result.row["outcome"] == "offer"
     # The desk's own goodbye, without another request to the model.
-    assert session.turns[-1].text.endswith("नमस्ते।") and not session._llm.messages
+    assert session.turns[-1].text.endswith("goodbye.") and not session._llm.messages
 
 
 def test_refused_recording_keeps_no_words(db, talk):

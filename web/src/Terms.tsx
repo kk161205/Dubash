@@ -3,7 +3,7 @@ import type { Labels } from "./labels";
 
 type Props = {
   /** An AI's offer, or the quote of a real shop. */
-  offer: { terms?: Terms; all_in_paise?: number | null; missing?: string[] };
+  offer: { terms?: Terms; all_in_paise?: number | null; missing?: string[]; condition?: string };
   repair: boolean;
   /** Stands before the needs that it does not meet. */
   unfit: string;
@@ -21,7 +21,9 @@ export function TermsRow({ offer, repair, unfit, label }: Props) {
         ? terms.gst_percent
           ? percent(terms.gst_percent)
           : label.usual
-        : label.unsaid;
+        : terms.gst === "none"
+          ? label.noneGiven
+          : label.unsaid;
   const delivery =
     terms.delivery === "included"
       ? label.included
@@ -67,6 +69,7 @@ export function TermsRow({ offer, repair, unfit, label }: Props) {
           </div>
         ))}
       </dl>
+      {!!offer.condition && <p>{offer.condition}</p>}
       {!!offer.missing?.length && (
         <p>
           {unfit}: {offer.missing.join(", ")}

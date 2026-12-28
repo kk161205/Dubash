@@ -123,6 +123,12 @@ CREATE TABLE IF NOT EXISTS offer_terms (
     conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),
     terms TEXT NOT NULL
 );
+-- "I don't want Sharma Store": its offer stays saved, but it is not told or taken again.
+CREATE TABLE IF NOT EXISTS left_out (
+    task_id TEXT NOT NULL REFERENCES tasks (id),
+    contact_id TEXT NOT NULL REFERENCES contacts (id),
+    PRIMARY KEY (task_id, contact_id)
+);
 CREATE TABLE IF NOT EXISTS desk_moves (
     id TEXT PRIMARY KEY,
     conversation_id TEXT NOT NULL REFERENCES conversations(id),

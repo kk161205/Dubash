@@ -83,6 +83,16 @@ REFUSES_LESS = re.compile(
     r"\b(?:nahi\w*|not|no|can.?t|don.?t|won.?t|never)\b|नहीं|n't\b", re.IGNORECASE
 )
 ABOUT_LESS = re.compile(r"kam\b|neeche|less|fewer|below|under|कम(?! से)|नीचे", re.IGNORECASE)
+# "Delivery is free above 40 pieces" is no free delivery for an order of 20.
+FREE = r"(?:free|muft|फ्री|फ़्री|मुफ़्त|मुफ्त)"
+FREE_FROM = re.compile(
+    r"\b(?:above|over|from|for|on|beyond|more than|at least)\s+(\d+)"
+    r"(?![\d,]*\s*(?:₹|rs|rup|रुप|km|कि))"
+    r"|(?<![₹\d])(\d+)\s*(?:\S+\s+)?(?:se\s+|ke\s+|से\s+|के\s+)?"
+    r"(?:zy?ada|jyada|upar|oopar|pe|par|or more|and above|ज़्यादा|ज्यादा|ऊपर|पर|पे)"
+    r"(?![\w\u0900-\u0963])",
+    re.IGNORECASE,
+)
 CLAUSES = re.compile(r"(?:[^,.!?।]|(?<=\d)[,.](?=\d))+[,.!?।]?")
 
 
@@ -115,6 +125,13 @@ def conditions_said(words: str, quantity: int) -> dict[str, Any]:
         told["cash"] = True
     if least := _least(parts, quantity):
         told["least"] = least
+    for part in parts:
+        if re.search(FREE, part, re.IGNORECASE) and re.search(
+            r"deliver|डिलीवरी|डिलिवरी", part, re.IGNORECASE
+        ):
+            start = FREE_FROM.search(part)
+            if start and int(start[1] or start[2]) > quantity:
+                told["delivery"] = "extra"
     return told
 
 

@@ -198,6 +198,15 @@ def _only_takes(rest: str) -> bool:
     )
 
 
+def _name_pattern(name: str) -> str:
+    first = name.split()[0]
+    also = IN_HINDI.get(first.lower(), re.escape(first))
+    return (
+        rf"(?<![\w\u0900-\u0963])(?:{re.escape(name)}|(?:{re.escape(first)}|{also}){SHOP_WORD})"
+        r"(?![\w\u0900-\u0963])"
+    )
+
+
 def picked(words: str, offers: list[dict[str, Any]], chosen_id: str | None) -> dict | None:
     """The other offer that the user takes instead of the one they were told first.
 
@@ -208,16 +217,49 @@ def picked(words: str, offers: list[dict[str, Any]], chosen_id: str | None) -> d
         takes = _only_takes(WITH_WARRANTY.sub("", words))
         return able[0] if takes and len(able) == 1 else None
     for one in others:
-        first = one["name"].split()[0]
-        also = IN_HINDI.get(first.lower(), re.escape(first))
-        name = (
-            rf"(?<![\w\u0900-\u0963])(?:{re.escape(one['name'])}|(?:{re.escape(first)}|{also}){SHOP_WORD})"
-            r"(?![\w\u0900-\u0963])"
-        )
-        rest, found = re.subn(name, "", words, flags=re.IGNORECASE)
+        rest, found = re.subn(_name_pattern(one["name"]), "", words, flags=re.IGNORECASE)
         if found == 1 and _only_takes(rest):
             return one
     return None
+
+
+_WANTS_NOT = (
+    r"(?:do not|don'?t|dont|won'?t|will not|would not|wouldn'?t|never)"
+    r" (?:(?:want|like|trust|need|wish)(?: to)? ?)?"
+    r"(?:(?:take|use|include|consider|show|choose|pick|(?:order|buy) (?:anything )?from"
+    r"|(?:go|deal|work) with|anything from) )?"
+)
+# "@" stands for the shop's name.
+DROPS = re.compile(
+    rf"\b{_WANTS_NOT}@"
+    r"|\b(?:remove|drop|exclude|skip|ignore|forget(?: about)?|delete|reject|leave out|cross off) @"
+    r"|\b(?:leave|keep|take|set|put|cross) @ (?:out|off|aside|away)\b"
+    r"|\b(?:any(?:one|body| shop| other shop)?|some(?:one|body)|every(?:one|body))(?: else)?"
+    r" (?:but|except|other than) @"
+    r"|^\W*(?:no\W+)?(?:not|anything but) (?:from |with )?@\W*$"
+    r"|@ (?:(?:ko|se|ka|wala|को|से|का|वाला) )?(?:(?:nahi|nahin|mat|नहीं|नही|मत)(?![\w\u0900-\u0963])"
+    r"|(?:hata|nikal|chhod|chod|rehne|हटा|निकाल|छोड़|छोड|रहने)\S*)",
+    re.IGNORECASE,
+)
+KEEPS = re.compile(
+    r"(?:\bnot|n't|\bdont|\bnever) (?:\w+ ){0,2}"
+    r"(?:remove|drop|exclude|skip|ignore|forget|delete|reject|leave)\b"
+    r"|\b(?:why|what if|kyon|kyu|kyun)\b|क्यों|(?:hata|nikal|हटा|निकाल|छोड़)\S* (?:mat|मत)",
+    re.IGNORECASE,
+)
+ONLY_A_PART = re.compile(r"@(?:'s|’s)? (?:warranty|price|delivery|date|day|gst|bill|brand)", re.I)
+
+
+def dropped(words: str, offers: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The shop in "I don't want Sharma Store", if they named only that one."""
+    found = []
+    for one in offers:
+        rest, count = re.subn(_name_pattern(one["name"]), "@", words, flags=re.IGNORECASE)
+        if count:
+            found.append((one, rest.replace("’", "'")))
+    if len(found) != 1 or KEEPS.search(found[0][1]) or ONLY_A_PART.search(found[0][1]):
+        return None
+    return found[0][0] if DROPS.search(found[0][1]) else None
 
 
 def without_name(words: str, name: str) -> str:
@@ -353,8 +395,9 @@ def offers_to_weigh(db: sqlite3.Connection, task_id: str) -> tuple[list[dict[str
         row["id"]: row["name"]
         for row in db.execute(
             "SELECT contacts.id, contacts.name FROM task_contacts JOIN contacts"
-            " ON contacts.id = task_contacts.contact_id WHERE task_id = ? ORDER BY position",
-            (task_id,),
+            " ON contacts.id = task_contacts.contact_id WHERE task_id = ? AND contacts.id NOT IN"
+            " (SELECT contact_id FROM left_out WHERE task_id = ?) ORDER BY position",
+            (task_id, task_id),
         )
     }
     offers = [{**one, "name": names[one["contact_id"]]} for one in confirmed_offers(db, task_id)]

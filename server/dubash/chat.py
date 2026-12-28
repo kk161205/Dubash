@@ -275,7 +275,7 @@ PROMISES_CONTACT = re.compile(
 CLAIMS_REMOVED = re.compile(
     r"\bI(?:'ve| have|'ll| will|'m| am)? (?:\w+ )?(?:remov|drop|exclud|delet|cross|strik"
     r"|struck|skip|ignor|(?:tak(?:en?|ing)|took) \S.* off"
-    r"|(?:leav(?:e|ing)|left|keep(?:ing)?|kept|put(?:ting)?) \S.* (?:out|aside))\w*"
+    r"|(?:leav(?:e|ing)|left|keep(?:ing)?|kept|put(?:ting)?|set(?:ting)?) \S.* (?:out|aside))\w*"
     r"|\b(?:is|are|has been|have been) (?:removed|dropped|excluded)\b"
     r"|\b(?:is|are) (?:now )?(?:off|out of|not on) (?:the|your|my) list\b"
     r"|\bI (?:won't|will not|won’t) (?:consider|include|count|show|call)\b"
@@ -402,9 +402,9 @@ def talk(
             )
         elif offers and CLAIMS_REMOVED.search(said):
             wrong = (
-                "You cannot take a shop or an offer off the list. Do not say that you did. Say that"
-                " nothing is agreed with that shop, and that they can say the name of another shop"
-                " to take its offer."
+                "You did not take a shop or an offer off the list. Do not say that you did. Say"
+                " that nothing is agreed with that shop, and that they can say 'remove' with its"
+                " name, or the name of another shop to take its offer."
             )
         elif PROMISES_CONTACT.search(said):
             wrong = "You never contact the person. They come back to you when they want to."

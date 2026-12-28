@@ -18,6 +18,7 @@ from dubash.finder.saved import SavedShops
 from dubash.finder.suppliers import Found
 from dubash.finder.web import SearchFailed
 from dubash.planner.plan import make_plan
+from dubash.weigh import dropped, offers_to_weigh
 
 WHOLE = {**READ, "place": "Jaipur", "user_language": "English"}
 
@@ -552,3 +553,49 @@ def test_a_yes_counts_for_a_question_about_this_offer(dubash, web, question, is_
     dubash.hear("Yes, go ahead")
     assert (dubash.state == "confirming") is is_deal
     wait(dubash, web)
+
+
+def test_a_shop_they_do_not_want_is_really_gone(dubash, web, db):
+    dubash.hear("chairs")
+    wait(dubash, web)
+    first = db.execute(
+        "SELECT name FROM contacts JOIN conversations ON contacts.id = contact_id"
+        " JOIN offers ON offers.conversation_id = conversations.id WHERE offers.id = ?",
+        (dubash._offer,),
+    ).fetchone()["name"]
+    before = dubash._offer
+    dubash.hear(f"I don't want {first}")
+    assert f"{first} is out" in dubash.line.text and dubash.state in ("deciding", "asking")
+    assert dubash._offer != before
+    left = [one["name"] for one in offers_to_weigh(db, dubash.task)[0]]
+    assert first not in left
+    while dubash.state == "deciding":
+        dubash.hear(f"remove {left.pop(0)}")
+    assert "Nobody else" in dubash.line.text
+    state = db.execute("SELECT state FROM tasks WHERE id = ?", (dubash.task,)).fetchone()[0]
+    assert state == "NoGoodOffer"
+
+
+@pytest.mark.parametrize(
+    ("words", "gone"),
+    [
+        ("I don't want Sharma Store", True),
+        ("I don't want to buy from Sharma", True),
+        ("no, not Sharma Store", True),
+        ("anyone but Sharma Store", True),
+        ("can you take Sharma Store off the list?", True),
+        ("Sharma Store nahi chahiye", True),
+        ("शर्मा स्टोर को हटा दो", True),
+        ("शर्मा से नहीं लेना", True),
+        ("Sharma Store", False),
+        ("why not Sharma Store?", False),
+        ("but Sharma Store is cheaper", False),
+        ("don't forget Sharma Store", False),
+        ("I don't want the Sharma Store warranty", False),
+        ("I don't want Sharma Store, I want City Traders", False),
+        ("yes, go with Sharma Store", False),
+    ],
+)
+def test_which_words_drop_a_shop(words, gone):
+    shops = [{"name": "Sharma Store"}, {"name": "City Traders"}]
+    assert (dropped(words, shops) is not None) is gone

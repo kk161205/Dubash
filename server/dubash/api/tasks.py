@@ -309,6 +309,7 @@ def with_terms(
         "all_in_paise": all_in,
         "all_in_total_paise": all_in * count,
         "missing": [PROBLEMS[one][hindi] for one in problems],
+        "condition": terms.needs_condition(hindi),
     }
 
 
