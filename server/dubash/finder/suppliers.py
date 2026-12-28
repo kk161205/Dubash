@@ -24,6 +24,8 @@ SITES_AT_ONCE = 8
 MOST_NUMBERS_OF_ONE = 4
 MOST_ADDRESSES_OF_ONE = 3
 MOST_SUPPLIERS = 12
+# With this many shops that name the very thing, the others are left out.
+ENOUGH_EXACT = 3
 # Home pages that are read when a site showed no address or number yet. Five cost one credit.
 MOST_HOME_PAGES = 10
 OPENING = 300
@@ -238,15 +240,26 @@ def is_address(address: str, text: str) -> bool:
     return bool(wanted) and len(shown) >= len(wanted) * (0.6 if PIN_CODE.search(address) else 0.8)
 
 
-def words_shown(proof: str, what: str, site: Site) -> float:
-    """How much of "plastic chairs" the site's own words name, from 0 to 1."""
+def _things(what: str) -> list[str]:
+    """The words to look for: plastic and chair for "plastic chairs"."""
     things = [
         re.sub(r"(?<=[xhs])es$|s$", "", word)
         for word in _words(what)
         if len(word) > 2 and word not in ("repair", "service", "and", "for", "the", "with")
     ]
     # A site in English cannot be compared with a wish in another script.
-    things = [thing for thing in things if thing.isascii()]
+    return [thing for thing in things if thing.isascii()]
+
+
+def names_all(what: str, site: Site) -> bool:
+    """Whether the site has every word of "plastic chairs", and not only office chairs."""
+    shown = f"{site.title} {site.opening} {site.text}".lower()
+    return all(thing in shown for thing in _things(what))
+
+
+def words_shown(proof: str, what: str, site: Site) -> float:
+    """How much of "plastic chairs" the site's own words name, from 0 to 1."""
+    things = _things(what)
     if not things:
         return 1
     shown = f"{site.title} {site.opening}"
@@ -356,6 +369,7 @@ def find_suppliers(
         raise SearchFailed("The web pages could not be read. Try again.")
     read = [found for answer in answers for found in answer or []]
     suppliers: dict[str, Found] = {}
+    exact: set[str] = set()
     # The best matches come first: "plastic chairs" before "hospital chairs", then the area.
     read.sort(
         key=lambda found: (
@@ -380,6 +394,8 @@ def find_suppliers(
             logger.info("Left out %s: %s", site.host, ", ".join(problems))
             continue
         source = site.numbers[phone][1]
+        if names_all(what, site):
+            exact.add(phone)
         suppliers.setdefault(
             phone,
             Found(
@@ -391,6 +407,9 @@ def find_suppliers(
                 site=site.host,
             ),
         )
+    if len(exact) >= ENOUGH_EXACT:
+        # An office chair shop is only worth a call when few shops have plastic chairs.
+        suppliers = {phone: found for phone, found in suppliers.items() if phone in exact}
     if left := len(suppliers) - MOST_SUPPLIERS:
         if left > 0:
             logger.info("%s more suppliers did not fit in the list", left)

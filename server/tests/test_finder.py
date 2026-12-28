@@ -285,3 +285,17 @@ def test_a_skipped_site_is_asked_about_again_and_the_best_match_comes_first():
     found = find_suppliers(Pages(*pages), llm, "plastic chairs", "Jaipur")
     assert [one.site for one in found] == ["two.in", "one.in"]
     assert "two.in" in llm.messages[1]["content"] and "one.in" not in llm.messages[1]["content"]
+
+
+@pytest.mark.parametrize(("others", "found"), [(3, ["a.in", "b.in", "c.in"]), (2, ["office.in"])])
+def test_shops_without_the_very_thing_only_fill_a_short_list(others, found):
+    def shop(site, title, last):
+        text = f"Sharma Furniture. 12 MI Road, Jaipur 302001. Call 982901231{last}"
+        return Page(f"https://{site}", title, text)
+
+    sites = ["a.in", "b.in", "c.in"][:others]
+    pages = [shop("office.in", "Office chairs", 9)]
+    pages += [shop(site, "Plastic chairs", at) for at, site in enumerate(sites)]
+    llm = Reads(*(said(site, proof=None) for site in ["office.in", *sites]))
+    shops = [one.site for one in find_suppliers(Pages(*pages), llm, "plastic chairs", "Jaipur")]
+    assert shops == (found if others == 3 else sites + found)
