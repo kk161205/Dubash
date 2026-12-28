@@ -323,7 +323,7 @@ def find_suppliers(
     search: Search, llm: Thinker, what: str, place: str, *, repair: bool = False
 ) -> list[Found]:
     """Suppliers in the area first, then others in the same town."""
-    what = thing_of(what)
+    what = re.sub(r"\s*\([^)]*\)", "", thing_of(what))
     town = place.rpartition(",")[2].strip() or place
     who = "service" if repair else "shop dealer"
     pages: dict[str, Page] = {}

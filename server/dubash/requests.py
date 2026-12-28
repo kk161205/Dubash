@@ -19,6 +19,7 @@ from .languages import UserLanguage
 from .memory import find_or_add
 from .money import rupees_to_paise
 from .planner.plan import Offered, mentions_price
+from .refused import refusal, refused_kind
 
 # Who plays the people that Dubash talks to.
 CARDS: dict[str, str] = {"buy": "supplier", "repair": "repair"}
@@ -82,6 +83,8 @@ def add_shops(db: sqlite3.Connection, task_id: str, shops: list[Shop]) -> None:
 def add_task(db: sqlite3.Connection, task: NewTask) -> str:
     if not (task.suppliers or task.shops):
         raise TaskRefused("Add at least one supplier.")
+    if kind := refused_kind(task.item):
+        raise TaskRefused(refusal(kind)[0])
     limit = NO_LIMIT_PAISE
     if task.max_price_rupees is not None:
         limit = rupees_to_paise(task.max_price_rupees)

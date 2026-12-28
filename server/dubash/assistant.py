@@ -20,7 +20,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from .chat import NAMES_LANGUAGE, NotUnderstood, Reply, talk
-from .clock import india_today, now
+from .clock import india_today, now, to_text
 from .config import Settings
 from .consent import says_yes
 from .conversations.manager import ConversationManager, NotPossible
@@ -51,7 +51,8 @@ from .planner.plan import (
     mentions_price,
     price_of_a_dozen,
 )
-from .reporter.report import closest_offer, in_hindi
+from .refused import refusal, refused_order
+from .reporter.report import closest_offer, in_hindi, listed
 from .requests import (
     NO_LIMIT_PAISE,
     Busy,
@@ -170,6 +171,25 @@ DID_YOU_CALL = re.compile(
     r"|\bhow did you (?:compare|choose)\b|\bwh(?:o|ich shops?) did you (?:call|ask)\b"
     r"|\bkis(?:ko|se)\b[^?]*\b(?:call|poo?chha|baat)\b|किस(?:को|से)[^?]*(?:कॉल|पूछा|बात की)"
     r"|(?:तुलना|कॉल) (?:की|किया)\s*(?:क्या)?\s*\?",
+    re.IGNORECASE,
+)
+# Deleting cannot be undone, so "remove my old fan" must never count.
+FORGET_ME = re.compile(
+    r"\b(?:forget|delete|erase|clear|wipe|remove)\b(?:(?!\b(?:order|job|task|limit)\b)[^.?!]){0,30}?"
+    r"\b(?:about me\b|(?:my|your) (?:data|memory|history|details|information)\b|you know\b"
+    r"|(?:every|all)thing\W*$)"
+    r"|\bmere baa?re (?:mein|me)\b[^.?!]{0,25}\b(?:bhool|bhul|mita|delete)\w*"
+    r"|\bmujhe (?:bhool|bhul) ja\w*|\bsab (?:kuchh? )?(?:bhool|bhul) ja\w*"
+    r"|\bmer[ai] (?:saar[ai] |sab )?(?:data|jaankari|jankari|memory|history)\b[^.?!]{0,15}"
+    r"\b(?:bhool|bhul|mita|delete|hata)\w*"
+    r"|मेरे बारे में[^।?!]{0,25}(?:भूल|मिटा|डिलीट)|(?:मुझे|सब कुछ|सब) भूल जा"
+    r"|मेर[ाी] (?:सार[ाी] |सब )?(?:डेटा|डाटा|जानकारी|यादें)[^।?!]{0,15}(?:भूल|मिटा|हटा|डिलीट)",
+    re.IGNORECASE,
+)
+SAVED_SO_FAR = re.compile(
+    r"\bhow much (?:money )?(?:have|did|has) (?:you|dubash|it)\b[^.?!]{0,20}\bsaved?\b"
+    r"|\bkitn[ae] (?:paise|paisa|rupa\w+)[^.?!]{0,30}\bbacha(?:ye|ya|ae)\b"
+    r"|कितने (?:पैसे|रुपये)[^।?!]{0,30}बचाए",
     re.IGNORECASE,
 )
 MY_NAME = re.compile(
@@ -332,6 +352,24 @@ def _same(old: TaskCard, card: TaskCard) -> bool:
     )
 
 
+def _changes(old: TaskCard, card: TaskCard) -> tuple[str, str]:
+    """Each change aloud, so that a wrong one can be put right at once."""
+    english, hindi = [], []
+    if (card.item, card.quantity) != (old.item, old.quantity):
+        spoken = card.item_spoken or card.item
+        repair = card.job == "repair"
+        english.append(card.item if repair else count_of(card.quantity or 1, card.item))
+        hindi.append(spoken if repair else count_of(card.quantity or 1, spoken))
+    if card.needed_by and card.needed_by != old.needed_by:
+        day = f"{card.needed_by.day} {card.needed_by:%B}"
+        english.append(f"by {day}")
+        hindi.append(f"{in_hindi(day)} तक")
+    if card.max_price_rupees and card.max_price_rupees != old.max_price_rupees:
+        english.append(f"at most ₹{card.max_price_rupees}")
+        hindi.append(f"ज़्यादा से ज़्यादा ₹{card.max_price_rupees}")
+    return ", ".join(english), ", ".join(hindi)
+
+
 def _about_the_limit(card: TaskCard, usual: int | None) -> tuple[str, str]:
     """A word about a limit that is somewhat low or far too high."""
     if not card.max_price_rupees:
@@ -469,6 +507,14 @@ class Assistant:
     _repeats: dict[str, Any] | None = None
     # A job that a restart stopped. A yes starts it again.
     _lost: list[str] = field(default_factory=list)
+    # The other things of one request, for when this job is over, and the day they are needed.
+    _next: list[str] = field(default_factory=list)
+    _next_day: date | None = None
+    _next_offered: bool = False
+    # Said before the next line, such as "I do one thing at a time".
+    _first: tuple[str, str] | None = None
+    # When the person told Dubash to forget them, so that their browser forgets too.
+    _forgot: str | None = None
     _report_at: str | None = None
     _said_waiting: bool = False
     _searching: threading.Thread | None = None
@@ -494,7 +540,18 @@ class Assistant:
                 self.remember(language=language)
             else:
                 language = self.about().get("language", language)
+            if FORGET_ME.search(words):
+                self._forget_them(language)
+                return
             self._write_down("you", words, language)
+            if SAVED_SO_FAR.search(words):
+                self._say(
+                    "None yet. So far I have only practised with AI suppliers, so no real money was"
+                    " spent or saved.",
+                    "अभी तक कुछ नहीं। मैंने अब तक सिर्फ़ AI सप्लायरों के साथ अभ्यास किया है, इसलिए न असली पैसे"
+                    " ख़र्च हुए, न बचे।",
+                )
+                return
             if self.state in ("deciding", "asking", "done") and self.task and self._weigh(words):
                 return
             if not self.task and self.state in ("idle", "asking") and DID_YOU_CALL.search(words):
@@ -506,6 +563,85 @@ class Assistant:
                 self._while_working(words)
             else:
                 self._listen(words)
+
+    def _forget_them(self, language: str) -> None:
+        kept = self.memory()
+        parts = [
+            (("your name", "आपका नाम"), kept.get("name")),
+            (("your place", "आपकी जगह"), kept.get("place")),
+            (("what you like", "आपकी पसंद"), kept["likes"]),
+            (("your earlier jobs", "आपके पुराने काम"), kept["jobs"]),
+            (("our talk", "हमारी बातचीत"), True),
+        ]
+        gone = [names for names, there in parts if there]
+        self.forget()
+        self.remember(language=language)
+        english, hindi = (
+            listed([one[at] for one in gone], last) for at, last in ((0, "and"), (1, "और"))
+        )
+        busy = self.state in ("working", "confirming", "deciding")
+        self._say(
+            f"Done. I have deleted {english}."
+            + (" The job that is open now goes on. Say stop to end it too." if busy else ""),
+            f"हो गया। मैंने {hindi} मिटा दिए हैं।"
+            + (" जो काम अभी खुला है, वह चलता रहेगा। उसे भी रोकना हो, तो रुको कहिए।" if busy else ""),
+        )
+
+    def _refuses(self, card: TaskCard, words: str) -> bool:
+        """Weapons, alcohol and the like are refused before any question about the price."""
+        kind = refused_order(card.item, words)
+        if not kind:
+            return False
+        self._forget_request()
+        self._next = []
+        self._say(*refusal(kind))
+        return True
+
+    def _one_at_a_time(self, card: TaskCard) -> None:
+        """Two things in one request: the first one now, and the others later."""
+        if not card.other_things or not card.item or not card.first_words:
+            return
+        first = card.first_words
+        self._said[-1] = first if first.startswith("User:") else f"User: {first}"
+        self._next, self._next_day = list(card.other_things), card.needed_by
+        later, later_hindi = listed(self._next, "and"), listed(self._next, "और")
+        own = card.item_spoken or card.item
+        self._first = (
+            f"I do one thing at a time, so I start with the {thing_of(card.item)}."
+            f" After that comes: {later}. ",
+            f"मैं एक बार में एक ही काम करती हूँ, इसलिए पहले {own}। उसके बाद: {later_hindi}। ",
+        )
+
+    def _offer_next(self) -> tuple[str, str]:
+        """The other things of the request, once the first job is over."""
+        if not self._next:
+            return "", ""
+        self._next_offered = True
+        return (
+            f" You also asked for {self._next[0]}. Shall I start with that now?",
+            f" आपने {self._next[0]} के लिए भी कहा था। क्या मैं अब वह शुरू करूँ?",
+        )
+
+    def _start_next(self, words: str) -> bool:
+        if not self._next_offered:
+            return False
+        self._next_offered = False
+        answer = says_yes(words)
+        if answer is None:
+            return False
+        first, *rest = self._next
+        self._next = rest
+        self._forget_request()
+        if not answer:
+            self._next = []
+            self._say("All right, I will leave it.", "ठीक है, रहने देते हैं।")
+            return True
+        day = self._next_day
+        by = f"by {day.day} {day:%B}" if day and day >= india_today() else ""
+        if by and self._language == "Hindi":
+            by = f"{in_hindi(f'{day.day} {day:%B}')} तक"
+        self._request(", ".join(filter(None, (first, by))), going_on=True)
+        return True
 
     def _say_nobody_called(self) -> None:
         """ "Did you compare the shops?", before any job has started."""
@@ -580,10 +716,16 @@ class Assistant:
 
     def _listen(self, words: str) -> None:
         """Nothing is going on, or something is missing. Is this about a job, or just talk?"""
+        if self._start_next(words):
+            return
         lost, self._lost = self._lost, []
         if lost and says_yes(words):
             self._start_lost(lost)
             return
+        # After "nobody could do it", a plain no ends the job.
+        no = self.task and says_yes(words) is False and len(words.split()) <= PLAIN_NO_WORDS
+        if self._said and self.state == "asking" and no:
+            words = "leave it"
         if self._said and self.state == "asking" and STOP.search(words):
             self._request(words)
             return
@@ -843,7 +985,11 @@ class Assistant:
         else:
             self._keep_job("they said no to the offer")
             self._cancel()
-            self._say("All right. Nothing was ordered.", "ठीक है। कुछ भी ऑर्डर नहीं हुआ है।")
+            more = self._offer_next()
+            self._say(
+                "All right. Nothing was ordered." + more[0],
+                "ठीक है। कुछ भी ऑर्डर नहीं हुआ है।" + more[1],
+            )
 
     def _tell_days(self, words: str) -> bool:
         """ "Can they deliver tomorrow?" is about each shop's day, and not about the cost."""
@@ -921,6 +1067,7 @@ class Assistant:
     def _while_working(self, words: str) -> None:
         if STOP.search(words):
             self._cancel()
+            self._next = []
             self._say("I have stopped. Nothing was ordered.", "मैंने रोक दिया। कुछ भी ऑर्डर नहीं हुआ है।")
         elif self._queued:
             self._say(
@@ -1022,6 +1169,9 @@ class Assistant:
         if accepted:
             # A yes to Dubash's own question once turned 40 chairs into a repair.
             card.job, card.item, card.quantity = old.job, old.item, old.quantity
+        if kind := refused_order(card.item, words):
+            self._say(*refusal(kind))
+            return True
         if _same(old, card):
             return False
         card.place = card.place or old.place
@@ -1043,19 +1193,20 @@ class Assistant:
         if self.state == "working":
             # Say what changed, and not also "I am on it".
             self._chat.pop()
-            limit = card.max_price_rupees
-            changed = limit and limit != old.max_price_rupees
+            english, hindi = _changes(old, card)
             self._say(
-                f"All right, at most ₹{limit}. I am asking the suppliers again."
-                if changed
+                f"All right, {english}. I am asking the suppliers again."
+                if english
                 else "All right, I am asking the suppliers again with that change.",
-                f"ठीक है, ज़्यादा से ज़्यादा ₹{limit}। मैं सप्लायरों से फिर पूछ रही हूँ।"
-                if changed
+                f"ठीक है, {hindi}। मैं सप्लायरों से फिर पूछ रही हूँ।"
+                if hindi
                 else "ठीक है, इस बदलाव के साथ मैं सप्लायरों से फिर पूछ रही हूँ।",
             )
         return True
 
-    def _request(self, words: str, reply: Reply | None = None) -> None:
+    def _request(self, words: str, reply: Reply | None = None, going_on: bool = False) -> None:
+        if self.state in ("idle", "done") and not going_on:
+            self._next = []
         if self.state == "done":
             self._forget_request()
         if self._said and STOP.search(words):
@@ -1064,17 +1215,26 @@ class Assistant:
             if NEEDS.search(rest) and not STOP.search(rest):
                 self._request(rest)  # "Leave it. I need two table fans" is a new job.
                 return
-            self._say("All right, I will leave it.", "ठीक है, रहने देते हैं।")
+            more = self._offer_next()
+            self._say("All right, I will leave it." + more[0], "ठीक है, रहने देते हैं।" + more[1])
             return
         if card := None if self._again else self._new_job(words, reply):
             self._forget_request()
+            if self._refuses(card, words):
+                return
             self._said.append(f"User: {words}")
+            self._one_at_a_time(card)
             self._go_on(card, reply)
             return
         self.count("plan")
         self._said.append(f"User: {words}")
         try:
             card = make_plan(self.llm, "\n".join(self._said), india_today())
+            if self._refuses(card, words):
+                return
+            if len(self._said) == 1:
+                self._one_at_a_time(card)
+                words = card.first_words or words
             self._keep_known(words, card)
             self._price_from(words, card)
         except (PlanFailed, SpendingRefused) as problem:
@@ -1508,9 +1668,13 @@ class Assistant:
                 self._forget_request()
             elif state == "Agreed":
                 self._keep_job("agreed, in practice with an AI supplier")
+                more = self._offer_next()
                 self._say(
-                    "It is done. The deal is confirmed." + self._practice[0] + self._next_step[0],
-                    "हो गया। सौदा पक्का है।" + self._practice[1] + self._next_step[1],
+                    "It is done. The deal is confirmed."
+                    + self._practice[0]
+                    + self._next_step[0]
+                    + more[0],
+                    "हो गया। सौदा पक्का है।" + self._practice[1] + self._next_step[1] + more[1],
                 )
                 self.state = "done"
             elif state == "Talking":
@@ -1689,6 +1853,9 @@ class Assistant:
 
     def _say(self, english: str, hindi: str) -> None:
         self._proposal = None
+        if self._first:
+            english, hindi = self._first[0] + english, self._first[1] + hindi
+            self._first = None
         language = self._language
         if language == "Hindi":
             self._speak(hindi, language)
@@ -1849,6 +2016,7 @@ class Assistant:
                 db.execute("DELETE FROM profile")
             finally:
                 db.close()
+            self._forgot, self._next = to_text(now()), []
             self._chat = []
             if self._queued or self.state in ("idle", "asking"):
                 self._forget_request()  # Nobody who left should hold a place in the line.
@@ -1943,6 +2111,7 @@ class Assistant:
                 "chat": self._chat,
                 "about": self.about(),
                 "memory": self.memory(),
+                "forgot": self._forgot,
             }
 
     def _steps(self) -> list[dict[str, str]]:

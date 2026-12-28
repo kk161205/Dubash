@@ -15,7 +15,7 @@ from .desk.terms import DRAWBACKS, PROBLEMS, Terms
 from .desk.units import per_one
 from .money import with_commas
 from .numbers import with_digits
-from .reporter.report import in_hindi
+from .reporter.report import in_hindi, why_not_cheaper
 
 Kind = Literal["cheapest", "why", "why_not", "compare"]
 Said = tuple[str, str]
@@ -336,6 +336,9 @@ def answer(
             least = all(chosen["all_in_paise"] <= one["all_in_paise"] for one in others)
             fits = all(chosen["all_in_paise"] <= one["all_in_paise"] for one in rest)
             full = _in_full(chosen, each)
+            exactly = why_not_cheaper(
+                chosen["terms"], chosen["name"], offers[0]["terms"], offers[0]["name"]
+            )
             why = (
                 ("because it costs the least in the end", "क्योंकि कुल ख़र्च सबसे कम है")
                 if least
@@ -345,8 +348,8 @@ def answer(
                 )
                 if fits
                 else (
-                    "because it costs little more and comes with more",
-                    "क्योंकि थोड़े से ज़्यादा में इसमें ज़्यादा मिलता है",
+                    f"because it costs only a little more, and {exactly[0]}",
+                    f"क्योंकि यह थोड़ा ही महँगा है, और {exactly[1]}",
                 )
             )
             parts.append(

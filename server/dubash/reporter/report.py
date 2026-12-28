@@ -12,7 +12,7 @@ from ..clock import spoken_time
 from ..desk.follow_ups import next_call
 from ..desk.jobs import job_for
 from ..desk.offers import best_offers, confirmed_offers, talks_that_count
-from ..desk.terms import DRAWBACKS, PROBLEMS, Terms, cost_in_words
+from ..desk.terms import DRAWBACKS, HAS_DRAWBACK, PROBLEMS, Terms, cost_in_words
 from ..desk.units import all_of, per_one
 from ..money import with_commas
 
@@ -61,14 +61,46 @@ def _why(best: dict[str, Any], others: list[dict[str, Any]], names: dict[str, st
     }
 
 
-HAS_DRAWBACK = {
-    "no_bill": "gives no GST bill",
-    "no_warranty": "gives no warranty",
-    "no_delivery": "does not deliver",
-    "local_brand": "has a local brand",
-}
 # Up to this much more is worth a word, if the best price has a drawback.
 CLOSE = 1.10
+
+
+def why_not_cheaper(best: Terms, name: str, cheaper: Terms, other: str) -> tuple[str, str]:
+    """What the first choice has that the slightly cheaper shop lacks, in English and Hindi."""
+    worse = [one for one in cheaper.drawbacks() if one not in best.drawbacks()]
+    if worse:
+        return (
+            f"{other} {listed([HAS_DRAWBACK[one] for one in worse], 'and')}",
+            f"{other}: {', '.join(DRAWBACKS[one][1] for one in worse)}",
+        )
+    if best.cost_is_known and not cheaper.cost_is_known:
+        return f"{other} did not say all the extra costs", f"{other} ने ऊपर का सारा ख़र्च नहीं बताया"
+    if (months := best.warranty_months or 0) > (less := cheaper.warranty_months or 0):
+        return (
+            f"{name} gives {months} months of warranty and {other} "
+            + (f"only {less}" if less else "named none"),
+            f"{name} {months} महीने की वारंटी देते हैं और {other} "
+            + (f"सिर्फ़ {less}" if less else "ने कोई नहीं बताई"),
+        )
+    if best.bill and not cheaper.bill:
+        return (
+            f"{name} promised a GST bill and {other} did not",
+            f"{name} ने जीएसटी बिल का वादा किया है और {other} ने नहीं",
+        )
+    return f"{name} fits a little better", f"{name} थोड़ा बेहतर बैठता है"
+
+
+def _cheaper(good: list[dict[str, Any]], names: dict[str, str]) -> dict[str, Any] | None:
+    """An offer that also fits and costs a little less. The user always hears of it."""
+    best, least = good[0], min(good, key=lambda one: one["all_in_paise"])
+    if least["all_in_paise"] >= best["all_in_paise"]:
+        return None
+    name, other = names[best["contact_id"]], names[least["contact_id"]]
+    return {
+        "name": other,
+        "in the end": f"₹{with_commas(least['all_in_paise'])}",
+        "why": why_not_cheaper(best["terms"], name, least["terms"], other),
+    }
 
 
 def _instead(good: list[dict[str, Any]], names: dict[str, str]) -> dict[str, Any] | None:
@@ -86,7 +118,7 @@ def _instead(good: list[dict[str, Any]], names: dict[str, str]) -> dict[str, Any
     return None
 
 
-def _listed(parts: list[str], last: str) -> str:
+def listed(parts: list[str], last: str) -> str:
     return ", ".join(parts[:-1]) + (f" {last} " if parts[1:] else "") + parts[-1]
 
 
@@ -99,7 +131,7 @@ def _drawbacks(facts: dict[str, Any], hindi: bool) -> str:
     if hindi:
         said = f"ध्यान दीजिए: {', '.join(DRAWBACKS[name][1] for name in lacks)}।"
     else:
-        said = f"But {best['name']} {_listed([HAS_DRAWBACK[name] for name in lacks], 'and')}."
+        said = f"But {best['name']} {listed([HAS_DRAWBACK[name] for name in lacks], 'and')}."
     if not other:
         return said
     job = facts.get("job") == "repair"
@@ -129,7 +161,7 @@ def _drawbacks(facts: dict[str, Any], hindi: bool) -> str:
     open_ones = [name for name in lacks if name not in terms.drawbacks()]
     parts = [good[name] for name in open_ones if good[name]]
     if unsaid := [topics[name] for name in open_ones if not good[name]]:
-        parts.append(f"said nothing about {_listed(unsaid, 'or')}")
+        parts.append(f"said nothing about {listed(unsaid, 'or')}")
     also = " and ".join(parts)
     return f"{said} {other['name']} comes to {price}{gap}, and {also}."
 
@@ -218,6 +250,7 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
             facts["best offer"]["in the end"] = f"₹{with_commas(best['all_in_paise'])}"
         facts["passed over"] = _why(best, list(confirmed.values()), names)
         facts["instead"] = _instead(good, names)
+        facts["cheaper"] = _cheaper(good, names)
         same = [
             names[row["contact_id"]]
             for row in good[1:]
@@ -320,6 +353,17 @@ def _others(facts: dict[str, Any], language: str) -> str:
 def _passed_over(facts: dict[str, Any], others: int, hindi: bool) -> str:
     """Why the best offer is the best, although another one may sound cheaper."""
     over = facts.get("passed over")
+    if cheaper := facts.get("cheaper"):
+        each = per_one(facts.get("item", ""), facts.get("job") == "repair")
+        if hindi:
+            return (
+                f"{cheaper['name']} थोड़ा सस्ता है, {each[1]}{cheaper['in the end']},"
+                f" पर {cheaper['why'][1]}।"
+            )
+        return (
+            f"{cheaper['name']} is a little cheaper, at {cheaper['in the end']}{each[0]},"
+            f" but {cheaper['why'][0]}."
+        )
     if not over and facts.get("instead"):
         return ""
     if not over:

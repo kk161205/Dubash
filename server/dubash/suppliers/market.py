@@ -117,6 +117,10 @@ class PriceUnknown(Exception):
     """Without a usual price, a practice price would mean nothing."""
 
 
+# "Uniforms (15 size M, 15 size L)" cost what uniforms cost.
+WHICH_ONES = re.compile(r"\s*\([^)]*\)")
+
+
 def usual_price(
     llm: Thinker, job: str, item: str, quantity: int, facts: list[str], today: date
 ) -> int:
@@ -127,6 +131,7 @@ def estimate(
     llm: Thinker, job: str, item: str, quantity: int, facts: list[str], today: date
 ) -> Usual:
     """The same all day for the same thing, whoever asks and whatever they want to pay."""
+    item = WHICH_ONES.sub("", item)
     if known := common.find(job, item, facts):
         # The table has shop prices for one. Whoever takes many pays less.
         price = known.low if quantity >= MANY else sqrt(known.low * known.high)
@@ -157,7 +162,8 @@ def estimate(
 
 def guess(llm: Thinker, job: str, item: str, quantity: int, facts: list[str]) -> Usual:
     unit = unit_of(item) if job != "repair" else None
-    words = f"{'Repair or service' if job == 'repair' else 'To buy'}: {thing_of(item)}"
+    what = f"one {unit.one} of {thing_of(item)}" if unit else item
+    words = f"{'Repair or service' if job == 'repair' else 'To buy'}: {what}"
     if unit:
         words += f"\nSold by the {unit.one}. ONE PIECE means one {unit.one} here, also in cheapest."
     if job != "repair" and quantity >= MANY:

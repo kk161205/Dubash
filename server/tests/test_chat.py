@@ -121,7 +121,7 @@ def test_a_job_restarts_only_if_something_changed(chatty, web, monkeypatch):
     assert chatty.task == first and "one job" not in chatty.line.text
     chatty.plans = [{**WHOLE, "quantity": 20}]
     chatty.hear("Make it 20")
-    assert chatty.task != first and "with that change" in chatty.line.text
+    assert chatty.task != first and "20 plastic chairs" in chatty.line.text
     go_on.set()
     wait(chatty, web)
 

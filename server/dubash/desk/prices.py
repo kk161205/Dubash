@@ -14,7 +14,7 @@ MARKED = re.compile(r"(?:₹|\brs\.?)\s*$", re.IGNORECASE)
 AFTER_MARK = re.compile(rf"\s*(?:/-|{RUPEES}(?![a-z]))", re.IGNORECASE)
 NOT_A_PRICE = re.compile(
     r"\s*-?\s*(?:%|percent|per cent|प्रतिशत|फ़ीसदी|फीसदी|pieces?|pcs?|peace|nos?\b|units?|chairs?"
-    r"|kursi\w*|bottles?|bags?|sets?|dozen|darjan|days?|din|weeks?|hafte|months?|mahin\w*|years?|saal|hours?"
+    r"|kursi\w*|bricks?|eggs?|cups?|pens?|plates?|copies|cards?|tiles?|bottles?|bags?|sets?|dozen|darjan|days?|din|weeks?|hafte|months?|mahin\w*|years?|saal|hours?"
     r"|ghante|minutes?|baje|am\b|pm\b|kg|kilo|quintals?|tonn?e?s?\b|met(?:re|er)s?\b|packets?|box(?:es)?\b|bori|rolls?\b|grams?|gm|ml|lit\w*|inch\w*|feet|ft|cm|mm|watt|volt"
     r"|th\b|st\b|nd\b|rd\b|taa?rikh|shops?|suppliers?"
     r"|jan\w*|feb\w*|mar(?:ch)?\b|apr\w*|may\b|june?|july?|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*"

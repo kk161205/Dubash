@@ -112,6 +112,12 @@ DRAWBACKS = {
     "no_delivery": ("no delivery", "डिलीवरी नहीं"),
     "local_brand": ("a local brand", "लोकल ब्रांड"),
 }
+HAS_DRAWBACK = {
+    "no_bill": "gives no GST bill",
+    "no_warranty": "gives no warranty",
+    "no_delivery": "does not deliver",
+    "local_brand": "has a local brand",
+}
 LOCAL = re.compile(r"\blocal|\bno brand|\bunbranded|लोकल", re.IGNORECASE)
 
 

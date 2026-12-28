@@ -42,6 +42,8 @@ export type Now = {
   steps: Step[];
   about: { name?: string; place?: string; language?: string };
   memory: Memory;
+  // When the person told Dubash to forget them.
+  forgot?: string | null;
   chat: Line[];
 };
 export type Mood = "quiet" | "asking" | "listening" | "thinking" | "speaking";
@@ -56,6 +58,7 @@ const REST_AFTER_MS = 12000;
 
 const KEPT = "dubash-memory";
 const TALK = "dubash-talk";
+const FORGOT = "dubash-forgot";
 const MOST_LINES = 40;
 const TALK_LASTS_MS = 12 * 60 * 60 * 1000;
 
@@ -94,6 +97,10 @@ async function fresh(): Promise<Now> {
 /** The website deletes a visitor's data soon, so this browser keeps the memory and brings it back. */
 async function keepMemory(next: Now): Promise<Now> {
   const { memory } = next;
+  if (next.forgot && localStorage.getItem(FORGOT) !== next.forgot) {
+    localStorage.removeItem(KEPT);
+    localStorage.setItem(FORGOT, next.forgot);
+  }
   if (memory.likes.length || memory.jobs.length) {
     localStorage.setItem(KEPT, JSON.stringify(memory));
     return next;
