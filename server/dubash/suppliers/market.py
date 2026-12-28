@@ -11,7 +11,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date
-from math import sqrt
+from math import log, sqrt
 from statistics import median_low
 from typing import Any, Protocol
 
@@ -76,7 +76,16 @@ MANY = 10
 # If the model names no cheapest kind.
 CHEAPEST_SHARE = 0.4
 
+# From this many pieces on, the lowest shop price is the usual one. Twenty blankets cost less
+# each than one, but not as little as a hundred.
+WHOLESALE = 100
+
 _lock = threading.Lock()
+
+
+def _how_wholesale(quantity: int) -> float:
+    """0 up to 10 pieces, 1 from 100, and between them it grows with the size of the order."""
+    return min(1.0, max(0.0, log(quantity / MANY) / log(WHOLESALE / MANY)))
 
 
 class Thinker(Protocol):
@@ -134,7 +143,8 @@ def estimate(
     item = WHICH_ONES.sub("", item)
     if known := common.find(job, item, facts):
         # The table has shop prices for one. Whoever takes many pays less.
-        price = known.low if quantity >= MANY else sqrt(known.low * known.high)
+        middle = sqrt(known.low * known.high)
+        price = middle * (known.low / middle) ** _how_wholesale(quantity)
         return Usual(_paise(price), _paise(known.cheapest))
     words = sorted(word.removesuffix("s") for word in re.findall(r"[^\W_]+", item.lower()))
     thing = (today, job, *words, quantity >= MANY, *sorted(fact.lower() for fact in facts))

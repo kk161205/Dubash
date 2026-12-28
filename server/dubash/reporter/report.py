@@ -12,7 +12,15 @@ from ..clock import spoken_time
 from ..desk.follow_ups import next_call
 from ..desk.jobs import job_for
 from ..desk.offers import best_offers, confirmed_offers, talks_that_count
-from ..desk.terms import DRAWBACKS, HAS_DRAWBACK, PROBLEMS, Terms, cost_in_words, load_needs
+from ..desk.terms import (
+    DRAWBACKS,
+    HAS_DRAWBACK,
+    PROBLEMS,
+    Terms,
+    cost_in_words,
+    load_needs,
+    load_terms,
+)
 from ..desk.units import all_of, per_one
 from ..money import with_commas
 
@@ -361,6 +369,8 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
                     fact["only"] = heard["quantity"]
                 elif (heard["delivery_date"] or "") > task["needed_by"]:
                     fact["late"] = spoken_day(heard["delivery_date"])
+                if (least := load_terms(db, row["id"]).least) and "only" not in fact:
+                    fact["least"] = least
         if not offer and (due := next_call(db, task_id, row["contact_id"])):
             fact[CALL_AGAIN] = spoken_time(due)
         suppliers.append(fact)
@@ -470,6 +480,14 @@ def _others(facts: dict[str, Any], language: str) -> str:
                 f"दाम {fact['unconfirmed']}।"
                 if hindi
                 else f"{name} has only {count[0]}, at {fact['unconfirmed']}{each[0]}."
+            )
+        elif least := fact.get("least"):
+            count, each = all_of(least, facts.get("item", "")), per_one(facts.get("item", ""))
+            lines.append(
+                f"{name} कम से कम {count[1]} बेचते हैं, {each[1].replace('के ', 'का ')}"
+                f"दाम {fact['unconfirmed']}।"
+                if hindi
+                else f"{name} sells only {count[0]} or more, at {fact['unconfirmed']}{each[0]}."
             )
         elif late := fact.get("late"):
             lines.append(

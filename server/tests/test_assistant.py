@@ -4,7 +4,7 @@
 
 import json
 import time
-from datetime import timedelta
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -18,7 +18,8 @@ from dubash.finder.saved import SavedShops
 from dubash.finder.suppliers import Found
 from dubash.finder.web import SearchFailed
 from dubash.planner.plan import make_plan
-from dubash.weigh import dropped, offers_to_weigh
+from dubash.suppliers.market import estimate
+from dubash.weigh import dropped, offers_to_weigh, question_about
 
 WHOLE = {**READ, "place": "Jaipur", "user_language": "English"}
 
@@ -599,3 +600,42 @@ def test_a_shop_they_do_not_want_is_really_gone(dubash, web, db):
 def test_which_words_drop_a_shop(words, gone):
     shops = [{"name": "Sharma Store"}, {"name": "City Traders"}]
     assert (dropped(words, shops) is not None) is gone
+
+
+def test_the_list_of_offers_is_written_by_code(dubash, web, db):
+    dubash.hear("chairs")
+    wait(dubash, web)
+    offers = offers_to_weigh(db, dubash.task)[0]
+    dubash.hear("What are the offers?")
+    assert all(f"{one['name']}: ₹" in dubash.line.text for one in offers)
+    dubash.hear(f"I don't want {offers[0]['name']}")
+    dubash.hear("What are the offers?")
+    assert f"{offers[0]['name']} is out, as you wished." in dubash.line.text
+    assert f"{offers[0]['name']}: ₹" not in dubash.line.text
+    assert "Do not count or list it as an offer" in dubash._situation()
+
+
+@pytest.mark.parametrize(
+    ("words", "kind"),
+    [
+        ("What are the offers?", "list"),
+        ("what offers do we have", "list"),
+        ("show me the offers", "list"),
+        ("kya kya offer mile", "list"),
+        ("क्या-क्या दाम मिले?", "list"),
+        ("सारे ऑफ़र बताओ", "list"),
+        ("what are the payment terms?", None),
+        ("what is the price?", None),
+        ("find me offers for 20 chairs", None),
+    ],
+)
+def test_who_asks_for_the_list(words, kind):
+    asked = question_about(words, ["Sharma Store", "City Traders"])
+    assert (asked and asked.kind) == kind
+
+
+def test_twenty_pieces_cost_less_than_one_and_more_than_a_hundred():
+    def price(count):
+        return estimate(None, "buy", "blankets", count, [], TODAY).paise
+
+    assert price(1) > price(20) > price(50) > price(100) == price(500)

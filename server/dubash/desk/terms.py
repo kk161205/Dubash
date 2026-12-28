@@ -146,6 +146,13 @@ PICK_IT_UP = re.compile(
     r"|डिलीवरी नहीं (?:है|कर|द|हो)",
     re.IGNORECASE,
 )
+# Without one of these, nobody said that they do not deliver. "डिलीवरी 2 तारीख" was read as pickup.
+NOT_BROUGHT = re.compile(
+    r"\b(?:no|not|none|nahi\w*|don.?t|do not|can.?t|cannot|without|khud|self|yourself|collect\w*"
+    r"|pick\w*|utha\w*|le ?ja\w*|aa ?k[ae]r?\w*|godown|warehouse|shop|store|dukaa?n|counter|ex)\b"
+    r"|n't\b|नहीं|नही|ख़ुद|खुद|उठा|ले ?जा|आकर|आके|दुकान|गोदाम|बिना|शॉप|स्टोर|पिक|[\u0980-\u0d7f]",
+    re.IGNORECASE,
+)
 GST_BILL = re.compile(
     r"(?:gst|tax|जीएसटी|टैक्स)\s+(?:ka |का |wala |वाला )?(?:bill|invoice|बिल)", re.I
 )
@@ -597,6 +604,8 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
             for clause in re.split(r"[,.।!?]", words)
         )
     ):
+        heard = replace(heard, delivery=None)
+    if heard.delivery == "none" and not NOT_BROUGHT.search(words):
         heard = replace(heard, delivery=None)
     if not about("delivery"):
         heard = replace(heard, delivery=None, delivery_paise=None, delivery_percent=None)

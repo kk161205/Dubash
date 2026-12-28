@@ -28,7 +28,7 @@ from .conversations.store import clearly_english
 from .credits import SpendingRefused
 from .db import connect, transaction
 from .desk.approvals import ApprovalRefused
-from .desk.brief import NOBODY
+from .desk.brief import NOBODY, spoken_date
 from .desk.follow_ups import next_call
 from .desk.jobs import count_of
 from .desk.offers import best_offers, prices_given, talks_that_count
@@ -751,7 +751,11 @@ class Assistant:
                 memory=self._memory_in_words(),
                 language=language,
                 may_claim_deal=self.state == "done",
-                offers=[step for step in self._steps() if step.get("terms")] if self.task else [],
+                offers=[
+                    step
+                    for step in (self._steps() if self.task else [])
+                    if step.get("terms") and not step["left_out"]
+                ],
                 at_work=self.state in ("working", "confirming", "deciding"),
                 deciding=self.state == "deciding",
             )
@@ -940,6 +944,14 @@ class Assistant:
         try:
             offers, silent = offers_to_weigh(db, self.task)
             task = db.execute("SELECT * FROM tasks WHERE id = ?", (self.task,)).fetchone()
+            gone = [
+                row["name"]
+                for row in db.execute(
+                    "SELECT name FROM left_out JOIN contacts ON contacts.id = contact_id"
+                    " WHERE task_id = ?",
+                    (self.task,),
+                )
+            ]
         finally:
             db.close()
         asked = question_about(words, [one["name"] for one in offers] + silent)
@@ -947,6 +959,9 @@ class Assistant:
             return False
         most, repair = task["max_price_paise"], task["job"] == "repair"
         english, hindi = answer(asked, offers, silent, self._offer, most, repair, task["item"])
+        if gone and asked.kind in ("list", "compare"):
+            english += f" {' and '.join(gone)} {'are' if gone[1:] else 'is'} out, as you wished."
+            hindi += f" {' और '.join(gone)} को आपके कहने पर हटा दिया है।"
         if self.state == "deciding":
             chosen = next((one["name"] for one in offers if one["id"] == self._offer), None)
             english += f" Shall I go ahead with {chosen}?" if chosen else ""
@@ -1258,7 +1273,7 @@ class Assistant:
 
     def _tell_term(self, topic: str) -> None:
         """ "Ask them about the warranty again": what they said is told, and nothing is dropped."""
-        shops = [one for one in self._steps() if one.get("price_paise")]
+        shops = [one for one in self._steps() if one.get("price_paise") and not one["left_out"]]
         known = [(one["who"], said) for one in shops if (said := term_said(one["terms"], topic))]
         unsaid = [one["who"] for one in shops if not term_said(one["terms"], topic)]
         english = [f"{who} {said[0]}." for who, said in known]
@@ -2335,8 +2350,16 @@ class Assistant:
                     else f"Real shops found on the web: {step['state']}."
                 )
                 continue
+            if step["left_out"]:
+                lines.append(
+                    f"{step['who']}: the person did not want this shop, so you took it out. Do not"
+                    " count or list it as an offer."
+                )
+                continue
             price = f", at ₹{with_commas(step['price_paise'])}" if step["price_paise"] else ""
             terms = f" {step['told']}" if step.get("told") else ""
+            if step["price_paise"] and step["day"]:
+                terms += f" Day: {spoken_date(date.fromisoformat(step['day']))}."
             lines.append(
                 f"{step['who']} (an AI supplier): {STEP_WORDS[step['state']]}{price}.{terms}"
             )
@@ -2513,6 +2536,10 @@ class Assistant:
             counting = talks_that_count(db, self.task)
             rows = db.execute(
                 "SELECT conversations.id, contacts.name, conversations.state,"
+                " EXISTS (SELECT 1 FROM left_out WHERE left_out.task_id = conversations.task_id"
+                " AND left_out.contact_id = conversations.contact_id) AS left_out,"
+                " (SELECT delivery_date FROM offers WHERE conversation_id = conversations.id"
+                " AND valid = 1) AS day,"
                 " conversations.outcome,"
                 " (SELECT price_paise FROM offers WHERE conversation_id = conversations.id"
                 " AND valid = 1) AS price FROM conversations"
@@ -2542,6 +2569,8 @@ class Assistant:
                 "missing": terms[row["id"]].problems(needs) if row["price"] else [],
                 # The same in words, with what was never said, for the model that chats.
                 "told": terms[row["id"]].told() if row["price"] else "",
+                "day": row["day"],
+                "left_out": bool(row["left_out"]),
             }
             for row in rows
         ]

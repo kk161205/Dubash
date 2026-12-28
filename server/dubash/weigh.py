@@ -17,7 +17,7 @@ from .money import with_commas
 from .numbers import with_digits
 from .reporter.report import in_hindi, months_in_words, why_not_cheaper
 
-Kind = Literal["cheapest", "why", "why_not", "compare"]
+Kind = Literal["list", "cheapest", "why", "why_not", "compare"]
 Said = tuple[str, str]
 
 LESS = re.compile(
@@ -104,6 +104,18 @@ COMPARED = re.compile(
     r"|\bkaise (?:chuna|compare|tay)\w*|\bcompare k[ai]\w*"
     r"|\b(?:other|all the|sab(?:hi)? ke|baa?ki) (?:offers?|prices?|daam)\b"
     r"|कैसे चुन|तुलना|कंपेयर|बाक़?ी (?:के )?(?:सब )?(?:दाम|ऑफ़र|ऑफर)|सबके दाम",
+    re.IGNORECASE,
+)
+# "What are the offers?" The model once listed a shop that was out, with a wrong day.
+_OFFERS = r"(?:offers?|prices?|quotes?|quotations?|rates?|daam|bhaa?v|ऑफ़र|ऑफर|दाम|भाव|रेट)"
+LISTED = re.compile(
+    rf"\bwhat (?:are|were|r) (?:all )?(?:the |my |your |our )?(?:\w+ )?{_OFFERS}\b"
+    rf"|\bwhat {_OFFERS} (?:do|did|are|have|were)\b"
+    rf"|\b(?:show|list|tell|give|read)(?: me| out)*(?: all)?(?: of)?(?: the| my)?"
+    r" (?:offers|prices|quotes)\b"
+    rf"|\bwhich offers\b|\bkya[- ]kya {_OFFERS}|\b(?:saare|sabhi|sab) {_OFFERS}|\boffers? kya\b"
+    rf"|(?:क्या[- ]क्या|कौन[- ]कौन (?:से|सा)|सारे|सभी|सब) {_OFFERS}"
+    rf"|{_OFFERS} (?:क्या[- ]क्या|क्या) (?:हैं|है|मिले|आए)",
     re.IGNORECASE,
 )
 # The practice suppliers' names in Hindi letters, as Saaras writes them.
@@ -288,6 +300,8 @@ def question_about(words: str, names: list[str]) -> Question | None:
         return Question("cheapest")
     if COMPARED.search(words):
         return Question("compare")
+    if LISTED.search(words) and len(words.split()) <= 12 and not FIND_IT.search(words):
+        return Question("list")
     return None
 
 
@@ -468,6 +482,21 @@ def answer(
                     f"{named_least['name']} ने ₹{first} कहा था, पर ऊपर का ख़र्च मिलाकर ₹{end} होता है।",
                 )
             )
+    elif question.kind == "list":
+        for shop in [*([chosen] if chosen else []), *others]:
+            full = _in_full(shop, each)
+            wrong = [PROBLEMS[one] for one in shop["problems"]]
+            if shop["all_in_paise"] > most_paise:
+                wrong.append(("is above your limit", "आपकी सीमा से ज़्यादा है"))
+            parts.append(
+                (
+                    f"{shop['name']}: {full[0]}"
+                    f"{', but ' + ' and '.join(one[0] for one in wrong) if wrong else ''}.",
+                    f"{shop['name']}: {full[1]}"
+                    f"{', पर ' + ' और '.join(one[1] for one in wrong) if wrong else ''}।",
+                )
+            )
+        parts.append(none_from(silent))
     elif question.name in silent:
         parts.append(none_from([question.name]))
     elif question.kind == "why_not" and chosen and question.name != chosen["name"]:

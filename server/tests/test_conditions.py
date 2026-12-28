@@ -10,7 +10,7 @@ from dubash.conversations.guards import PROMISES_ITSELF, WANTS_PERSON, safe_reac
 from dubash.conversations.store import language_of
 from dubash.desk.conditions import conditions_said
 from dubash.desk.offers import best_offers
-from dubash.desk.terms import Terms
+from dubash.desk.terms import Terms, only_what_was_said
 from dubash.dozens import one_of_a_dozen
 from dubash.planner.days import day_named
 from dubash.reporter.report import gather_facts, write_report
@@ -211,3 +211,31 @@ def test_one_hinglish_line_is_hindi():
 )
 def test_free_delivery_for_larger_orders_only(words, delivery):
     assert conditions_said(words, 20).get("delivery") == delivery
+
+
+def test_a_minimum_that_was_not_answered_is_asked_about_again(db, task, new_talk, say_offer):
+    talk = new_talk("Bulk")
+    words = "430 each last price, 1 January tak, minimum order 60 pieces"
+    assert say_offer(talk, 430, original_words=words, final=True)["move"] == "ASK_TERMS"
+    # They speak of something else, so nobody knows yet.
+    other = "GST is included and delivery is free"
+    assert say_offer(talk, 430, original_words=other)["move"] == "ASK_TERMS"
+    assert say_offer(talk, 430, original_words="bill bhi milega")["move"] == "DECLINE"
+    db.execute("UPDATE conversations SET state = 'finished', outcome = 'no_offer'")
+    facts = gather_facts(db, task)
+    assert "Bulk sells only 60 or more, at ₹430 each." in write_report(facts, "English")
+    assert "कम से कम 60" in write_report(facts, "Hindi")
+
+
+@pytest.mark.parametrize(
+    ("words", "delivery"),
+    [
+        ("डिलीवरी 2 तारीख", None),
+        ("delivery 2 tareekh tak", None),
+        ("डिलीवरी नहीं है", "none"),
+        ("delivery nahi, khud le jana", "none"),
+        ("aap shop se utha lena, delivery ka system nahi", "none"),
+    ],
+)
+def test_a_delivery_day_is_no_pickup(words, delivery):
+    assert only_what_was_said(Terms(delivery="none"), words, {"delivery"}).delivery == delivery

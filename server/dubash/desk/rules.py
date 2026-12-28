@@ -54,6 +54,8 @@ class Offer:
     open_questions: int = 0
     # The smallest order that they take, if the user wants fewer.
     least: int = 0
+    # They were asked to sell fewer, and spoke of something else.
+    least_is_open: bool = False
 
     @property
     def has_missing_terms(self) -> bool:
@@ -104,7 +106,7 @@ def next_move(limits: Limits, talk: Talk, offer: Offer, rival_paise: int | None)
     if offer.price_paise is None:
         return Move.ASK_MISSING
     bad_terms = has_bad_terms(limits, offer)
-    if bad_terms and talk.terms_asks < MAX_TERMS_ASKS:
+    if bad_terms and talk.terms_asks < MAX_TERMS_ASKS + offer.least_is_open:
         return Move.ASK_TERMS
     if bad_terms:
         # They were asked once and cannot. Repeating a useless offer back only annoys.

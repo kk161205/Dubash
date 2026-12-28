@@ -1286,6 +1286,9 @@ def record_offer(
         all_in_paise=offer.price_paise and terms.all_in(offer.price_paise, limits.quantity),
         lacks_need=bool(terms.problems(limits.needs)),
         least=terms.least or 0,
+        least_is_open=bool(terms.least)
+        and not told.least
+        and not SAID_NO.search(original_words or ""),
         open_questions=len(questions(terms, limits.needs, job.buys)),
     )
     talk, same_round = _talk_so_far(db, conversation, offer)
