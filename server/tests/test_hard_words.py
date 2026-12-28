@@ -12,7 +12,7 @@ from test_units import plan
 
 from dubash.assistant import FORGET_ME, SAVED_SO_FAR
 from dubash.desk.terms import Terms
-from dubash.planner.several import parts_of, split, without_shared_price
+from dubash.planner.several import parts_of, second_thing, split, without_shared_price
 from dubash.refused import refused_kind, refused_order
 from dubash.reporter.report import why_not_cheaper
 
@@ -160,3 +160,28 @@ def test_a_cheaper_shop_has_an_exact_reason():
     less = Terms(bill=True, gst="included", delivery="included")
     said = why_not_cheaper(good, "City", less, "Verma")[0]
     assert said == "City gives 12 months of warranty and Verma named none"
+
+
+@pytest.mark.parametrize(
+    ("words", "second"),
+    [
+        ("10 किलो सेब और 5 किलो केले चाहिए, जयपुर में", (10, "5 किलो केले")),
+        (BOTH, (1000, "10 bags of cement")),
+        ("mujhe 20 kursiyan aur 5 table chahiye", (20, "5 table")),
+        ("20 chairs by 5 January and 700 each", None),
+        ("10 red and 20 blue bedsheets", None),
+        ("15 size M and 15 size L uniforms", None),
+        ("50 chairs and a warranty of 12 months", None),
+        ("20 chairs, 700 each and 5 January", None),
+    ],
+)
+def test_two_things_are_seen_in_code(words, second):
+    assert second_thing(words) == second
+
+
+def test_a_mixed_up_item_is_put_right():
+    words = "User: 10 किलो सेब और 5 किलो केले चाहिए, जयपुर में 5 जनवरी तक, 1500 तक"
+    card = plan(words, "apples and bananas", 5, 1500, item_spoken="सेब और केले")
+    assert (card.item, card.quantity, card.item_spoken) == ("kg of apples", 10, "किलो सेब")
+    assert card.other_things == ["5 किलो केले"] and card.max_price_rupees is None
+    assert "केले" not in card.first_words and "1500" not in card.first_words

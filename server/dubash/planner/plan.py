@@ -15,7 +15,7 @@ from ..money import format_rupees, rupees_to_paise
 from ..numbers import with_digits
 from .amounts import amount_said, price_per_unit, with_unit
 from .days import day_named, day_relative, day_within, weekday_named
-from .several import parts_of, split, without_shared_price
+from .several import only_first, parts_of, second_thing, split, without_shared_price
 
 PROMPT = """Read a request for a chore and return its details as JSON.
 Today is {today}. The request may be in any Indian language, in English, or mixed.
@@ -402,6 +402,13 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
     except (json.JSONDecodeError, ValidationError) as error:
         raise PlanFailed("The request was not understood. Say it again, or fill it in.") from error
     first_words, others = None, []
+    if not paper and read.item and (second := second_thing(words)):
+        count, other = second
+        if not any(other in one or one in other for one in read.other_things if one.strip()):
+            read.other_things = [other, *read.other_things]
+        # From a live try: 10 kg of apples and 5 kg of bananas became "5 kg apples and bananas".
+        read.item, read.item_spoken = only_first(read.item), only_first(read.item_spoken)
+        read.quantity = count if read.job == "buy" else read.quantity
     if not paper and (parted := split(words, read.other_things) if read.other_things else None):
         rest, others = parted
         words = first_words = without_shared_price(rest, words)

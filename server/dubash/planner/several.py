@@ -7,6 +7,7 @@ when that job is over.
 import re
 
 from ..desk.prices import NUMBER
+from ..desk.units import UNITS
 from ..numbers import with_digits
 
 JOINS = r"(?:and|aur|or|plus|tatha|और|तथा|व|also|bhi|भी|&|\+)"
@@ -85,3 +86,42 @@ def parts_of(words: str, quantity: int | None) -> tuple[str, int | None]:
     if len(parts) < 2 or (quantity not in (None, total, *counts)):
         return "", quantity  # The numbers do not fit together, so nothing is claimed.
     return ", ".join(parts), total
+
+
+UNIT_WORDS = "|".join(unit.said for unit in UNITS)
+ENDS_IT = (
+    r"(?=\s*(?:$|[,.।?!\n]|(?:in|by|under|max|for|at|within|before|each|total|together|to|tak|chahiye\w*"
+    r"|mein|me|ke liye|ki zaroorat|lena|lene|dila\w*|mangwa\w*|please)\b"
+    r"|चाहिए|चाहिये|लेना|लेने|मँगवा|मंगवा|दिला|में|तक))"
+)
+A_THING = rf"\d+\s*(?:(?:{UNIT_WORDS})\s+(?:of\s+)?)?[^\W\d_][^\d,.।?!\n]{{1,40}}?"
+TWO_THINGS = re.compile(
+    rf"(?<![\d.,₹\w])({A_THING})\s*(?:,\s*)?(?<!\w){JOINS}(?!\w)\s+({A_THING}){ENDS_IT}",
+    re.IGNORECASE,
+)
+A_DATE = re.compile(
+    r"\d+\s*(?:st|nd|rd|th)?\s*(?:jan|feb|mar|apr|may|june?|july?|aug|sep|oct|nov|dec|taa?rikh|days?"
+    r"|weeks?|months?|years?|din|baje|am\b|pm\b|rupee|rs\b|percent|जन|फ़र|फर|मार्च|दिस|दिन|बजे|रुप|तारीख)",
+    re.IGNORECASE,
+)
+AND = re.compile(rf"\s+(?:{JOINS})\s+", re.IGNORECASE)
+
+
+def second_thing(words: str) -> tuple[int, str] | None:
+    """How many of the first, and the second thing: "5 किलो केले" after "10 किलो सेब"."""
+    text = _said(words)
+    found = TWO_THINGS.search(text)
+    if not found or A_DATE.match(found[1]) or A_DATE.match(found[2]):
+        return None
+    if PART.match(found[1]) or PART.match(found[2]):
+        return None  # "10 red and 20 blue bedsheets" are one thing.
+    return int(re.match(r"\d+", found[1])[0]), found[2].strip()
+
+
+def _said(words: str) -> str:
+    return "\n".join(line for line in words.split("\n") if not line.startswith("Dubash asked:"))
+
+
+def only_first(name: str | None) -> str | None:
+    """ "apples" for "apples and bananas"."""
+    return AND.split(name.strip())[0].strip() if name else name
