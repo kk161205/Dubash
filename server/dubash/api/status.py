@@ -25,7 +25,7 @@ def health(request: Request) -> dict[str, bool | str | int]:
         "sarvam_key_set": config.sarvam_api_key is not None,
         "voice_agent_set": None
         not in (config.sarvam_org_id, config.sarvam_workspace_id, config.sarvam_app_id),
-        "can_search": config.tavily_api_key is not None,
+        "can_search": bool(config.tavily_api_key or config.exa_api_key),
         "search_refused": getattr(request.app.state.search, "refused", None) or 0,
         "can_call": config.real_calls_enabled and not config.public_demo,
         "public_demo": config.public_demo,

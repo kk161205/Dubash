@@ -35,7 +35,7 @@ def main() -> int:
     client = SarvamAI(api_subscription_key=settings.sarvam_api_key.get_secret_value())
     try:
         found = find_suppliers(
-            WebSearch(settings.tavily_api_key),
+            WebSearch(settings.tavily_api_key, exa_key=settings.exa_api_key),
             SarvamLLM(client, guard),
             asked.what,
             asked.place,

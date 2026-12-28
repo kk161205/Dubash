@@ -37,7 +37,7 @@ const STEPS = [
   [
     "Search",
     "When you ask, or after your yes, it finds real shops and writes a message for them.",
-    "Tavily, Sarvam 105B",
+    "Tavily or Exa, Sarvam 105B",
   ],
   [
     "Bargain",

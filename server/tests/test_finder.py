@@ -137,6 +137,35 @@ def test_the_search_sends_no_account_and_explains_its_limit():
         WebSearch(ask=full).pages("chairs")
 
 
+def test_exa_takes_over_when_tavily_is_used_up():
+    asked = []
+
+    def ask(body, key, address="tavily"):
+        asked.append((address, key.get_secret_value()))
+        if "exa" not in address:
+            raise urllib.error.HTTPError("https://a.in", 432, "", {}, None)
+        return {"results": [{"url": "https://a.in", "title": "A", "text": "12 MG Road"}]}
+
+    search = WebSearch(SecretStr("t"), ask, exa_key=SecretStr("e"))
+    assert "12 MG Road" in search.pages("chairs")[0].text and search.refused is None
+    assert asked == [("tavily", "t"), ("https://api.exa.ai/search", "e")]
+    assert "12 MG Road" in search.read(["https://a.in"])[0].text
+    asked.clear()
+    assert WebSearch(None, ask, exa_key=SecretStr("e")).pages("chairs")
+    assert asked == [("https://api.exa.ai/search", "e")]
+
+
+def test_both_searches_used_up_is_told_as_a_limit():
+    def ask(body, key, address=""):
+        code = 402 if "exa" in address else 432
+        raise urllib.error.HTTPError("https://a.in", code, "", {}, None)
+
+    search = WebSearch(SecretStr("t"), ask, exa_key=SecretStr("e"))
+    with pytest.raises(SearchFailed, match="limit"):
+        search.pages("chairs")
+    assert search.refused == 402
+
+
 def test_the_website_finds_suppliers(web):
     web.app.state.search = Pages(PAGE)
     web.app.state.llm = Reads(said())
