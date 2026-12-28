@@ -6,7 +6,7 @@ the cost of the tempo are not prices.
 
 import re
 
-from ..numbers import with_digits
+from ..numbers import small_number, with_digits
 
 RUPEES = (
     r"(?:rupees?|rupaye|rupay|rs|रुपये|रुपए|रुपया|रूपये|रूपए|₹"
@@ -95,7 +95,8 @@ USED_AS_PRICE = re.compile(
 # "Not even one rupee less" names no price.
 NOT_ONE_RUPEE = re.compile(
     rf"(?<![\d.,₹])₹?\s*1\s*{RUPEES}?\s*(?:bhi|भी)(?![\w\u0900-\u0963])"
-    rf"|\b(?:even|not|single)\s+(?:a |₹)?1\s*{RUPEES}",
+    rf"|\b(?:even|not|single)\s+(?:a |₹)?1\s*{RUPEES}"
+    rf"|(?<![\d.,₹])₹?\s*1\s*{RUPEES}(?=\s+(?:(?:kam|less|नीचे|कम)\s+)?(?:nahi\w*|नहीं|नही))",
     re.IGNORECASE,
 )
 # "40 का order" and "40 ka rate 380" name the number of pieces.
@@ -180,6 +181,59 @@ def with_rupees(words: str, quantity: int = 1) -> str:
         out.append(before + ("₹" if found.start() in prices else "") + found[0])
         done = end
     return "".join(out) + text[done:]
+
+
+NUMBER_OR_WORDS = re.compile(
+    rf"{NUMBER.pattern}|[A-Za-z]+[ -][A-Za-z]+|[A-Za-z]+|[\u0900-\u0963]+", re.IGNORECASE
+)
+OF_THE_TAX = re.compile(r"(?:\b(?:gst|tax|warranty)|जीएसटी|टैक्स|वारंटी)\W*$", re.IGNORECASE)
+
+
+def mark_small_prices(words: str, near: float | None, quantity: int = 1) -> str:
+    """ "मेरा आखिरी भाव 89 ही है" and "बानवे लगेगा", after a price of 105, name a new one.
+
+    `near` is about what one costs, in rupees. Dearer goods have no price below 100.
+    """
+    if not near or not 20 <= near < 200:
+        return words
+    out, at = "", 0
+    while found := NUMBER_OR_WORDS.search(words, at):
+        value, end = _small(found[0]), found.end()
+        if value is None and re.search(r"[A-Za-z][ -]", found[0]):
+            end = found.start() + re.match(r"[A-Za-z]+", found[0]).end()  # type: ignore[union-attr]
+            value = _small(words[found.start() : end])
+        fits = value is not None and near * 0.5 <= value <= near * 1.3 and value < 100
+        if fits and not _is_something_else(words, found.start(), end, value, quantity):
+            out += words[at : found.start()] + f"₹{value:g}"
+        else:
+            out += words[at:end]
+        at = end
+    return out + words[at:]
+
+
+def _small(word: str) -> float | None:
+    return (
+        float(word.replace(",", ""))
+        if word[0].isdigit()
+        else small_number(*re.split(r"[ -]", word))
+    )
+
+
+def _is_something_else(text: str, start: int, end: int, value: float, quantity: int) -> bool:
+    before = text[:start]
+    return bool(
+        value == quantity
+        or NOT_A_PRICE.match(text, end)
+        or DATE_AFTER.match(text, end)
+        or DATE_BEFORE.search(before)
+        or IN_ADVANCE.match(text, end)
+        or CONTACT_AFTER.match(text, end)
+        or NAME_BEFORE.search(before)
+        or OF_THE_TAX.search(before)
+        or CHARGE_BEFORE.search(before)
+        or CHARGE_AFTER.match(text, end)
+        or (value <= 31 and (DAY_BEFORE.search(before) or DAY_AFTER.match(text, end)))
+    )
 
 
 def _looks_like_price(text: str, found: re.Match[str], quantity: int) -> bool:

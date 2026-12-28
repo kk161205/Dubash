@@ -287,6 +287,14 @@ WANTS_YES = re.compile(
 )
 
 
+# "ठीक है, आगे?" and "OK, then?" ask for nothing. They wait for the next line.
+WHAT_ELSE = re.compile(
+    r"\W*(?:(?:ok|okay|fine|theek hai|haan|ji|ठीक है|हाँ|हां|जी|अच्छा|और)\W+)*"
+    r"(?:then|and then|next|what else|go on|aage|phir|aur kya|aur|आगे|फिर|और क्या|और|बोलिए|बताइए)\W*",
+    re.IGNORECASE,
+)
+
+
 def notice_first(
     db: sqlite3.Connection, conversation: sqlite3.Row, say: object, words: str
 ) -> object:
@@ -494,6 +502,7 @@ def record(body: RecordOffer, db: Database) -> Reply:
             ).fetchone()["user_name"]
             user = "your customer" if name == NOBODY else name
             asked = answer_first(reply["say"], words, user) != reply["say"]
+            asked = asked and not WHAT_ELSE.fullmatch(words)
             missed = missed_notice(db, conversation["id"])
             if conversation["session_type"] == "text" and not missed:
                 # Nothing is left to choose, so text talks need no second answer from the model.
@@ -509,9 +518,12 @@ def record(body: RecordOffer, db: Database) -> Reply:
                     others=others > 1,
                     rival_told=conversation["lowest_rival_told"] is not None,
                 )
-                ready = ready_words(answer, words, name, asked, said, language, others > 1)
+                told = conversation["lowest_rival_told"] is not None
+                ready = ready_words(answer, words, name, asked, said, language, told or others > 1)
                 if ready:
                     return {**reply, "ready": ready}
+                # For a model that does not follow: the desk's sentence without an answer.
+                reply["line"] = ready_line(answer, words, name, language or language_of(words))
             if reply["move"] != Move.DECLINE:
                 reply["say"] = answer_first(reply["say"], words, user)
             if reply["move"] == Move.DECLINE and "will decide" in reply["say"]:

@@ -261,13 +261,14 @@ def test_the_same_question_is_not_asked_a_third_time(talk):
     question = "जी, GST bill मिलेगा, और warranty कितने महीने की है?"
     session, _ = talk(
         "supplier_1",
-        [thought("दो मिनट हैं"), thought("{price}")] + [thought("हाँ बोलो।")] * 9,
+        [thought("दो मिनट हैं"), thought("{price}")] + [thought("हाँ बोलो।")] * 20,
         says("जी, एक का क्या भाव है?"),
         says(None, record_offer={**offer, "price_rupees": 720}),
         says(question),
         says("जी, बताइए। " + question),
         says(question),
-        says("ठीक है, नमस्ते।", finish_conversation={"outcome": "no_offer"}),
+        # The desk goes on to its read-back first, however often the model wants to leave.
+        *[says("ठीक है, नमस्ते।", finish_conversation={"outcome": "no_offer"})] * 30,
     )
     assert sum("warranty" in turn.text for turn in session.turns) == 2
 
@@ -454,3 +455,30 @@ def test_an_open_delivery_is_asked_once_more_before_the_repeat(new_talk, say_off
         words = "जी, customer फ़ोन रख रहा है।"
         moves.append(say_offer(talk, 0, original_words=words)["move"])
     assert moves[: moves.index("REPEAT_BACK")].count("ASK_DETAILS") >= 3
+
+
+def test_it_does_not_leave_before_the_price_was_read_back(talk, db):
+    """ "Delivery is included, good to hear", and goodbye. Nobody had said that."""
+    offer = {**OFFER, "confirmed": False, "final": True}
+    session, _ = talk(
+        "supplier_1",
+        [
+            thought("दो मिनट हैं"),
+            thought("{price} आख़िरी दाम, पूरे 50, 30 December तक"),
+            thought("आगे? पूरे 50, 30 December तक।"),
+        ]
+        + [thought("हाँ, सही है।")] * 20,
+        says("जी, एक का क्या भाव है?"),
+        says(None, record_offer={**offer, "price_rupees": 720, "gst": "", "delivery": ""}),
+        *[
+            says(
+                "जी, डिलीवरी शामिल है, यह सुनकर अच्छा लगा। नमस्ते।",
+                finish_conversation={"outcome": "offer"},
+            )
+        ]
+        * 30,
+    )
+    said = [turn.text for turn in session.turns if turn.speaker == "dubash"]
+    assert not any("नमस्ते" in text for text in said[1:-1])
+    moves = [row["move"] for row in db.execute("SELECT move FROM desk_moves ORDER BY rowid")]
+    assert "REPEAT_BACK" in moves

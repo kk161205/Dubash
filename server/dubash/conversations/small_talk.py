@@ -87,6 +87,13 @@ THE_GOODS = re.compile(
     r"|\b(?:stocks?|colou?rs?|rang|sizes?|models?|brands?|material|quality)\b",
     re.IGNORECASE,
 )
+NO_ANSWER = re.compile(
+    r"\b(?:not|n't) (?:have|know)[^.?!]*\b(?:answer|that|information)\b"
+    r"|नहीं जानती|(?:पता|जानकारी) नहीं",
+    re.IGNORECASE,
+)
+# It already says that it cannot give the name.
+NAMELESS = re.compile(r"नाम|\bname\b", re.IGNORECASE)
 NOT_KNOWN = {"Hindi": "जी, यह तो मैं नहीं जानती।", "English": "That I do not know."}
 
 # "यह तो बहुत कम लग रहा है" about a first price, and nonsense about whose fault a delay is.
@@ -124,8 +131,13 @@ def only_what_is_true(
         if line not in kept:
             kept.append(line)
 
+    hides = rival_told and WHICH_SHOP.search(heard) and not NAMELESS.search(text)
+    if hides and not NO_OTHER.search(text):
+        kept.append(NO_NAMES[language])
     for sentence in SENTENCES.findall(text):
         one = sentence.strip()
+        if hides and (ASKS_BUYER.search(one) or NO_ANSWER.search(one)):
+            continue
         if NO_OTHER.search(one):
             if WHICH_SHOP.search(heard) and (rival_told or others):
                 instead(NO_NAMES[language])

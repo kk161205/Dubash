@@ -19,7 +19,7 @@ from . import lines
 from .brief import NOBODY
 from .conditions import conditions_said
 from .jobs import Job, Reason, count_of, job_of, together, true_reasons
-from .prices import advances, charges, numbers_said, with_rupees
+from .prices import advances, charges, mark_small_prices, numbers_said, with_rupees
 from .rules import (
     MAX_REPEATS,
     REASONS_AT_FIRST,
@@ -567,6 +567,8 @@ def _without_side_talk(words: str) -> str:
 def _said_yes(words: str) -> bool:
     """At least one sentence is a plain yes, and nothing in the reply takes it back."""
     words = _without_side_talk(words)
+    if takes_the_day_back(words):
+        return False
     if STARTS_WITH_NO.match(words) or NOT_SURE.search(words):
         return False
     if GO_ON.search(words) and not CLEAR_YES.search(words):
@@ -726,6 +728,72 @@ def _turned_down(words: str, day: date) -> bool:
     )
 
 
+# "Baaki kal baat karenge", "aaj hi phone se part bhejo", "send me the money today".
+NO_DELIVERY = re.compile(
+    r"बात कर|बात हो|देखेंगे|देखूँग|देखूंग|डिटेल|पैसे|पैसा|पेमेंट|एडवांस|हिस्सा|आधा|भिजवा|ट्रांसफर|स्टॉक|बता"
+    r"|(?:ऑर्डर|order) (?:दे|दो|कर|भेज|de\b|do\b|kar|bhej)"
+    r"|\b(?:baat|talk|discuss|details?|dekhenge|dekhte|pais[ae]|money|payment|pay|paid|advance|part"
+    r"|half|aadha|hissa|transfer|upi|phone ?pe|gpay|paytm|phone|call|stock|tell me|let me know"
+    r"|batao?|bata do|place the order|give the order|order now)\b",
+    re.IGNORECASE,
+)
+WE_BRING_IT = re.compile(
+    r"\bdeliver\w*|\b(?:mil jay\w*|bhej (?:d[ue]\w*ng\w*)|pah?un?ch\w*|you.?ll get"
+    r"|will (?:get|send|reach))\b"
+    r"|डिलीवर|डिलिवर|मिल जा|पहुँच|पहुंच|(?:भेज|दे) (?:दूँग|दूंग|देंग|पाऊ|सक)|भिजवा (?:दूँग|दूंग|देंग)"
+    r"|(?<![\u0900-\u0963])माल |सामान",
+    re.IGNORECASE,
+)
+
+
+def _for_the_day(words: str) -> str:
+    """The words that can hold a delivery day. Days about money, talk and the rate are gone."""
+    return "".join(
+        clause
+        for clause in CLAUSES.findall(_without_rate_deadline(words))
+        if WE_BRING_IT.search(clause) or not NO_DELIVERY.search(clause)
+    )
+
+
+# "Yes, all right. But the 1st is difficult."
+_THE_DAY = (
+    r"(?:तारीख|दिसंबर|जनवरी|डेट|(?<![\u0900-\u0963])(?:तक|दिन|कल|परसों)(?![\u0900-\u0963])|(?:सोम|मंगल|बुध|गुरु|शुक्र|शनि|रवि)वार"
+    r"|\b(?:ta+r[ie]+kh|december|january|date|day|tak|kal|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b"
+    r"|\bby (?:then|that|the \d|\d))"
+)
+_CANNOT = (
+    r"(?:गलत|ग़लत|मुश्किल|नामुमकिन|नहीं (?:हो|भेज|पहुँच|पहुंच|दे|कर|मिल|आ)"
+    r"|(?:भेज|पहुँचा|पहुंचा|दे|हो|कर) नहीं"
+    r"|\b(?:galat|mushkil|wrong|incorrect|difficult|hard"
+    r"|not (?:right|possible|sure|correct)|impossible"
+    r"|can.?t|cannot|won.?t|nahi\w* (?:ho|bhej|de|kar|mil)\w*)\b)"
+)
+DAY_TAKEN_BACK = re.compile(rf"{_THE_DAY}.*{_CANNOT}|{_CANNOT}.*{_THE_DAY}", re.IGNORECASE)
+STILL_STANDS = re.compile(
+    r"(?:गलत|मुश्किल|दिक्कत|problem) (?:बात )?(?:नहीं|नही)|\bnot (?:wrong|difficult|hard)"
+    r"|\bno (?:problem|difficulty)"
+    r"|जल्दी|पहले|\b(?:earlier|sooner|before|jaldi|pehle|free|cost|charge\w*|extra)\b|फ्री|फ़्री|मुफ़्त|मुफ्त|शुल्क"
+    r"|अभी तक|इतने|₹|\d{3,}|\b(?:abhi tak|itne)\b|दाम|भाव|रेट|\b(?:price|rate|less|kam)\b"
+    r"|(?<![\u0900-\u0963])कम(?![\u0900-\u0963])|वापस|return",
+    re.IGNORECASE,
+)
+
+
+def takes_the_day_back(words: str) -> bool:
+    return any(
+        DAY_TAKEN_BACK.search(clause) and not STILL_STANDS.search(clause) and "?" not in clause
+        for clause in CLAUSES.findall(with_digits(words))
+    )
+
+
+def _still_names_a_day(words: str, day: date | None) -> bool:
+    """ "The 31st is wrong, the 2nd of January is right." """
+    rest = "".join(one for one in CLAUSES.findall(words) if not takes_the_day_back(one))
+    if day and re.search(rf"(?<!\d){day.day}(?!\d)", rest):
+        return True
+    return bool(rest.strip()) and _names_a_day(rest)
+
+
 GETS_IT = re.compile(
     r"\b(?:deliver\w*|you.?ll get|will get|mil jay\w*|bhej d\w*|send)\b|डिलीवर|मिल जा"
     r"|भेज|मिळ|पोहोच|पाठव",
@@ -780,7 +848,7 @@ def _names_a_day(words: str | None) -> bool:
     """Whether code can read a day in the words, or cannot read the words at all."""
     if not words or not readable_script(words):
         return True
-    today, words = india_today(), _without_rate_deadline(words)
+    today, words = india_today(), _for_the_day(words)
     return any(read(words, today) for read in (day_named, weekday_named, day_relative, day_within))
 
 
@@ -841,7 +909,7 @@ def _only_what_was_said(
     if heard.quantity is None and _can_do_all(words, limits.quantity):
         heard = replace(heard, quantity=limits.quantity)
     price, day = heard.price_paise, heard.delivery_date
-    all_words, words = words, _without_rate_deadline(words)
+    all_words, words = words, _for_the_day(words)
     if day is None and GETS_IT.search(words):
         day = _tomorrow(words)
     named = day_named(words, india_today()) or (
@@ -942,6 +1010,7 @@ def _save(
     heard: Offer,
     original_words: str | None,
     new_terms: bool = False,
+    day_is_open: bool = False,
 ) -> tuple[str, Offer]:
     """Save the offer, and return it as the desk understands it.
 
@@ -965,7 +1034,7 @@ def _save(
             heard,
             price_paise=heard.price_paise or previous["price_paise"],
             quantity=heard.quantity or previous["quantity"],
-            delivery_date=heard.delivery_date or known,
+            delivery_date=heard.delivery_date or (None if day_is_open else known),
         )
     if (
         previous
@@ -1276,7 +1345,7 @@ RATE_LASTS = re.compile(
     r"|\b(?:lock|grab|decide|finali[sz]e|book|confirm (?:it|the|your|this|by|before))\b"
     r"[^.।?!]*\b(?:by|before|till|until)\b"
     r"|(?:तक|tak)\b[^.।?!]*(?:फ़ैसला|फैसला|(?:पक्का|बुक|कन्फ़र्म|कन्फर्म|फ़ाइनल|फाइनल|confirm|book|final) "
-    r"(?:कर(?![\u0900-\u0963]*ूँ?ग)|kar\b|karo\b|karna\b))"
+    r"(?:कर(?![\u0900-\u0963]*ूँ?ग| द[ूे][ँं]?[गं])|kar\b(?! d)|karo\b|karna\b))"
     rf"|(?:तक|tak)\s+(?:(?:ही|hi|तो|to)\s+)?(?:यह|ये|yeh?|इस|is)?\s*{_RATE}\s+"
     r"(?:ही\s+|hi\s+)?(?:है|hai|मिल|mil|रहेगा|rahega|चलेगा|chalega)"
     r"|\b(?:expir\w*|valid (?:till|until|for))\b"
@@ -1399,7 +1468,17 @@ def record_offer(
     Call inside a transaction, so two suppliers cannot change the picture midway."""
     task = db.execute("SELECT * FROM tasks WHERE id = ?", (conversation["task_id"],)).fetchone()
     limits, job = load_limits(db, task["id"]), job_of(db, task["id"])
-    if heard.price_paise is not None and _from_nowhere(db, conversation, heard, original_words):
+    # Under 100, a bare number such as "89 ही है" is a price only next to an earlier price.
+    known = db.execute(
+        "SELECT COALESCE((SELECT price_paise FROM offers WHERE conversation_id = ? AND valid = 1"
+        " AND price_paise > 0), (SELECT usual_price_paise FROM tasks WHERE id = ?)) AS near",
+        (conversation["id"], conversation["task_id"]),
+    ).fetchone()
+    read = original_words
+    if original_words and not prices_given(original_words):
+        near = known["near"] and known["near"] / 100
+        read = mark_small_prices(original_words, near, limits.quantity)
+    if heard.price_paise is not None and _from_nowhere(db, conversation, heard, read):
         heard = replace(heard, price_paise=None)
     before = db.execute(
         "SELECT MAX(price_paise) AS price, EXISTS (SELECT 1 FROM desk_moves WHERE conversation_id"
@@ -1407,7 +1486,7 @@ def record_offer(
         " WHERE conversation_id = ? AND valid = 1",
         (conversation["id"], conversation["id"]),
     ).fetchone()
-    stays = bool(before["price"]) and before["price"] in prices_given(original_words or "")
+    stays = bool(before["price"]) and before["price"] in prices_given(read or "")
     if conversation["impatient_after"] is None and (
         loses_patience(original_words or "", bool(before["asked"]), stays)
         or any(loses_patience(words) for words in earlier)
@@ -1419,7 +1498,16 @@ def record_offer(
         conversation = db.execute(
             "SELECT * FROM conversations WHERE id = ?", (conversation["id"],)
         ).fetchone()
-    if unclear := _unclear_price(db, conversation, heard, original_words, limits, job):
+    if (
+        heard.price_paise
+        and heard.price_paise != before["price"]
+        and before["price"]
+        and before["price"] / 100 in numbers_said(original_words or "")
+        and not (prices_given(read or "") - {before["price"]})
+    ):
+        # "5100 is final, not one rupee less" names no other price.
+        heard = replace(heard, price_paise=before["price"])
+    if unclear := _unclear_price(db, conversation, heard, read, limits, job):
         return unclear
     if not job.buys:
         heard = replace(heard, quantity=limits.quantity)
@@ -1445,15 +1533,10 @@ def record_offer(
         "SELECT MAX(price_paise) AS price FROM offers WHERE conversation_id = ? AND valid = 1",
         (conversation["id"],),
     ).fetchone()
-    known = db.execute(
-        "SELECT COALESCE((SELECT price_paise FROM offers WHERE conversation_id = ? AND valid = 1"
-        " AND price_paise > 0), (SELECT usual_price_paise FROM tasks WHERE id = ?)) AS near",
-        (conversation["id"], conversation["task_id"]),
-    ).fetchone()
     by_the_dozen = any(one_of_a_dozen(words) for words in earlier)
     heard = _only_what_was_said(
         heard,
-        original_words,
+        read,
         limits,
         day_asked,
         known["near"],
@@ -1479,8 +1562,11 @@ def record_offer(
         only_the_day = asks_count and whole_order and not VAGUE_WAIT.search(original_words or "")
         if not (only_the_day and _said_yes(original_words or "")):
             heard = replace(heard, delivery_date=None)
+    if original_words and takes_the_day_back(original_words):
+        if not _still_names_a_day(original_words, heard.delivery_date):
+            heard = replace(heard, delivery_date=None)
     if original_words and heard.price_paise:
-        spoken = with_rupees(original_words, limits.quantity)
+        spoken = with_rupees(read, limits.quantity)
         with_tax = gst_apart(spoken, saved["price"])
         if with_tax and with_tax[0] != heard.price_paise:
             heard = replace(heard, price_paise=with_tax[0])
@@ -1524,7 +1610,14 @@ def record_offer(
     new_terms = terms.asks_more_than(before)
     if new_terms:
         heard = replace(heard, confirmed=False)
-    offer_id, offer = _save(db, conversation["id"], heard, original_words, new_terms)
+    offer_id, offer = _save(
+        db,
+        conversation["id"],
+        heard,
+        original_words,
+        new_terms,
+        takes_the_day_back(original_words or ""),
+    )
     offer = replace(
         offer,
         all_in_paise=offer.price_paise and terms.all_in(offer.price_paise, limits.quantity),

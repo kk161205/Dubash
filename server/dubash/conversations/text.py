@@ -201,6 +201,7 @@ class TextSession:
         self._clock_ms = 0
         self._buyer = NOBODY
         self._facts = ""
+        self._hung_up = False
         self.turns: list[Turn] = []
 
     def run(self) -> None:
@@ -245,6 +246,7 @@ class TextSession:
                 heard = f"{reply.say}\n(Spoken in {language}.)"
                 self._messages.append({"role": "user", "content": heard})
                 if reply.goodbye:
+                    self._hung_up = True
                     last = self._dubash()
                     if "?" in last:
                         # They have hung up, so nobody would answer a question.
@@ -266,7 +268,7 @@ class TextSession:
             return goodbye
         spoken: list[str] = []
         corrected, wrong_at, asked_desk = 0, 0, False
-        move = None
+        move = line = None
         for tries in range(MAX_TOOL_ROUNDS):
             if self._stop.is_set():
                 break  # The user stopped the job, so nothing more is paid for.
@@ -324,8 +326,18 @@ class TextSession:
                 # knows how often it asked, and says how to go on.
                 asked_desk, message = True, _saves(confirmed=False)
             # Voice Agents drops a draft when a tool is called, except for the goodbye.
-            ending = any(c.function.name == "finish_conversation" for c in message.tool_calls or ())
-            if message.content and not message.tool_calls:
+            ending = [
+                call.function.arguments
+                for call in message.tool_calls or ()
+                if call.function.name == "finish_conversation"
+            ]
+            if ending and self._leaves_too_early(ending[0]):
+                # It once thanked a shop and left, with a price that was never read back.
+                if not asked_desk:
+                    asked_desk, ending, message = True, [], _saves(confirmed=False)
+                elif line:
+                    ending, message = [], SimpleNamespace(content=line, tool_calls=None)
+            if message.content and (ending or not message.tool_calls):
                 heard = self.turns[-1].text if self.turns else ""
                 name = None if self._buyer == NOBODY else self._buyer
                 plain = says_it_is_an_ai(message.content, heard, name)
@@ -334,8 +346,9 @@ class TextSession:
                         self._only_true(without_made_up_terms(plain, self._terms()), heard, name)
                         or GO_ON_THEN[language_of(plain)]
                     )
-                message = SimpleNamespace(content=plain, tool_calls=None)
-                spoken.append(message.content.strip())
+                message = SimpleNamespace(content=plain, tool_calls=message.tool_calls)
+                if not ending:
+                    spoken.append(message.content.strip())
             if not message.tool_calls:
                 if corrected:
                     # Forget the wrong number, or it would look like one that was said.
@@ -363,6 +376,7 @@ class TextSession:
             for call in message.tool_calls:
                 result = self._use_tool(call.function.name, call.function.arguments)
                 ready, move = result.pop("ready", None), result.get("move")
+                line = result.pop("line", None)
                 self._messages.append(
                     {"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)}
                 )
@@ -473,6 +487,33 @@ class TextSession:
             others=row["shops"] > 1,
             rival_told=row["lowest_rival_told"] is not None,
         )
+
+    def _leaves_too_early(self, arguments: str) -> bool:
+        """Whether the desk still has a price to settle, and the shop is still there."""
+        if self._confirming or self._hung_up:
+            return False
+        if not re.search(r'"(?:no_)?offer"', arguments or ""):
+            return False  # Busy, a person is wanted, or no recording.
+        db = connect(self._settings.database_path)
+        try:
+            open_price = db.execute(
+                "SELECT 1 FROM offers WHERE conversation_id = ? AND valid = 1 AND price_paise > 0",
+                (self._id,),
+            ).fetchone()
+            moves = [
+                row["move"]
+                for row in db.execute(
+                    "SELECT move FROM desk_moves WHERE conversation_id = ?"
+                    " ORDER BY rowid DESC LIMIT 2",
+                    (self._id,),
+                )
+            ]
+        finally:
+            db.close()
+        if not open_price or not moves or moves[0] in GOODBYES:
+            return False
+        # A shop that gave no answer twice will not give one now.
+        return moves[0] == Move.ASK_LOWER or len(set(moves)) == len(moves)
 
     def _spoken(self) -> list[tuple[str, str]]:
         return [(turn.speaker, turn.text) for turn in self.turns]
