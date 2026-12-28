@@ -1486,7 +1486,8 @@ def record_offer(
         least_is_open=bool(terms.least)
         and not told.least
         and not SAID_NO.search(original_words or ""),
-        open_questions=len(questions(terms, limits.needs, job.buys)),
+        open_questions=len(asks := questions(terms, limits.needs, job.buys)),
+        cost_is_open=bool(asks.keys() & {"gst", "delivery"}),
     )
     talk, same_round = _talk_so_far(db, conversation, offer)
     talk = replace(talk, wants_rival=wants_rival(original_words or ""))

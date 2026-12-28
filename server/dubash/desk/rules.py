@@ -52,6 +52,8 @@ class Offer:
     lacks_need: bool = False
     # GST, delivery or a need that nobody has answered yet.
     open_questions: int = 0
+    # Whether GST and delivery come on top is still open. That changes the price itself.
+    cost_is_open: bool = False
     # The smallest order that they take, if the user wants fewer.
     least: int = 0
     # They were asked to sell fewer, and spoke of something else.
@@ -133,7 +135,8 @@ def next_move(limits: Limits, talk: Talk, offer: Offer, rival_paise: int | None)
         return Move.MENTION_RIVAL
     if still_bargaining(talk, offer):
         return Move.ASK_LOWER
-    if offer.open_questions and talk.detail_asks < MAX_DETAIL_ASKS and not offer.confirmed:
+    detail_asks = MAX_DETAIL_ASKS + offer.cost_is_open
+    if offer.open_questions and talk.detail_asks < detail_asks and not offer.confirmed:
         return Move.ASK_DETAILS
     if offer.has_missing_terms:
         return Move.ASK_MISSING

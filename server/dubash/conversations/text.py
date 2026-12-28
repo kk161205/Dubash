@@ -19,7 +19,7 @@ from ..desk.brief import NOBODY, AgentBrief, ConfirmBrief, build_brief, build_co
 from ..desk.confirming import agrees_to_all, answer_to_read_out, load_approved
 from ..desk.offers import agrees, second_opening
 from ..desk.rules import Move
-from ..desk.terms import TOPICS
+from ..desk.terms import TOPICS, Terms, load_terms
 from ..llm import talking
 from ..numbers import with_digits
 from ..suppliers.brain import SupplierBrain
@@ -32,6 +32,7 @@ from .guards import (
     calls_it_fine,
     says_confirmed,
     says_it_is_an_ai,
+    without_made_up_terms,
 )
 from .store import Turn, language_in_talk, language_of, outcome_of, save_conversation
 
@@ -109,6 +110,9 @@ DENIES_THE_OFFER = re.compile(
     r"|\bno other (?:price|offer)|not have another price",
     re.IGNORECASE,
 )
+
+
+GO_ON_THEN = {"Hindi": "जी, समझ गई।", "English": "I see."}
 
 
 class Talker(Protocol):
@@ -322,6 +326,11 @@ class TextSession:
                 heard = self.turns[-1].text if self.turns else ""
                 name = None if self._buyer == NOBODY else self._buyer
                 plain = says_it_is_an_ai(message.content, heard, name)
+                if not self._confirming:
+                    plain = (
+                        without_made_up_terms(plain, self._terms())
+                        or GO_ON_THEN[language_of(plain)]
+                    )
                 message = SimpleNamespace(content=plain, tool_calls=None)
                 spoken.append(message.content.strip())
             if not message.tool_calls:
@@ -435,6 +444,13 @@ class TextSession:
         finally:
             db.close()
         return row is not None and row["result"] == "MATCH"
+
+    def _terms(self) -> Terms:
+        db = connect(self._settings.database_path)
+        try:
+            return load_terms(db, self._id)
+        finally:
+            db.close()
 
     def _spoken(self) -> list[tuple[str, str]]:
         return [(turn.speaker, turn.text) for turn in self.turns]

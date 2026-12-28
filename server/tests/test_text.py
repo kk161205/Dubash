@@ -15,12 +15,14 @@ from dubash.conversations.guards import (
     calls_it_fine,
     safe_reaction,
     says_it_is_an_ai,
+    without_made_up_terms,
 )
 from dubash.conversations.store import Turn, language_of
 from dubash.conversations.text import TextSession, agent_prompt, agent_tools
 from dubash.desk.approvals import approve_offer, start_confirming
 from dubash.desk.brief import NOBODY, ConfirmBrief, build_brief
 from dubash.desk.rules import Move
+from dubash.desk.terms import Terms
 from dubash.scenarios import (
     AGREES,
     SAYS_AI,
@@ -420,3 +422,35 @@ def test_an_ai_that_promises_to_come_is_corrected(talk):
         says("धन्यवाद, नमस्ते।"),
     )
     assert not any("आ जाऊँगी" in turn.text for turn in session.turns)
+
+
+@pytest.mark.parametrize(
+    ("text", "saved", "expected"),
+    [
+        ("ठीक है, डिलीवरी शामिल है।", Terms(gst="included"), ""),
+        ("ठीक है, डिलीवरी शामिल है।", Terms(delivery="included"), "ठीक है, डिलीवरी शामिल है।"),
+        ("GST bill भी मिल जाएगा। समझ गई।", Terms(), "समझ गई।"),
+        ("Understood, with GST and a bill.", Terms(gst="included", bill=True), None),
+        ("Understood, with GST and a bill.", Terms(gst="extra", bill=True), ""),
+        ("GST अलग से और वारंटी भी नहीं है।", Terms(gst="extra", warranty_months=0), None),
+        ("वारंटी नहीं है, यह ठीक नहीं है।", Terms(), ""),
+        ("जी, इसमें डिलीवरी शामिल है?", Terms(), None),
+        ("जी, बिल्कुल सुनूँगी।", Terms(), None),
+        ("मेरे पास 230 रुपये का एक और ऑफ़र है, जीएसटी के साथ, डिलीवरी अलग से।", Terms(), None),
+        ("मुझे GST bill चाहिए।", Terms(), None),
+        ("Good, with GST, 2% extra for delivery.", Terms(gst="included", delivery="extra"), None),
+        ("जी, एक बार पक्का कर लूँ: 435 रुपये, डिलीवरी इसी दाम में।", Terms(), None),
+    ],
+)
+def test_a_term_that_nobody_said_is_not_stated(text, saved, expected):
+    assert without_made_up_terms(text, saved) == (text if expected is None else expected)
+
+
+def test_an_open_delivery_is_asked_once_more_before_the_repeat(new_talk, say_offer):
+    talk = new_talk("City", terms=False)
+    reply = say_offer(talk, 435, original_words="435 last. GST included. 50 by 1 January.")
+    moves = [reply["move"]]
+    for _ in range(6):
+        words = "जी, customer फ़ोन रख रहा है।"
+        moves.append(say_offer(talk, 0, original_words=words)["move"])
+    assert moves[: moves.index("REPEAT_BACK")].count("ASK_DETAILS") >= 3

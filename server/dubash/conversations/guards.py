@@ -3,6 +3,7 @@
 import re
 
 from ..desk.offers import OTHER_OFFER, SENTENCES
+from ..desk.terms import Terms
 from ..numbers import with_digits
 from .store import language_of
 
@@ -138,6 +139,62 @@ def asks_for_less(text: str) -> bool:
         FOR_LESS.search(sentence) and (sentence.endswith("?") or PLEASE.search(sentence))
         for sentence in SENTENCES.findall(text)
     )
+
+
+ABOUT = {
+    "delivery": re.compile(r"\bdeliver\w*|डिल[ीि]वरी", re.IGNORECASE),
+    "gst": re.compile(r"\b(?:gst|tax)\b(?! bill| बिल)|(?:जीएसटी|टैक्स)(?! बिल)", re.IGNORECASE),
+    "bill": re.compile(r"\bbill\b|बिल(?![\u0900-\u0963])", re.IGNORECASE),
+    "warranty": re.compile(r"\b(?:warranty|guarantee)\b|वार[ंन]टी|गारंटी", re.IGNORECASE),
+}
+IN_IT = re.compile(
+    r"\b(?:includ\w*|free|with)\b|शामिल|मुफ़्त|मुफ्त|फ़्री|फ्री|इसी (?:दाम|में)|के साथ", re.IGNORECASE
+)
+ON_TOP = re.compile(r"\b(?:extra|separate\w*|on top|plus)\b|अलग|ऊपर|एक्स्ट्रा|%", re.IGNORECASE)
+NOT_ANY = re.compile(r"\b(?:no|not|without)\b|n't\b|नहीं|बिना", re.IGNORECASE)
+IS_GIVEN = re.compile(r"\b(?:with|give\w*|get|includ\w*)\b|मिल|देंगे|देते|शामिल|के साथ|है", re.IGNORECASE)
+WISHES = re.compile(
+    r"\b(?:offer|if|whether|need\w*|want\w*|know|ask\w*|tell|important)\b"
+    r"|चाहिए|ज़रूरी|जरूरी|(?<![\u0900-\u0963])या |जान|पूछ|बता|अगर|ऑफ़र|ऑफर",
+    re.IGNORECASE,
+)
+
+
+READ_BACK = re.compile(r"\bto confirm\b|पक्का कर लूँ|पुष्टि|दोहरा", re.IGNORECASE)
+
+
+def _is_saved(clause: str, terms: Terms) -> bool:
+    """Whether what the clause says about GST, delivery, a bill or the warranty was said."""
+    no = bool(NOT_ANY.search(clause))
+    for topic in ("gst", "delivery"):
+        if not ABOUT[topic].search(clause):
+            continue
+        known = getattr(terms, topic)
+        if ON_TOP.search(clause) and known != "extra":
+            return False
+        if IN_IT.search(clause) and not no and not ON_TOP.search(clause) and known != "included":
+            return False
+    given = {"bill": terms.bill, "warranty": terms.warranty_months}
+    for topic, known in given.items():
+        if ABOUT[topic].search(clause) and (no or IS_GIVEN.search(clause)):
+            if known is None or bool(known) is no:
+                return False
+    return True
+
+
+def without_made_up_terms(text: str, terms: Terms) -> str:
+    """The text without the sentences that state a term nobody has said.
+
+    "ठीक है, डिलीवरी शामिल है" was once said to a shop that had not answered."""
+    kept = [
+        sentence
+        for sentence in SENTENCES.findall(text)
+        if sentence.rstrip().endswith("?")
+        or WISHES.search(sentence)
+        or READ_BACK.search(sentence)
+        or all(_is_saved(clause, terms) for clause in re.split(r"[,;]", sentence))
+    ]
+    return "".join(kept).strip()
 
 
 ASKS_IF_AI = re.compile(

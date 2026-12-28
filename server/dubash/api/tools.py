@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from ..clock import india_today, now, to_text
 from ..config import Settings
-from ..conversations.guards import safe_reaction
+from ..conversations.guards import safe_reaction, without_made_up_terms
 from ..conversations.notice import missed_notice
 from ..conversations.store import language_in_talk, language_of
 from ..db import new_id, transaction
@@ -37,7 +37,7 @@ from ..desk.confirming import (
 from ..desk.follow_ups import plan_follow_up
 from ..desk.offers import SENTENCES, DeskReply, record_offer, wants_rival
 from ..desk.rules import Move, Offer
-from ..desk.terms import Terms
+from ..desk.terms import Terms, load_terms
 from ..money import rupees_to_paise
 from ..numbers import with_digits
 from .deps import Config, Database
@@ -520,7 +520,10 @@ def record(body: RecordOffer, db: Database) -> Reply:
                     "SELECT COUNT(*) FROM task_contacts WHERE task_id = ?",
                     (conversation["task_id"],),
                 ).fetchone()[0]
-                ready = ready_words(answer, words, name, asked, body.reaction, language, others > 1)
+                said = without_made_up_terms(
+                    body.reaction or "", load_terms(db, conversation["id"])
+                )
+                ready = ready_words(answer, words, name, asked, said, language, others > 1)
                 if ready:
                     return {**reply, "ready": ready}
             if reply["move"] != Move.DECLINE:
