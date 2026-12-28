@@ -368,3 +368,15 @@ def test_the_delivery_share_is_read_from_the_words():
 )
 def test_delivery_is_included_only_if_the_shop_says_so(words, delivery):
     assert only_what_was_said(Terms(delivery="included"), words, set()).delivery == delivery
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "हाँ, शायद। bill के बारे में भी पक्का नहीं जानता।",
+        "GST bill मिलेगा। शायद।",
+        "We give a GST bill. Not sure.",
+    ],
+)
+def test_a_doubt_about_the_bill_is_not_a_yes(words):
+    assert only_what_was_said(Terms(bill=True), words, {"bill"}) == Terms()

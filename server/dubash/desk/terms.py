@@ -97,8 +97,8 @@ SAYS_INCLUDED = re.compile(
 # "It should be fine" is not an answer.
 UNSURE = re.compile(
     r"\b(?:maybe|perhaps|probably|not sure|don.?t know|should be|have to (?:check|ask)|i think"
-    r"|shayad|pata nahi|dekh\w* (?:lenge|padega|hoga))\b"
-    r"|शायद|पता नहीं|मालूम नहीं|पक्का नहीं (?:कह|बता)|देखना (?:पड़ेगा|होगा)|देख ले|पूछना|पूछकर",
+    r"|shayad|pata nahi|pakka nahi|dekh\w* (?:lenge|padega|hoga))\b"
+    r"|शायद|पता नहीं|मालूम नहीं|पक्का नहीं|देखना (?:पड़ेगा|होगा)|देख ले|पूछना|पूछकर",
     re.IGNORECASE,
 )
 
@@ -306,7 +306,11 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
     if UNSURE.search(words):
         # "The warranty is 6 months. I will ask the owner for a better price." The first is sure.
         # What is left must name its topic, because the unsure part may be the answer.
-        words = "".join(one for one in SENTENCE.findall(words) if not UNSURE.search(one))
+        sentences = SENTENCE.findall(words)
+        if any(UNSURE.search(one) and len(one.split()) <= 2 for one in sentences):
+            # "We give a GST bill. Maybe." The second sentence is about the first.
+            return Terms()
+        words = "".join(one for one in sentences if not UNSURE.search(one))
         asked = set()
         if not words.strip():
             return Terms()
