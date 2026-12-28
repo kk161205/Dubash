@@ -102,6 +102,36 @@ def test_extras_are_told_only_when_asked():
     assert brain.said_terms == {"gst": "extra", "gst_bill": True, "delivery": 5.0}
 
 
+@pytest.mark.parametrize(
+    ("words", "checked", "answer"),
+    [
+        ("Just to confirm: 1100 rupees each, 50 chairs. Is that right?", 1100, "a clear yes"),
+        # The reader gave back a number that Dubash never said.
+        ("जी, ग्यारह सौ रुपये, 24 महीने की वारंटी। यह सही है?", 2, "a clear yes"),
+        ("Please just say that all this is right.", 24, "neither yes nor no"),
+        ("1100 or 1050 rupees, is that right?", 7, "neither yes nor no"),
+        ("1100, so 1050 rupees each. Is that right?", 1050, "a wrong price"),
+    ],
+)
+def test_a_price_is_wrong_only_if_dubash_said_it(words, checked, answer):
+    brain = shop({"checks_price": checked})
+    assert answer in brain.reply_to(words).say
+
+
+def test_a_yes_that_it_decided_on_is_really_said():
+    class Mute(LLM):
+        def answer(self, messages, **options):
+            if messages[0]["content"].startswith("A buyer's assistant"):
+                return super().answer(messages)
+            return "nothing usable"
+
+    brain = shop({"checks_price": 1100, "asks_day": True}, {"checks_price": 900}, {})
+    brain._llm = Mute(*brain._llm.heard)
+    assert brain.reply_to("1100 each, right?").say.startswith("Yes, that is right. Delivery is by")
+    assert "right" not in brain.reply_to("900 each, right?").say
+    assert "right" not in brain.reply_to("Hello?").say
+
+
 def test_a_demand_comes_before_the_price_but_not_for_ever():
     who = Haggler(**SHOP | {"before_price": ["your_price"]})
     ask = {"asks_price": True, "gives_quantity": True}

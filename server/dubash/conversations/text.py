@@ -110,6 +110,20 @@ GOODBYE = {
 }
 
 
+def _saves(confirmed: bool) -> SimpleNamespace:
+    """What the model sends when it saves an offer. This one is made by code."""
+    save = SimpleNamespace(name="record_offer", arguments=json.dumps({"confirmed": confirmed}))
+    return SimpleNamespace(
+        content="", tool_calls=[SimpleNamespace(id=new_id("saved"), function=save)]
+    )
+
+
+def _question(words: str) -> str:
+    """The last question in these words, without the small differences."""
+    asked = re.findall(r"[^.।!?]+\?", words)
+    return " ".join(re.findall(r"[^\W_]+", asked[-1].lower())) if asked else ""
+
+
 class TextSession:
     def __init__(
         self,
@@ -190,7 +204,7 @@ class TextSession:
     def _dubash(self) -> str:
         """Let Dubash use tools until it has something to say."""
         spoken: list[str] = []
-        corrected, wrong_at = 0, 0
+        corrected, wrong_at, asked_desk = 0, 0, False
         for tries in range(MAX_TOOL_ROUNDS):
             if self._stop.is_set():
                 break  # The user stopped the job, so nothing more is paid for.
@@ -226,6 +240,13 @@ class TextSession:
                         }
                     )
                     continue
+            if (
+                message.content
+                and not (message.tool_calls or asked_desk or self._confirming)
+                and self._asks_a_third_time(message.content)
+            ):
+                # The model was stuck on one question, so the desk says how to go on.
+                asked_desk, message = True, _saves(confirmed=False)
             # Voice Agents drops a draft when a tool is called, except for the goodbye.
             ending = any(c.function.name == "finish_conversation" for c in message.tool_calls or ())
             if message.content and not message.tool_calls:
@@ -288,10 +309,25 @@ class TextSession:
             db.close()
         if last is None or last["move"] != Move.REPEAT_BACK:
             return None
-        save = SimpleNamespace(name="record_offer", arguments=json.dumps({"confirmed": True}))
-        return SimpleNamespace(
-            content="", tool_calls=[SimpleNamespace(id=new_id("yes"), function=save)]
-        )
+        return _saves(confirmed=True)
+
+    def _asks_a_third_time(self, words: str) -> bool:
+        """The model once asked for the warranty five times, until the shop hung up."""
+        question = _question(words)
+        before = [_question(turn.text) for turn in self.turns if turn.speaker == "dubash"][-2:]
+        if not question or before != [question, question]:
+            return False
+        db = connect(self._settings.database_path)
+        try:
+            return bool(
+                db.execute(
+                    "SELECT 1 FROM offers WHERE conversation_id = ? AND valid = 1"
+                    " AND price_paise IS NOT NULL",
+                    (self._id,),
+                ).fetchone()
+            )
+        finally:
+            db.close()
 
     def _use_tool(self, name: str, arguments: str) -> dict[str, Any]:
         db = connect(self._settings.database_path)

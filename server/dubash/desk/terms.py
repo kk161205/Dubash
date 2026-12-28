@@ -103,6 +103,13 @@ UNSURE = re.compile(
 )
 
 
+SENTENCE = re.compile(r"[^.।!?]+[.।!?]?")
+SAYS_YES = re.compile(
+    r"\b(?:yes|yeah|haan|han|bilkul|sab|all|everything)\b|हाँ|हां|बिल्कुल|बिलकुल|सब(?![\u0900-\u0963])",
+    re.IGNORECASE,
+)
+
+
 # How the report says each problem, in English and in Hindi. "But it ..."
 PROBLEMS = {
     "no_bill": ("gives no GST bill", "जीएसटी बिल नहीं देते"),
@@ -294,12 +301,24 @@ def cost_in_words(terms: Terms, language: str) -> str:
 
 def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Terms:
     """Check the agent's claims: the words must be about it, or answer Dubash's question."""
-    if words is None or UNSURE.search(words):
+    if words is None:
         return Terms()
+    if UNSURE.search(words):
+        # "The warranty is 6 months. I will ask the owner for a better price." The first is sure.
+        # What is left must name its topic, because the unsure part may be the answer.
+        words = "".join(one for one in SENTENCE.findall(words) if not UNSURE.search(one))
+        asked = set()
+        if not words.strip():
+            return Terms()
     words = with_digits(words)
+    if not SAYS_YES.search(words) and any(
+        re.search(TOPICS[topic], words, re.IGNORECASE) for topic in ("gst", "bill", "warranty")
+    ):
+        # "With GST?" and "with delivery?" were asked together, and only GST was answered.
+        asked = asked - {"delivery"}
     if any(
         ALL_INCLUDED.search(sentence) and not sentence.endswith("?")
-        for sentence in re.findall(r"[^.।!?]+[.।!?]?", words)
+        for sentence in SENTENCE.findall(words)
     ):
         heard = replace(heard, gst="included", delivery="included")
         asked = asked | {"gst", "delivery"}

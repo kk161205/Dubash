@@ -321,6 +321,27 @@ def test_a_gst_bill_does_not_mean_that_gst_is_extra():
     assert only_what_was_said(heard, "Not included, sir.", asked).gst == "extra"
 
 
+def test_what_is_sure_counts_beside_what_is_not():
+    """From a practice run: the owner had to be asked, and the warranty was forgotten."""
+    heard = Terms(gst="included", bill=True, delivery="included", warranty_months=6)
+    words = "GST included है। Proper GST bill मिलेगा। Warranty 6 months है। Owner से पूछकर बताता हूँ।"
+    found = only_what_was_said(heard, words, {"gst", "bill", "delivery", "warranty"})
+    assert found == Terms(gst="included", bill=True, warranty_months=6)
+    assert only_what_was_said(heard, "पूछकर बताता हूँ।", {"gst", "delivery"}) == Terms()
+
+
+def test_an_answer_about_gst_says_nothing_about_delivery():
+    heard = Terms(gst="extra", gst_percent=18, delivery="included")
+    asked = {"gst", "delivery"}
+    assert only_what_was_said(heard, "GST of 18% comes on top.", asked).delivery is None
+    assert only_what_was_said(heard, "हाँ, GST के साथ।", asked).delivery == "included"
+
+
+def test_a_share_in_words():
+    for words in ("Delivery cost price के ऊपर आठ percent लगेगा।", "Delivery is eight percent extra."):
+        assert only_what_was_said(Terms(), words, set()).delivery_percent == 8
+
+
 def test_the_delivery_share_is_read_from_the_words():
     words = "एक का दाम 275 है। Delivery का खर्च price के ऊपर 3% लगेगा। 30 की delivery हो जाएगी।"
     terms = only_what_was_said(Terms(), words, set())

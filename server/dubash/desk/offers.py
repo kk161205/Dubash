@@ -162,6 +162,12 @@ FOR_ALL = re.compile(
     r"|(?:पूरे|सब|सभी)(?: \d+)?(?: (?:पीस|किलो|लीटर|मीटर|बोरी))? (?:के|का)(?![\u0900-\u0963])",
     re.IGNORECASE,
 )
+# "One is 38,000 for all of them": the number belongs to all, whatever else is said.
+ALL_COST = re.compile(
+    r"₹(\d[\d,]*)\s*(?:ही |hi )?(?:for (?:all|everything)\b|(?:poore|pure|sab) (?:ke|ka)\b"
+    r"|(?:पूरे|सब|सभी) (?:के|का)(?![\u0900-\u0963]))(?!\s*(?:लिए|liye))",
+    re.IGNORECASE,
+)
 FOR_ONE = re.compile(
     r"\b(?:each|per|apiece|one|ek)\b|प्रति|(?:एक|हर) (?:का|के|की|पीस|कुर्सी|piece)", re.IGNORECASE
 )
@@ -693,7 +699,11 @@ def _only_what_was_said(
         # "I can come on Sunday" is Sunday, even if the agent sent the last day that suits the user.
         day = day_said(words, india_today(), day)
     total_said = bool(FOR_ALL.search(words)) and not FOR_ONE.search(words)
-    if price is not None and total_said and price * limits.quantity in said:
+    totals = {rupees_to_paise(one.replace(",", "")) for one in ALL_COST.findall(words)}
+    share, rest = divmod(min(totals, default=0) or 0, limits.quantity)
+    if len(totals) == 1 and limits.quantity > 1:
+        price = share if share and not rest and share % 100 == 0 else None
+    elif price is not None and total_said and price * limits.quantity in said:
         # "36,000 for all of them" was divided correctly by the agent.
         pass
     elif said and total_said:

@@ -15,6 +15,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ..desk.prices import numbers_said, with_rupees
 from ..desk.terms import TOPICS
 from ..money import format_rupees
 from .brain import SupplierReply
@@ -189,6 +190,7 @@ STOCK_LINES = {
     "Hindi": ["हाँ जी, बोलिए।", "हाँ बोलो।", "हाँ हाँ, सुन रहा हूँ।", "ठीक है, आगे?"],
     "English": ["Yes, tell me.", "Yes yes, go on.", "OK, then?"],
 }
+YES_LINES = {"Hindi": "हाँ, सही है।", "English": "Yes, that is right."}
 AMOUNT = re.compile(r"\d[\d,]{2,}|\bhundred\b|\bthousand\b|सौ(?![\u0900-\u097f])|हज़ार|हजार", re.I)
 
 
@@ -219,6 +221,8 @@ class HagglerBrain:
         self._raised = False
         self._demands: dict[str, int] = {}
         self._told: set[str] = set()
+        # What it adds to a yes that it has decided on, or None.
+        self._agreed: str | None = None
         self._turns = 0
         self.calls = 0
         self.hung_up = False
@@ -439,7 +443,7 @@ class HagglerBrain:
             tell("brand", terms.brand, f"The brand is {terms.brand}. Invent no name.")
         return lines
 
-    def _decide(self, heard: Heard) -> str:
+    def _decide(self, heard: Heard, words: str) -> str:
         day = f"{self._day:%A}, {self._day.day} {self._day:%B}"
         self._told |= {"quantity"} if heard.gives_quantity else set()
         self._told |= {"place"} if heard.gives_place else set()
@@ -450,10 +454,15 @@ class HagglerBrain:
         if self._gave_price:
             if heard.checks_price is not None:
                 facts = [f"Delivery is by {day}."] if heard.asks_day else []
-                if self._is_right(heard.checks_price):
+                right = self._is_right(heard.checks_price, words)
+                if right:
+                    self._agreed = " ".join(facts)
                     return " ".join(
                         ["Dubash repeated the terms correctly. Begin with a clear yes.", *facts]
                     )
+                if right is None:
+                    # The reader found a price that Dubash never said. Nobody denies that.
+                    return "Say your price again: {price}. Say neither yes nor no."
                 return "Dubash repeated a wrong price. Say no, and that it is {price}."
             action = self._pushed(heard) if heard.pushes else ""
             if self.hung_up:
@@ -476,16 +485,22 @@ class HagglerBrain:
             )
         return " ".join([action, *facts]).strip()
 
-    def _is_right(self, price: float) -> bool:
-        whole = self.price * self.job.quantity
-        return price in (self.price, whole)
+    def _is_right(self, price: float, words: str) -> bool | None:
+        """Whether Dubash repeated the right price. None if it said no price that we can read."""
+        right = {self.price, self.price * self.job.quantity}
+        said = numbers_said(words)
+        if price in said:
+            return price in right
+        priced = re.findall(r"₹(\d[\d,]*)", with_rupees(words, self.job.quantity))
+        others = {int(one.replace(",", "")) for one in priced} - right
+        return True if right & said and not others else None
 
     # The words
 
     def reply_to(self, words: str) -> SupplierReply:
-        self._told_now = ""
+        self._told_now, self._agreed = "", None
         heard = self._read(words)
-        action = self._decide(heard)
+        action = self._decide(heard, words)
         self._turns += 1
         languages = self.who.languages
         other = len(languages) > 1 and self._dice.random() < 0.3
@@ -554,6 +569,9 @@ class HagglerBrain:
                 f"\n(You wrote: {say}. Write {'{price} once' if price else 'no price'},"
                 " and no other amount.)"
             )
+        if self._agreed is not None:
+            # It has decided to say yes. "Go on" would keep that yes from Dubash.
+            return f"{YES_LINES[language]} {self._agreed}".strip()
         if price:
             return "It is {price}." if language == "English" else "{price} लगेगा।"
         # An honest answer in plain words is better than a line that ignores the question.

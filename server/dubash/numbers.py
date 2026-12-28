@@ -181,13 +181,16 @@ AND_SOME = re.compile(
     re.IGNORECASE,
 )
 FEW_RUPEES = re.compile(
-    r"([^\W\d_](?:[^\W\d_]|[\u0900-\u0963])*)\s+(?=(?:rupees?|rupaye|rupay|rs)\b|रुपये|रुपए|रुपया)",
+    r"([^\W\d_](?:[^\W\d_]|[\u0900-\u0963])*)\s+(?=(?:rupees?|rupaye|rupay|rs|percent)\b|रुपये|रुपए|रुपया"
+    r"|प्रतिशत|परसेंट)",
     re.IGNORECASE,
 )
 
 
 def _few(found: re.Match[str]) -> str:
-    """ "Ten rupees" is an amount, although it is small. The end of a longer number is not."""
+    """ "Ten rupees" and "eight percent" are amounts, although they are small.
+
+    The end of a longer number is not."""
     before = found.string[: found.start()].split()
     value = {**ENGLISH, **UNITS, **TENS}.get(_plain(found[1]))
     if value is None or value >= 100 or (before and _plain(before[-1]) in {*KNOWN, "and"}):

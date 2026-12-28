@@ -246,6 +246,22 @@ def test_a_price_that_nobody_said_is_corrected_before_it_is_heard(talk):
     assert session.turns[2].text == "जी, 50 कुर्सियों का क्या भाव है?"
 
 
+def test_the_same_question_is_not_asked_a_third_time(talk):
+    offer = {**OFFER, "confirmed": False, "final": False}
+    question = "जी, GST bill मिलेगा, और warranty कितने महीने की है?"
+    session, _ = talk(
+        "supplier_1",
+        [thought("दो मिनट हैं"), thought("{price}")] + [thought("हाँ बोलो।")] * 9,
+        says("जी, एक का क्या भाव है?"),
+        says(None, record_offer={**offer, "price_rupees": 720}),
+        says(question),
+        says("जी, बताइए। " + question),
+        says(question),
+        says("ठीक है, नमस्ते।", finish_conversation={"outcome": "no_offer"}),
+    )
+    assert sum("warranty" in turn.text for turn in session.turns) == 2
+
+
 def test_the_reaction_comes_first_and_the_desk_asks(talk):
     offer = {**OFFER, "confirmed": False, "final": False}
     session, _ = talk(

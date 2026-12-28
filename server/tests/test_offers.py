@@ -248,6 +248,9 @@ def test_brief_refuses_facts_that_reveal_the_limit(db, new_talk, fact):
         (36000, "₹36,000 total, so ₹720 each.", 36000 * 100),
         (720, "₹36,000 total, so ₹720 each.", 72000),
         (720, "₹720 each, that is the total cost.", 72000),
+        (36000, "एक का दाम ₹36000 पूरे के ही लगेगा।", 72000),
+        (720, "35500 पूरे के ही मेरा last price है।", 71000),
+        (36000, "36020 for all of them.", None),
     ],
 )
 def test_a_total_is_not_the_price_of_one_piece(db, new_talk, say_offer, sent, words, saved):
