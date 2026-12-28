@@ -333,7 +333,8 @@ INSTALLED = re.compile(
     r"|लगवा|लगाने का|फ़?िटिंग|फिटिंग|इंस्टॉल|इंस्टाल|बसवा",
     re.IGNORECASE,
 )
-INSTALLATION = "They must also be installed, so the price should include the installation"
+# It is a part of the item, because a fact on the side was told to one shop of four.
+INSTALLATION = "with installation"
 
 
 WANTS_DELIVERY = re.compile(
@@ -423,6 +424,9 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         if not mentions_price(words, paise):
             # The model worked it out, or made it up. The user fills it in.
             paise = None
+    installed = read.job == "buy" and not paper and INSTALLED.search(words)
+    if installed and read.item and not INSTALLED.search(read.item):
+        read.item = f"{read.item.strip()} {INSTALLATION}"
     values = {
         "item": (read.item or "").strip()[:100] or None,
         "quantity": 1
@@ -447,7 +451,9 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
         # "36 तीन दर्जन अंडे" counts them twice.
         spoken = SO_MANY_DOZEN.sub("", spoken).strip(" ,")
         spoken = re.sub(rf"{DOZEN}\s*", "", spoken, flags=re.IGNORECASE).strip()
-    installed = read.job == "buy" and not paper and INSTALLED.search(words)
+    if installed and spoken and not INSTALLED.search(spoken):
+        in_hindi = re.search(r"[\u0900-\u0963]", spoken)
+        spoken += " (लगवाने के साथ)" if in_hindi else f" {INSTALLATION}"
     return TaskCard(
         job=read.job,
         item_spoken=spoken or None,
@@ -470,8 +476,7 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
             delivery=read.needs_delivery and bool(WANTS_DELIVERY.search(words)),
         ),
         can_offer=[] if paper else sorted(set(read.can_offer)),
-        shareable_facts=[INSTALLATION] * bool(installed)
-        + [
+        shareable_facts=[
             fact.strip()[:1].upper() + fact.strip()[1:200]
             for fact in read.shareable_facts
             if fact.strip()

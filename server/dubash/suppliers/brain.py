@@ -520,4 +520,5 @@ class SupplierBrain:
         if bargained and self.prices.is_final and not SAYS_FINAL.search(say):
             say = f"{say} {FINAL[language]}"
         price = self.prices.current
+        say = re.sub(r"₹\s*(?=\{price\})", "", say)  # The model writes the sign too.
         return say.replace("{price}", f"₹{format_rupees(price)}"), price

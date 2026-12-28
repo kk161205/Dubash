@@ -127,6 +127,8 @@ def repeat(
         if job.buys
         else [f"पूरे काम के {amount} रुपये", f"{day_in_hindi(day)} को आना"]
     )
+    if "with installation" in order:
+        parts.append("लगाने के साथ")
     parts += terms_in_hindi(terms)
     return (
         f"Just to confirm: {order}. Is that right?",

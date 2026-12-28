@@ -15,7 +15,7 @@ from dubash.desk.jobs import BUY, count_of, job_for
 from dubash.desk.units import all_of, per_one, thing_of
 from dubash.planner.days import day_relative
 from dubash.planner.plan import INSTALLATION, make_plan
-from dubash.suppliers import market
+from dubash.suppliers import common, market
 
 TODAY = date(2026, 12, 28)
 ASKED = "\nDubash asked: is that one 20 litre can, or 20 litres in all, and what is the most"
@@ -94,6 +94,8 @@ def test_paint_is_asked_about_once() -> None:
         1,
         None,
     )
+    hindi = plan(words + ASKED + "\nUser: one can", "wall paint", 20, 5000, item_spoken="सफ़ेद पेंट")
+    assert hindi.item_spoken == "20 लीटर का डिब्बा सफ़ेद पेंट"
     loose = plan(words + ASKED + "\nUser: 20 litres in all", "white wall paint", 20, 5000)
     assert (loose.item, loose.quantity) == ("litres of white wall paint", 20)
 
@@ -107,8 +109,10 @@ def test_the_users_own_words_have_the_unit_too() -> None:
 
 def test_putting_it_up_is_part_of_the_order() -> None:
     card = plan("2 ceiling fan lagwane hain", "ceiling fans", 2)
-    assert card.shareable_facts == [INSTALLATION]
-    assert plan("2 ceiling fans", "ceiling fans", 2).shareable_facts == []
+    assert card.item == f"ceiling fans {INSTALLATION}"
+    assert plan("2 ceiling fans", "ceiling fans", 2).item == "ceiling fans"
+    usual = common.find("buy", card.item)
+    assert usual and usual.item == "ceiling fan"
 
 
 def test_the_shop_hears_the_unit() -> None:
@@ -177,6 +181,9 @@ def test_each_shops_day_is_told(dubash, web, db) -> None:
     assert dubash.line.text.startswith("Nobody has promised")
     assert "in the price" not in dubash.line.text
     assert dubash.state == "deciding" and dubash.task == task
+    dubash.hear("which is the cheapest?")
+    assert dubash._proposal is None  # A yes to this one is for the offer.
+    dubash.hear("can they deliver today?")
     dubash.hear("yes")
     assert dubash.task != task and dubash.state == "working"
     day = db.execute("SELECT needed_by FROM tasks WHERE id = ?", (dubash.task,)).fetchone()

@@ -220,6 +220,8 @@ def with_unit(item: str, amount: Amount, spoken: str | None) -> tuple[str, str |
         number, name = amount.size.split(" ", 1)
         unit = next(one for one in UNITS if one.one == name)
         own = own and f"{number} {unit.hindi if hindi else unit.one} {own}"
+        if own and amount.can:
+            own = own.replace(unit.hindi, f"{unit.hindi} का डिब्बा", 1) if hindi else english
     if amount.unit:
         english = f"{amount.unit.many} of {english}"
         own = own and (f"{amount.unit.hindi} {own}" if hindi else f"{amount.unit.many} of {own}")

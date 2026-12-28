@@ -45,7 +45,6 @@ from .numbers import with_digits
 from .planner.amounts import price_per_unit
 from .planner.days import day_named, day_relative, day_within, weekday_named
 from .planner.plan import (
-    INSTALLATION,
     PlanFailed,
     TaskCard,
     make_plan,
@@ -383,9 +382,6 @@ def _starting(card: TaskCard, task: NewTask, usual: int | None) -> tuple[str, st
         if needs.delivery:
             words.append("डिलीवरी")
         hindi.append(f"{' और '.join(words)} के साथ")
-    if INSTALLATION in card.shareable_facts:
-        english.append("with the installation")
-        hindi.append("लगवाने के साथ")
     free = _about_the_limit(card, usual)
     return (
         f"I am on it: {', '.join(english)}.{free[0]} I will tell you when I have a result.",
@@ -810,6 +806,9 @@ class Assistant:
                 "क्या आप उसी ऑफ़र की बात कर रहे हैं जो मैंने बताया? क्या मैं उसे पक्का करूँ?",
             )
             return
+        if not answer:
+            # Only the very next words answer it. A later yes is for the offer.
+            self._proposal = None
         if not answer and self._tell_days(words):
             return
         if not answer and (topic := asks_shops_about(words) or asks_about_term(words)):
