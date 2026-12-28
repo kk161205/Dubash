@@ -299,3 +299,33 @@ def test_shops_without_the_very_thing_only_fill_a_short_list(others, found):
     llm = Reads(*(said(site, proof=None) for site in ["office.in", *sites]))
     shops = [one.site for one in find_suppliers(Pages(*pages), llm, "plastic chairs", "Jaipur")]
     assert shops == (found if others == 3 else sites + found)
+
+
+def test_a_short_list_is_searched_once_more_with_other_words():
+    other = Page(
+        "https://guptachairs.in/",
+        "Gupta Chairs, plastic chairs in Jaipur",
+        "Gupta Chairs. 5 Station Road, Jaipur 302006. Call 98290-54321.",
+    )
+
+    class Later(Pages):
+        def pages(self, words):
+            super().pages(words)
+            return [PAGE, other] if "showroom" in words else [PAGE]
+
+    second = said("guptachairs.in", "Gupta Chairs", address="5 Station Road, Jaipur 302006")
+    search = Later()
+    found = find_suppliers(search, Reads(said(), second), "plastic chairs", "Jaipur")
+    assert [one.name for one in found] == ["Sharma Furniture", "Gupta Chairs"]
+    assert len(search.asked) == 4 and all("Jaipur" in words for words in search.asked)
+
+
+def test_a_second_look_that_fails_keeps_the_first_shops():
+    class Once(Pages):
+        def pages(self, words):
+            if "showroom" in words or "manufacturer" in words:
+                raise SearchFailed("limit")
+            return super().pages(words)
+
+    found = find_suppliers(Once(PAGE), Reads(said()), "plastic chairs", "Jaipur")
+    assert [one.name for one in found] == ["Sharma Furniture"]

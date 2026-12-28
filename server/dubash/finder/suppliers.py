@@ -26,6 +26,8 @@ MOST_ADDRESSES_OF_ONE = 3
 MOST_SUPPLIERS = 12
 # With this many shops that name the very thing, the others are left out.
 ENOUGH_EXACT = 3
+# With fewer shops than this, the web is searched once more with other words.
+ENOUGH_SHOPS = 3
 # Home pages that are read when a site showed no address or number yet. Five cost one credit.
 MOST_HOME_PAGES = 10
 OPENING = 300
@@ -187,11 +189,15 @@ def numbers_in(text: str) -> dict[str, str]:
     return found
 
 
+def host_of(address: str) -> str:
+    return (urlsplit(address).hostname or "").removeprefix("www.")
+
+
 def sites_of(pages: list[Page]) -> dict[str, Site]:
     """The websites of these pages by name. One site can have several pages."""
     sites: dict[str, Site] = {}
     for page in pages:
-        host = (urlsplit(page.address).hostname or "").removeprefix("www.")
+        host = host_of(page.address)
         if any(host == name or host.endswith(f".{name}") for name in NOT_FROM):
             continue
         if A_LIST.search(page.title):
@@ -339,19 +345,49 @@ def find_suppliers(
     what = re.sub(r"\s*\([^)]*\)", "", thing_of(what))
     town = place.rpartition(",")[2].strip() or place
     who = "service" if repair else "shop dealer"
+    first = [
+        f"{what} {who} in {place} contact us phone address",
+        f"{what} {who} in {town} contact us phone address",
+        f"{what} {'service at home' if repair else 'wholesaler supplier'} {town} call mobile",
+        *([f"electrician or technician for {what} repair {town} contact"] if repair else []),
+    ]
+    known: set[str] = set()
+    read = _look(search, llm, first, what, place, repair, known)
+    suppliers = _checked(read, what, place)
+    if len(suppliers) >= ENOUGH_SHOPS:
+        return suppliers
+    # Other words bring other shops. This costs two more searches, so only a short list gets it.
+    broad = what.split()[-1] if not repair else what
+    second = [
+        f"{what} {'repair near me' if repair else 'showroom store'} {town} address mobile number",
+        f"{broad} {'repairing center' if repair else 'manufacturer dealer'} {town} contact number",
+    ]
+    try:
+        read += _look(search, llm, second, what, place, repair, known)
+    except SearchFailed:
+        logger.info("The second look brought nothing")
+    return _checked(read, what, place)
+
+
+def _look(
+    search: Search,
+    llm: Thinker,
+    searches: list[str],
+    what: str,
+    place: str,
+    repair: bool,
+    known: set[str],
+) -> list[tuple[Site, dict[str, Any]]]:
+    """What the model reads on the sites that these searches bring, without the `known` ones.
+
+    The sites that it asks about are added to `known`."""
     pages: dict[str, Page] = {}
     problem = None
-    for words in dict.fromkeys(
-        (
-            f"{what} {who} in {place} contact us phone address",
-            f"{what} {who} in {town} contact us phone address",
-            f"{what} {'service at home' if repair else 'wholesaler supplier'} {town} call mobile",
-            *([f"electrician or technician for {what} repair {town} contact"] if repair else []),
-        )
-    ):
+    for words in dict.fromkeys(searches):
         try:
             for page in search.pages(words):
-                pages.setdefault(page.address, page)
+                if host_of(page.address) not in known:
+                    pages.setdefault(page.address, page)
         except SearchFailed as failed:
             problem = failed
     if not pages and problem:
@@ -359,6 +395,7 @@ def find_suppliers(
     sites = with_home_pages(search, list(pages.values()), what, place)
     if not sites:
         return []
+    known |= {site.host for site in sites}
     prompt = PROMPT.format(what=what, place=place, offers=REPAIRS if repair else SELLS)
     # Dealt out like cards, so that no group has a single site.
     count = -(-len(sites) // SITES_AT_ONCE)
@@ -367,7 +404,11 @@ def find_suppliers(
         answers = list(pool.map(lambda group: _read(llm, prompt, group), groups))
     if all(answer is None for answer in answers):
         raise SearchFailed("The web pages could not be read. Try again.")
-    read = [found for answer in answers for found in answer or []]
+    return [found for answer in answers for found in answer or []]
+
+
+def _checked(read: list[tuple[Site, dict[str, Any]]], what: str, place: str) -> list[Found]:
+    """Only what the sites really show. The best matches come first, then the area."""
     suppliers: dict[str, Found] = {}
     exact: set[str] = set()
     # The best matches come first: "plastic chairs" before "hospital chairs", then the area.
