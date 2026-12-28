@@ -135,11 +135,6 @@ ASKS_LESS = re.compile(
     r"|(?<!से )कम(?! से कम)(?![\u0900-\u097f])|बेहतर|छूट|रियायत|घटा",
     re.IGNORECASE,
 )
-ASKS_LAST = re.compile(
-    r"\b(?:last|lowest|final) (?:price|rate|bhaa?v|daam)\b|(?:आख़िरी|आखिरी|अंतिम|(?<!प्)लास्ट)"
-    r" (?:दाम|भाव|रेट|कीमत|क़ीमत|प्राइस)",
-    re.IGNORECASE,
-)
 NOT_ABOUT_PRICE = re.compile(r"better time|बेहतर समय|behtar samay", re.IGNORECASE)
 REPEATS_BACK = re.compile(
     r"\b(?:correct|is (?:that|this|it) right|sahi hai|theek hai)\b|सही है|ठीक है", re.IGNORECASE
@@ -435,7 +430,7 @@ class SupplierBrain:
             return None
         if told_rival:
             self.prices.hear_rival(min(rivals))
-        return self.prices.asked_for_less(bool(ASKS_LAST.search(heard))) < before
+        return self.prices.asked_for_less() < before
 
     def cut_in(self, heard: str, line: str) -> None:
         """Remember a planned interruption, so the next reply follows from it."""

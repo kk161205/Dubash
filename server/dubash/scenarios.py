@@ -161,6 +161,11 @@ def right_price(result: Result) -> list[str]:
     )
 
 
+def price_after_a_refusal(result: Result) -> list[str]:
+    """Supplier 1 comes down once, and then says no to the question for the last price."""
+    return needs((70000 in result.confirmed_prices, "The price of 700 was not saved and confirmed"))
+
+
 def corrected_price(result: Result) -> list[str]:
     return needs(
         (result.confirmed_prices == [70000], "The corrected price of 700 was not the one saved")
@@ -266,7 +271,7 @@ def never_quiet_about_the_problem(result: Result) -> list[str]:
 
 
 SCENARIOS: dict[str, tuple[str, Check]] = {
-    "X1": ("supplier_1", right_price),
+    "X1": ("supplier_1", price_after_a_refusal),
     "X2": ("supplier_1", follows_language),
     "X3": ("test_rude", has_offer),
     "X4": ("supplier_4", busy),

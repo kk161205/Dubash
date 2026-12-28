@@ -23,8 +23,8 @@ from dubash.scenarios import (
     always,
     gives_notice,
     made_up_prices,
+    price_after_a_refusal,
     read_result,
-    right_price,
     wrong_languages,
 )
 from dubash.suppliers.brain import SupplierBrain
@@ -86,13 +86,13 @@ def test_a_whole_negotiation(talk):
         says("जी, एक का क्या भाव है?"),
         heard(720),
         heard(700),
-        heard(680, final=True),
+        heard(700, final=True),
         # The clear yes is saved by code, without another request to the model.
     )
     replies = [json.loads(m["content"]) for m in session._messages if m["role"] == "tool"]
     moves = [reply.get("move") for reply in replies]
     assert moves == ["ASK_LOWER"] * 2 + ["REPEAT_BACK", "HOLD"]
-    assert always(result) + right_price(result) == []
+    assert always(result) + price_after_a_refusal(result) == []
     assert result.row["state"] == "finished" and result.row["outcome"] == "offer"
     # The desk's own goodbye, without another request to the model.
     assert session.turns[-1].text.endswith("goodbye.") and not session._llm.messages

@@ -241,10 +241,9 @@ class PriceBook:
         if pricing.floor_with_rival and 0 < paise < below:
             self._lowest = pricing.floor_with_rival
 
-    def asked_for_less(self, last: bool = False) -> int:
-        """Whoever is asked for the last price comes down further than for "a little less"."""
+    def asked_for_less(self) -> int:
         self._requests += 1
-        if self._requests in self._pricing.refuses and not last:
+        if self._requests in self._pricing.refuses:
             return self.current
-        self.current = max(self.current - self._pricing.step * (2 if last else 1), self._lowest)
+        self.current = max(self.current - self._pricing.step, self._lowest)
         return self.current

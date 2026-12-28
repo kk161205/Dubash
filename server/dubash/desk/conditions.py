@@ -43,8 +43,10 @@ AMOUNT = re.compile(
 # "50% advance dena hoga" asks for it. The word alone, as in "advance booking", does not.
 ASKS = re.compile(
     rf"{ADVANCE}\s*(?:\S+\s+){{0,2}}?(?:de\b|den[ae]|do\b|doge|lag\w*|chahi\w*|hoga|bhej\w*|mil\w*|par|pe\b"
-    r"|only|required|needed|first|payment|must|देना|देने|दो|दोगे|लगेगा|चाहिए|होगा|भेज\S*|मिल\S*|पर|पे|पेमेंट)"
-    rf"|\b(?:with|need|want|give|pay|send|in|on|take)\s+(?:\S+\s+){{0,3}}?{ADVANCE}|{ADVANCE}\s*$",
+    r"|only|required|needed|first|payment|paid|given|must"
+    r"|देना|देने|दो|दोगे|लगेगा|चाहिए|होगा|भेज\S*|मिल\S*|पर|पे|पेमेंट)"
+    rf"|\b(?:with|need|want|give|pay|send|take|if|agar)\s+(?:\S+\s+){{0,3}}?{ADVANCE}"
+    rf"|अगर\s+(?:\S+\s+){{0,3}}?{ADVANCE}|(?<!\bin ){ADVANCE}\s*$",
     re.IGNORECASE,
 )
 TODAY = r"(?:today|now|right away|immediately|aaj|abhi|turant|आज|अभी|तुरंत)"
@@ -67,11 +69,13 @@ LEAST = re.compile(
     r"\b(?:minimum|min|at ?least|kam se kam|moq)\b[^\d.!?]{0,25}?(?<![₹\d])(\d+)"
     rf"|(?:कम से कम|न्यूनतम|मिनिमम)[^\d.!?।]{{0,25}}?(?<![₹\d])(\d+)"
     rf"|(\d+)\s*(?:{PIECES}\s*)?(?:minimum|min\b|se kam\b|se neeche|से कम|से नीचे|मिनिमम)"
-    rf"|\b(?:less|fewer|below|under)\s+(?:than\s+)?(\d+)",
+    rf"|\b(?:less|fewer|below|under)\s+(?:than\s+)?(\d+)"
+    rf"|(?<![₹\d])(\d+)\s*(?:{PIECES}\s*)?(?:to |तो )?(?:len[ae] (?:pad|hog|hon)|लेन[ाे] (?:पड़|हो))"
+    r"|\b(?:must|have to|need to) (?:take|buy|order) (\d+)",
     re.IGNORECASE,
 )
 SELLS = re.compile(
-    rf"(?<![\w\u0900-\u0963]){PIECES}(?![\w\u0900-\u0963])|\b(?:order|orders|sell|supply|quantity|len[ae]"
+    rf"(?<![\w\u0900-\u0963]){PIECES}(?![\w\u0900-\u0963])|\b(?:order|orders|sell|take|buy|supply|quantity|len[ae]"
     r"|loge|bech\w*|moq)\b|ऑर्डर|लेना|लेने|लोगे|बेच|माल",
     re.IGNORECASE,
 )
@@ -85,12 +89,25 @@ REFUSES_LESS = re.compile(
 ABOUT_LESS = re.compile(r"kam\b|neeche|less|fewer|below|under|कम(?! से)|नीचे", re.IGNORECASE)
 # "Delivery is free above 40 pieces" is no free delivery for an order of 20.
 FREE = r"(?:free|muft|फ्री|फ़्री|मुफ़्त|मुफ्त)"
+# A day, a distance and an amount of money are no number of pieces.
+NO_PIECES = (
+    r"(?![\d,]*\d|[\d,]*\s*(?:₹|rs\b|rup|रुप|km\b|kilom|कि|st\b|nd\b|rd\b|th\b|din\b|day|दिन|baje|बजे|%"
+    r"|o.?clock|ta+ri+kh|tareekh|तारीख|jan|feb|mar(?:ch)?\b|apr|may\b|june?\b|july?\b|aug|sep|oct|nov|dec"
+    r"|जन|फ़र|फर|मार्च|अप्रै|मई|जून|जुला|अग|सित|अक्|नव|दिस))"
+)
 FREE_FROM = re.compile(
-    r"\b(?:above|over|from|for|on|beyond|more than|at least)\s+(\d+)"
-    r"(?![\d,]*\s*(?:₹|rs|rup|रुप|km|कि))"
-    r"|(?<![₹\d])(\d+)\s*(?:\S+\s+)?(?:se\s+|ke\s+|से\s+|के\s+)?"
+    rf"\b(?:above|over|from|for|on|beyond|more than|at least)\s+(\d+){NO_PIECES}"
+    rf"|(?<![₹\d])(\d+){NO_PIECES}\s*(?:{PIECES}\s+)?(?:se\s+|ke\s+|से\s+|के\s+)?"
     r"(?:zy?ada|jyada|upar|oopar|pe|par|or more|and above|ज़्यादा|ज्यादा|ऊपर|पर|पे)"
     r"(?![\w\u0900-\u0963])",
+    re.IGNORECASE,
+)
+# "5000 se upar delivery free" is more likely about rupees.
+MONEY_FROM = 500
+# "Kam se kam 460 ek chair ka lagega" is a price.
+PRICE_OF_ONE = re.compile(
+    r"\b(?:ek|one) (?:\w+ )?k[aie]\b|\b(?:each|apiece|for one|per \w+|ek ka)\b"
+    r"|एक (?:\S+ )?(?:का|की|के)(?![\w\u0900-\u0963])|का एक",
     re.IGNORECASE,
 )
 CLAUSES = re.compile(r"(?:[^,.!?।]|(?<=\d)[,.](?=\d))+[,.!?।]?")
@@ -130,7 +147,8 @@ def conditions_said(words: str, quantity: int) -> dict[str, Any]:
             r"deliver|डिलीवरी|डिलिवरी", part, re.IGNORECASE
         ):
             start = FREE_FROM.search(part)
-            if start and int(start[1] or start[2]) > quantity:
+            many = int(start[1] or start[2]) if start else 0
+            if many > quantity and (many < MONEY_FROM or re.search(PIECES, part, re.IGNORECASE)):
                 told["delivery"] = "extra"
     return told
 
@@ -146,6 +164,8 @@ def _least(parts: list[str], quantity: int) -> int | None:
             number = int(next(filter(None, one.groups())))
             less = ABOUT_LESS.search(re.sub(r"kam se kam|कम से कम", "", one[0], flags=re.I))
             if less and not (REFUSES_LESS.search(clause) and SELLS_PIECES.search(clause)):
+                continue
+            if PRICE_OF_ONE.search(clause):
                 continue
             # "430 se kam nahi hoga" is about the price.
             if SELLS.search(clause) and not re.match(r"\s*(?:₹|rs|rup|रुप)", clause[one.end() :]):

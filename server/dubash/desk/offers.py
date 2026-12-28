@@ -1268,6 +1268,8 @@ def record_offer(
     told = only_what_was_said(heard_terms or Terms(), original_words, asked)
     if original_words:
         told = replace(told, **conditions_said(original_words, limits.quantity))
+        if told.least and heard.price_paise == told.least * 100:
+            told = replace(told, least=None)  # The number is the price.
         if (
             before.least
             and not told.least
