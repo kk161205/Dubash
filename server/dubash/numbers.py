@@ -2,6 +2,8 @@
 
 import re
 
+from .number_words import amounts_in_digits
+
 _HINDI = """एक|दो|तीन|चार|पाँच,पांच|छह,छः,छे,छ|सात|आठ|नौ|दस|ग्यारह|बारह|तेरह|चौदह|पंद्रह,पन्द्रह|सोलह
 |सत्रह|अठारह,अट्ठारह|उन्नीस|बीस|इक्कीस|बाईस,बाइस|तेईस,तेइस|चौबीस|पच्चीस|छब्बीस|सत्ताईस,सत्ताइस
 |अट्ठाईस,अठ्ठाइस|उनतीस,उन्तीस|तीस|इकतीस,इकत्तीस|बत्तीस|तैंतीस,तेंतीस|चौंतीस|पैंतीस|छत्तीस|सैंतीस
@@ -80,7 +82,8 @@ WHOLE = {_plain("डेढ़"): 1.5, _plain("ढाई"): 2.5}
 WHOLE |= {"dedh": 1.5, "derh": 1.5, "dhai": 2.5, "dhaai": 2.5, "adhai": 2.5}
 ENGLISH = {word: value for value, word in enumerate(_ENGLISH.split(), 1)}
 KNOWN = UNITS.keys() | TENS.keys() | SCALES.keys() | PARTS.keys() | WHOLE.keys() | HUNDREDS.keys()
-INDIAN_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+# The digits of the nine Indian scripts, from Hindi to Malayalam.
+INDIAN_DIGITS = {zero + digit: str(digit) for zero in map(ord, "०০੦૦୦௦౦೦൦") for digit in range(10)}
 # "saat sau saath" is 760, but "saat sau saath mein GST" is 700 together with the tax.
 WITH = re.compile(r"\s*(?:mein|me|gst|bill|delivery)\b", re.IGNORECASE)
 # "36 हज़ार" mixes digits and words.
@@ -195,6 +198,7 @@ def _few(found: re.Match[str]) -> str:
 def with_digits(text: str) -> str:
     """Write amounts of 100 or more in digits. Anything unclear stays as it was."""
     text = re.sub(r"(?<![\d-])(\d)-(\d)-(\d)(?![\d-])", r"\1\2\3", text.translate(INDIAN_DIGITS))
+    text = amounts_in_digits(text)
     text = AND_SOME.sub(lambda found: str(int(found[1]) * 1000 + int(found[2])), text)
     text = FEW_RUPEES.sub(_few, JOINED.sub(r"\1 ", text))
     text = SHORT_FORM.sub(_short, TYPED_HUNDRED.sub(r"\1 sau", text))

@@ -12,7 +12,7 @@ from test_tasks import READ, TODAY, web
 
 from dubash.assistant import Assistant
 from dubash.clock import now, to_text
-from dubash.consent import says_yes
+from dubash.consent import leaves_it, says_yes
 from dubash.finder.suppliers import Found
 from dubash.planner.plan import make_plan
 
@@ -82,7 +82,18 @@ def test_a_missing_day_means_within_a_week(dubash, web, db):
     assert db.execute("SELECT needed_by FROM tasks").fetchone()[0] == "2027-01-01"
 
 
-@pytest.mark.parametrize("words", ["No, leave it.", "नहीं, रहने दो", "வேண்டாம்"])
+@pytest.mark.parametrize(
+    "words",
+    [
+        "No, leave it.",
+        "leave it",
+        "नहीं, रहने दो",
+        "ठीक है, अभी के लिए छोड़ दो",
+        "வேண்டாம்",
+        "வேண்டாம், விடுங்க",
+        "వదిలేయండి",
+    ],
+)
 def test_a_no_orders_nothing(dubash, web, db, words):
     dubash.hear("chairs")
     task = dubash.task
@@ -133,6 +144,34 @@ def test_a_no_orders_nothing(dubash, web, db, words):
         ("ਠੀਕ ਹੈ ਜੀ", True),
         ("ಸರಿ, ಮಾಡಿ", True),
         ("ശരി, ചെയ്യൂ", True),
+        ("சரி, உறுதி செய்யுங்கள்", True),
+        ("సరే, కన్ఫర్మ్ చేయండి", True),
+        ("হ্যাঁ, নিশ্চিত করুন", True),
+        ("ಸರಿ, ಖಚಿತಪಡಿಸಿ", True),
+        ("ശരി, ഉറപ്പിക്കൂ", True),
+        ("હા, પાક્કું કરો", True),
+        ("ਹਾਂ ਜੀ, ਪੱਕਾ ਕਰੋ", True),
+        ("ହଁ, ନିଶ୍ଚିତ କରନ୍ତୁ", True),
+        ("हो, पक्कं करा", True),
+        ("हाँ, कन्फर्म कर दीजिए", True),
+        ("உறுதி செய்ய வேண்டாம்", False),
+        ("কনফার্ম করবেন না", False),
+        ("ಖಚಿತಪಡಿಸಬೇಡಿ", False),
+        ("హా, కన్ఫర్మ్ చేయవద్దు", False),
+        ("ഉറപ്പിക്കണ്ട", None),
+        ("சரி, உறுதி செய்யுங்கள், ஆனால் விலை அதிகம்", None),
+        ("হ্যাঁ, নিশ্চিত করুন কিন্তু দাম কমান", None),
+        ("હા, પાક્કું કરો પણ મોંઘું છે", None),
+        ("हो, पक्कं करा पण किंमत जास्त आहे", None),
+        ("leave it", False),
+        ("ठीक है, छोड़ दो", False),
+        ("பரவாயில்லை", None),
+        ("விடுங்க", False),
+        ("వదిలేయండి", False),
+        ("ছেড়ে দিন", False),
+        ("રહેવા દો", False),
+        ("ਛੱਡ ਦਿਓ", False),
+        ("leave it at the gate", None),
         # A visitor's words. Dubash once confirmed the deal after this.
         ("Ok that is too expensive", None),
         ("ok thats too much", None),
@@ -168,6 +207,25 @@ def test_a_no_orders_nothing(dubash, web, db, words):
 )
 def test_only_a_plain_yes_is_a_yes(words, answer):
     assert says_yes(words) is answer
+
+
+@pytest.mark.parametrize(
+    ("words", "over"),
+    [
+        ("leave it", True),
+        ("no, leave it for now please", True),
+        ("जी नहीं, अभी रहने दीजिए", True),
+        ("nahi yaar, chhodo", True),
+        ("no", False),
+        ("leave it at the gate", False),
+        ("leave it to me to pick the colour", False),
+        ("shall I leave it?", False),
+        ("cancel the delivery and tell me the price", False),
+        ("Leave it. I need two table fans", False),
+    ],
+)
+def test_leaving_a_job(words, over):
+    assert leaves_it(words) is over
 
 
 @pytest.mark.parametrize("words", ["Ok that is too expensive", "ठीक है, बहुत महंगा है"])

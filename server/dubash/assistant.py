@@ -22,7 +22,7 @@ from fastapi import HTTPException
 from .chat import NAMES_LANGUAGE, NotUnderstood, Reply, talk
 from .clock import india_today, now, to_text
 from .config import Settings
-from .consent import says_yes
+from .consent import leaves_it, says_yes
 from .conversations.manager import ConversationManager, NotPossible
 from .conversations.store import clearly_english
 from .credits import SpendingRefused
@@ -606,6 +606,8 @@ class Assistant:
         self._next, self._next_day = list(card.other_things), card.needed_by
         later, later_hindi = listed(self._next, "and"), listed(self._next, "और")
         own = card.item_spoken or card.item
+        if card.job == "buy" and card.quantity:
+            own = count_of(card.quantity, own)
         self._first = (
             f"I do one thing at a time, so I start with the {thing_of(card.item)}."
             f" After that comes: {later}. ",
@@ -724,6 +726,7 @@ class Assistant:
             return
         # After "nobody could do it", a plain no ends the job.
         no = self.task and says_yes(words) is False and len(words.split()) <= PLAIN_NO_WORDS
+        no = no or leaves_it(words)
         if self._said and self.state == "asking" and no:
             words = "leave it"
         if self._said and self.state == "asking" and STOP.search(words):
@@ -938,7 +941,7 @@ class Assistant:
         return {"English": english + " ", "Hindi": hindi + " "}
 
     def _decide(self, words: str) -> None:
-        answer = says_yes(words)
+        answer, over = says_yes(words), leaves_it(words)
         if answer and self._proposal and not ABOUT_THE_DEAL.search(self._proposal):
             # "Shall I ask about the warranty?" "Yes" must never confirm the deal.
             if self._change(words, None, accepted=self._proposal):
@@ -951,14 +954,15 @@ class Assistant:
         if not answer:
             # Only the very next words answer it. A later yes is for the offer.
             self._proposal = None
-        if not answer and self._tell_days(words):
+        if not (answer or over) and self._tell_days(words):
             return
-        if not answer and (topic := asks_shops_about(words) or asks_about_term(words)):
+        if not (answer or over) and (topic := asks_shops_about(words) or asks_about_term(words)):
             self._tell_term(topic)
             return
-        if not answer and self._wishes_for_less(words):
+        if not (answer or over) and self._wishes_for_less(words):
             return
-        if answer is None or (answer is False and len(words.split()) > PLAIN_NO_WORDS):
+        long_no = answer is False and len(words.split()) > PLAIN_NO_WORDS
+        if answer is None or (long_no and not over):
             # The model may answer, or take a no for a no. Only code can take a yes.
             reply = self._talk(words)
             if reply and reply.kind != "talk" and self._change(words, reply):
@@ -1065,7 +1069,7 @@ class Assistant:
             self._proposal = f"Shall I ask the suppliers again? It must come with {name[0]}."
 
     def _while_working(self, words: str) -> None:
-        if STOP.search(words):
+        if STOP.search(words) or leaves_it(words):
             self._cancel()
             self._next = []
             self._say("I have stopped. Nothing was ordered.", "मैंने रोक दिया। कुछ भी ऑर्डर नहीं हुआ है।")

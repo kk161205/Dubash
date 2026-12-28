@@ -222,6 +222,16 @@ NOT_YET = re.compile(
 )
 
 
+# "Whenever you are ready, I will contact you again." Dubash never calls the user.
+PROMISES_CONTACT = re.compile(
+    r"\bI(?:'ll| will|'m going to| can)\s+(?:\w+\s+)?"
+    r"(?:contact|call|ring|message|reach out to) you\b"
+    r"|\bI(?:'ll| will) (?:be|get|stay|keep) in touch\b"
+    r"|(?:फिर से|फिर|दोबारा|आपसे|आपको) (?:संपर्क|कॉल|फ़ोन|फोन) (?:कर|करूँ|करूं)\S*",
+    re.IGNORECASE,
+)
+
+
 def promises_work(text: str) -> bool:
     return bool(PROMISES_WORK.search(text)) and not NOT_YET.search(text)
 
@@ -324,6 +334,8 @@ def talk(
                 "No work is going on, and your answer starts none. Do not say that you will look,"
                 " ask, call or check. Say what you need to know to begin."
             )
+        elif PROMISES_CONTACT.search(text):
+            wrong = "You never contact the person. They come back to you when they want to."
         elif attempt and ANSWERS_NOTE.search(text):
             break  # Nobody heard what was wrong, so an excuse for it would be odd.
         elif claims_unknown_terms(text, offers):
