@@ -31,6 +31,10 @@ HALF = re.compile(
 )
 ALL_OF_IT = re.compile(
     rf"(?:\bfull|\bpo+ra|पूरा|पूरे)\s+(?:\S+\s+){{0,2}}?{ADVANCE}"
+    # "Payment पहले आना चाहिए, वरना deal cancel." "Who paid first?" asks for nothing.
+    r"|(?:\b(?:payment|paisa|paise)|पेमेंट|पैसा|पैसे|भुगतान) (?:pehle|first|पहले)"
+    r"(?=\s*(?:$|[,.।!]|(?:then|only|aana|chahiye|den[ae]|de do|do\b|karna|hoga|lagega)"
+    r"|आन[ाे]|चाहिए|देन[ाे]|दे दो|दो\b|करना|होगा|लगेगा))"
     r"|\b(?:full|po+ra) payment (?:first|before|pehle)|(?:पूरा|पूरी) (?:पैसा|पेमेंट) पहले",
     re.IGNORECASE,
 )

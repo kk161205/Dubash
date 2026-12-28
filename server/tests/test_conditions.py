@@ -475,3 +475,18 @@ def test_yesterdays_rate_changes_no_day(db, new_talk, say_offer):
     day = db.execute("SELECT delivery_date FROM offers WHERE valid = 1").fetchone()[0]
     assert day == "2026-12-30"
     assert day_relative("कल भेज दूँगा", date(2026, 12, 25)) == date(2026, 12, 26)
+
+
+@pytest.mark.parametrize(
+    ("words", "first"),
+    [
+        ("हाँ, सब सही है। payment पहले आना चाहिए, वरना deal cancel।", True),
+        ("पेमेंट पहले चाहिए", True),
+        ("Payment first, then goods.", True),
+        ("पैसे बाद में, माल पहले", False),
+        ("Payment पहले किसने किया था?", False),
+        ("पहले payment की बात बाद में करेंगे", False),
+    ],
+)
+def test_payment_first_is_a_condition(words, first):
+    assert (conditions_said(words, 1).get("advance_percent") == 100) is first
