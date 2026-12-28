@@ -657,3 +657,20 @@ def test_a_no_about_something_else_puts_no_gst_on_top():
     assert only_what_was_said(Terms(gst="extra"), words, asked).gst is None
     words = "GST का बिल मिलेगा। अलग से लगेगा।"
     assert only_what_was_said(Terms(gst="extra"), words, asked).gst == "extra"
+
+
+@pytest.mark.parametrize(
+    ("words", "gst"),
+    [
+        ("Delivery की cost price के ऊपर four percent लगेगी। बाकी सब included है।", "extra"),
+        ("4% extra for delivery, the rest is included.", "extra"),
+        ("डिलीवरी 4% अलग। बाकी सब included है, GST भी शामिल है।", "included"),
+        ("नहीं, सब included है।", "included"),
+    ],
+)
+def test_the_rest_is_included_does_not_take_the_gst_back(db, new_talk, say_offer, words, gst):
+    talk = new_talk("City", terms=False)
+    say_offer(talk, 600, **ASKED)
+    say_offer(talk, 600, gst="extra", gst_percent=18, original_words="GST 18% ऊपर से लगेगा।")
+    say_offer(talk, 600, gst="included", original_words=words)
+    assert load_terms(db, talk).gst == gst

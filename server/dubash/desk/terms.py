@@ -172,6 +172,12 @@ ALL_INCLUDED = re.compile(
     r"|(?:सगळं|सगळे|सर्व) ?(?:धरून|मिळून|समाविष्ट|पकडून)",
     re.IGNORECASE,
 )
+# "The rest is included" does not take back a cost that they named before.
+REST_INCLUDED = re.compile(
+    r"\b(?:rest|everything else|ba+[ck]?ki)\b[^.।?!]*(?:includ|shamil|शामिल)"
+    r"|बा(?:क़|क)ी[^.।?!]*(?:includ|shamil|शामिल|इनक्लूड)",
+    re.IGNORECASE,
+)
 # "Delivery by Saturday" was once saved as "delivery is included".
 SAYS_INCLUDED = re.compile(
     r"\b(?:includ\w*|inclusive|free|with|shamil|saath|sath|samet|mila ?(?:ke?|kar)|same price"

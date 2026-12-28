@@ -34,7 +34,9 @@ from .rules import (
 from .said_prices import after_discount, cut_from, gst_apart, price_for
 from .terms import (
     ONLY_A_SLIP,
+    REST_INCLUDED,
     SHARE,
+    TOPICS,
     Needs,
     Terms,
     add_terms,
@@ -1462,6 +1464,11 @@ def record_offer(
     before = load_terms(db, conversation["id"])
     told = only_what_was_said(heard_terms or Terms(), original_words, asked)
     if original_words:
+        if REST_INCLUDED.search(original_words):
+            for cost in ("gst", "delivery"):
+                named = re.search(TOPICS[cost], original_words, re.IGNORECASE)
+                if getattr(before, cost) == "extra" and not named:
+                    told = replace(told, **{cost: None})
         if with_tax:
             told = replace(told, gst="extra", gst_percent=with_tax[1])
         told = replace(told, **conditions_said(original_words, limits.quantity))
