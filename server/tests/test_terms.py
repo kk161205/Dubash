@@ -589,3 +589,9 @@ def test_a_wish_for_a_warranty_asks_every_shop_and_drops_none():
     assert list(questions(known, needs, True)) == ["warranty"]
     assert not questions(replace(known, warranty_months=0), needs, True)
     assert not known.problems(needs) and needs.in_words() == []
+
+
+def test_every_repairer_is_asked_what_a_comparison_needs():
+    asks = questions(Terms(), Needs(), goods=False)
+    assert list(asks) == ["gst", "warranty"]
+    assert not questions(Terms(gst="none", warranty_months=3), Needs(), goods=False)

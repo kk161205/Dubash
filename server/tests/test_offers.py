@@ -389,6 +389,7 @@ def test_every_move_for_a_repair_fits_a_repair(db, task, new_talk, say_offer):
         say_offer(talk, price, quantity=0, delivery_date="", original_words=words, final=last)
         for price, words, last in (
             (780, "₹780 लगेंगे", False),
+            (780, "जीएसटी शामिल है, काम की वारंटी 3 महीने की है", False),
             (740, "₹740", False),
             (740, "₹740 ही", False),
             (700, "₹700, यह आख़िरी दाम है", True),
@@ -396,9 +397,11 @@ def test_every_move_for_a_repair_fits_a_repair(db, task, new_talk, say_offer):
     ]
     replies.append(say_offer(talk, 700, quantity=0, original_words="कल आऊँगा"))
     moves = [reply["move"] for reply in replies]
-    assert moves == ["ASK_LOWER"] * 3 + ["ASK_MISSING", "REPEAT_BACK"]
-    assert "which day they can come" in replies[3]["say"]
-    assert "700 rupees for the whole job" in replies[4]["say"]
+    assert moves == ["ASK_DETAILS"] + ["ASK_LOWER"] * 3 + ["ASK_MISSING", "REPEAT_BACK"]
+    # Without this, nobody could compare the offers of two repairers.
+    assert "warranty on the work" in replies[0]["say"]
+    assert "which day they can come" in replies[4]["say"]
+    assert "700 rupees for the whole job" in replies[5]["say"]
     said = " ".join(reply["say"] for reply in replies)
     assert not re.search(r"piece|supply|order|ऑर्डर", said)
 

@@ -597,7 +597,7 @@ def add_terms(db: sqlite3.Connection, conversation_id: str, heard: Terms) -> Ter
 def questions(terms: Terms, needs: Needs, goods: bool) -> dict[str, str]:
     """What is still unknown and matters, by topic. The most important comes first."""
     asks = {}
-    if goods and terms.gst is None:
+    if terms.gst is None:
         asks["gst"] = "if the price is with GST"
     if goods and (terms.delivery is None or terms.delivery_cost_is_open):
         asks["delivery"] = (
@@ -607,8 +607,10 @@ def questions(terms: Terms, needs: Needs, goods: bool) -> dict[str, str]:
         )
     if needs.bill and terms.bill is None:
         asks["bill"] = "if they give a GST bill"
-    if (needs.warranty_months or needs.asks_warranty) and terms.warranty_months is None:
-        asks["warranty"] = "how long the warranty is"
+    # A tester could compare repair offers only by reading every talk for the warranty.
+    wanted = not goods or needs.warranty_months or needs.asks_warranty
+    if wanted and terms.warranty_months is None:
+        asks["warranty"] = f"how long the warranty {'' if goods else 'on the work '}is"
     if needs.brand and terms.brand is None:
         asks["brand"] = "which brand it is"
     return asks
