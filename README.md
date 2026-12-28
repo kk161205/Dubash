@@ -12,27 +12,31 @@ Built for the Sarvam Year-End Hackathon (25 to 30 December 2026), Stop Procrasti
 
 ## What works today
 
-| Part | State on 27 December 2026 |
+| Part | State on 28 December 2026 |
 | --- | --- |
 | Request by voice or text in 11 languages, or from a photo of a bill | Works, on the website too |
 | Finding real suppliers with phone number, address and source page | Works, on the website too. In our last check by hand 11 of 16 were right, 1 was wrong and 4 could not be confirmed |
 | Voice conversations with AI suppliers | 10 different ones in a row passed, with interruptions, a corrected price and a rude shopkeeper |
 | The whole job by voice, with four AI suppliers at once | Three in a row passed: 15 of 15 talks, with every promised call back made. The last step, confirming the deal, is in text |
+| Bargaining, measured | On ten AI suppliers it had never met, Dubash chose rightly in 6 of 6 jobs, paid about 7% more than the best possible price and won half of the possible discount. 1 of 24 suppliers hung up |
 | Phoning a real shop | Built and locked. Not yet tried on a real phone line |
 
 ## What it does
 
 - Does two chores: buying something, and getting something repaired, with a visit booked.
 - Takes a task such as "Get me 50 chairs in Jaipur by Friday, at most ₹700 each."
-- Searches the web for suppliers and keeps only those whose own website shows the number, an address in your town and the thing you want. Suppliers can also come from an Excel or CSV file.
+- Searches the web for suppliers and keeps only those whose page shows the number, an address in your town and the thing you want. Each one links to that page, so you can check it. Suppliers can also come from an Excel or CSV file.
 - Reads a photo or PDF of an old bill or a quote, and looks for the same thing for less. The paper is not kept.
 - Follows the other person from Hindi to English and back, stops when interrupted, stays kind, and records every conversation.
 - Uses a real offer from one supplier to bargain with another, without naming anyone.
+- Asks about GST, a bill, delivery, the warranty and the brand, and compares what one piece costs in the end.
+- Knows roughly what things cost. It calls nobody for an iPhone at ₹10, and asks about a limit that looks wrong.
+- Calls the best shops again when you ask for less, and keeps the first offers. Asked "why this one?", it answers from the saved offers.
 - Remembers "call me in ten minutes" and goes back to that practice supplier by itself.
 - Shows the best offer with the moment in the recording when the price was said, and confirms a practice deal only after your approval.
 - Lets you be the shopkeeper: Dubash calls you, and you bargain against it by typing.
 
-Practice suppliers are AIs, each with its own voice, mood and hidden lowest price. Their names are invented, and their prices are never told to a real shop.
+Practice suppliers are AIs, each with its own voice, mood and hidden lowest price. Their names are invented. Their prices start from a table of usual Indian prices with sources, or from a guess of the model for rarer things, so they are not real quotes and are never told to a real shop.
 
 ## Built with Sarvam
 
@@ -51,7 +55,7 @@ The supplier search itself uses [Tavily](https://tavily.com), because Sarvam has
 
 1. You say what you need. Dubash asks back once if something important is missing, such as your highest price. Then it works alone.
 2. Dubash holds each conversation through Sarvam Voice Agents. It sends every price it hears to the **offer desk**.
-3. The offer desk is ordinary code, not AI. It checks the price against your limit and tells Dubash what to do next: ask again, mention a real rival offer, hold the offer or decline.
+3. The offer desk is ordinary code, not AI. It bargains from the first price, also when that is already under your limit, and tells Dubash what to do next: ask again, mention a real rival offer, hold the offer or decline.
 4. Dubash never learns your limit, so it cannot reveal it.
 5. Dubash tells you the best offer, and you say yes or no to that exact offer. If any term changes while confirming, Dubash comes back to you.
 
