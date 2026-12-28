@@ -120,3 +120,48 @@ def safe_reaction(text: str | None, language: str) -> str | None:
     if any(one.search(with_digits(text)) for one in wrong):
         return None
     return text if text[-1] in ".!।" else text + ("।" if language == "Hindi" else ".")
+
+
+# "Could you do a little less?", "is that your last price?"
+FOR_LESS = re.compile(
+    r"\b(?:less|lower|cheaper|discount|come down|reduce|better (?:price|rate|than)"
+    r"|(?:last|final|best|lowest) (?:price|rate|offer))\b"
+    r"|कम (?:कर|दाम|भाव|में|हो|रेट|price)|(?:आख़िरी|आखिरी|अंतिम|best|last|final) (?:दाम|भाव|रेट|price)",
+    re.IGNORECASE,
+)
+PLEASE = re.compile(r"कर दीजिए|कर दें|दे दीजिए|\bplease\b", re.IGNORECASE)
+
+
+def asks_for_less(text: str) -> bool:
+    """A question or a wish for a lower price. "I will pass on your last price" is neither."""
+    return any(
+        FOR_LESS.search(sentence) and (sentence.endswith("?") or PLEASE.search(sentence))
+        for sentence in SENTENCES.findall(text)
+    )
+
+
+ASKS_IF_AI = re.compile(
+    r"\b(?:robot|ai|a\.i\.|machine|computer|bot|recording)\b|रोबोट|मशीन|कंप्यूटर|एआई", re.IGNORECASE
+)
+NO_LIFE = re.compile(
+    r"परिवार|निजी|खाने|खाना|शादी|\b(?:family|personal life|private life|eat|married)\b",
+    re.IGNORECASE,
+)
+
+
+def says_it_is_an_ai(text: str, heard: str, buyer: str | None) -> str:
+    """ "Are you a robot?" once got "I have no family or private life"."""
+    if not ASKS_IF_AI.search(heard) or NO_LIFE.search(heard):
+        return text
+    hindi = language_of(text) == "Hindi"
+    if hindi:
+        whose = f"{buyer} जी के लिए " if buyer else ""
+        plain = f"जी, मैं AI असिस्टेंट हूँ, {whose}दाम पूछ रही हूँ।"
+    else:
+        plain = "Yes, I am an AI assistant, asking for prices" + (
+            f" for {buyer}." if buyer else "."
+        )
+    kept = [one.strip() for one in SENTENCES.findall(text)]
+    if not any(NO_LIFE.search(one) for one in kept):
+        return text
+    return " ".join([plain, *(one for one in kept if not NO_LIFE.search(one))])

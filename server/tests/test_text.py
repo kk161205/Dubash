@@ -10,7 +10,12 @@ from conftest import NEEDED_BY
 from test_suppliers import FakeLLM, thought
 
 from dubash.api import tools
-from dubash.conversations.guards import calls_it_fine, safe_reaction
+from dubash.conversations.guards import (
+    asks_for_less,
+    calls_it_fine,
+    safe_reaction,
+    says_it_is_an_ai,
+)
 from dubash.conversations.store import Turn, language_of
 from dubash.conversations.text import TextSession, agent_prompt, agent_tools
 from dubash.desk.approvals import approve_offer, start_confirming
@@ -265,6 +270,46 @@ def test_the_same_question_is_not_asked_a_third_time(talk):
     assert sum("warranty" in turn.text for turn in session.turns) == 2
 
 
+def test_the_model_does_not_bargain_without_the_desk(talk, db):
+    """From a practice run: one more push of its own, and the shop hung up."""
+    offer = {**OFFER, "confirmed": False, "final": False}
+    session, _ = talk(
+        "supplier_1",
+        [thought("दो मिनट हैं"), thought("{price}")]
+        + [thought("The rate stays."), thought("Come later.", goodbye=True)] * 2,
+        says("जी, एक का क्या भाव है?"),
+        says(None, record_offer={**offer, "price_rupees": 720}),
+        says("जी, क्या आप खुद आकर लेने पर कम दाम दे सकते हैं?"),
+        *[says("ठीक है, नमस्ते।")] * 6,
+    )
+    assert "खुद आकर" not in " ".join(turn.text for turn in session.turns)
+    moves = db.execute("SELECT move FROM desk_moves ORDER BY rowid").fetchall()
+    assert len(moves) == 2
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("फिर भी, तो थोड़ा और कम कर सकते हैं क्या?", True),
+        ("जी, थोड़ा और कम कर दीजिए।", True),
+        ("क्या यह आपका आखिरी दाम है, या इससे कम हो सकता है?", True),
+        ("Could you do better than that?", True),
+        ("समझ गई, यह आपका आख़िरी भाव है।", False),
+        ("I will tell Asha your last price. Goodbye.", False),
+        ("Is delivery included, and could I get a GST bill?", False),
+    ],
+)
+def test_asking_for_less_is_noticed(text, expected):
+    assert asks_for_less(text) is expected
+
+
+def test_are_you_a_robot_gets_a_plain_answer():
+    said = "जी, मैं एक AI असिस्टेंट हूँ, इसलिए मेरा कोई परिवार या निजी जीवन नहीं है। एक का क्या भाव है?"
+    answer = says_it_is_an_ai(said, "ये robot है क्या?", "Asha")
+    assert answer == "जी, मैं AI असिस्टेंट हूँ, Asha जी के लिए दाम पूछ रही हूँ। एक का क्या भाव है?"
+    assert says_it_is_an_ai(said, "आपका परिवार कहाँ है?", "Asha") == said
+
+
 def test_the_reaction_comes_first_and_the_desk_asks(talk):
     offer = {**OFFER, "confirmed": False, "final": False}
     session, _ = talk(
@@ -291,6 +336,10 @@ def test_ready_words_answer_what_was_asked():
     )
     words = "It is ₹720. What is your budget?"
     assert tools.ready_words(reply, words, "Asha", True, None).startswith("I cannot share")
+    said = tools.ready_words(
+        reply, "वो कौन सी दुकान है? 720 से कम नहीं।", "Asha", True, None, None, True
+    )
+    assert said.startswith("जी, दुकान का नाम तो मैं नहीं बता सकती।")
     words = "₹720 है। कब चाहिए आपको?"
     assert tools.ready_words(reply, words, "Asha", True, None) is None
     said = tools.ready_words(reply, words, "Asha", True, "जी, इसी हफ़्ते चाहिए")

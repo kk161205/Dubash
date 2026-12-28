@@ -12,7 +12,7 @@ from dubash.desk.conditions import conditions_said
 from dubash.desk.offers import best_offers
 from dubash.desk.terms import Terms, only_what_was_said
 from dubash.dozens import one_of_a_dozen
-from dubash.planner.days import day_named
+from dubash.planner.days import day_named, day_relative
 from dubash.reporter.report import gather_facts, write_report
 
 TODAY = date(2026, 12, 28)
@@ -465,3 +465,13 @@ def test_a_yes_about_the_pieces_agrees_to_no_day(db, new_talk, say_offer):
     # Now only the day was asked, so a yes answers it.
     say_offer(talk, 500, original_words="Yes, that is possible.", earlier_words=[*heard, words])
     assert db.execute(day).fetchone()[0]
+
+
+def test_yesterdays_rate_changes_no_day(db, new_talk, say_offer):
+    """From a practice run: "कल का rate over हो गया" moved the delivery to tomorrow."""
+    talk = new_talk("City")
+    say_offer(talk, 510, original_words="510, 30 December tak", delivery_date="2026-12-30")
+    say_offer(talk, 510, original_words="कल का rate over हो गया। 510 ही लगेगा।", delivery_date="")
+    day = db.execute("SELECT delivery_date FROM offers WHERE valid = 1").fetchone()[0]
+    assert day == "2026-12-30"
+    assert day_relative("कल भेज दूँगा", date(2026, 12, 25)) == date(2026, 12, 26)

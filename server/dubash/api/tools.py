@@ -398,6 +398,16 @@ NO_OTHER_PRICE = {
     "Hindi": "जी, अभी मेरे पास और कोई दाम नहीं है।",
     "English": "I do not have another price yet.",
 }
+WHICH_SHOP = re.compile(
+    r"\b(?:which|what) (?:shop|store|supplier|dealer)\b|\bwho (?:gave|is giving|offered|told)\b"
+    r"|\bkaun ?s[aei] (?:dukaa?n|shop)|\bkis (?:dukaa?n|shop|ne)\b|कौन ?स[ाीे] (?:दुकान|शॉप|shop)"
+    r"|किस (?:दुकान|shop|ने)|(?:दुकान|shop) का नाम",
+    re.IGNORECASE,
+)
+NO_NAMES = {
+    "Hindi": "जी, दुकान का नाम तो मैं नहीं बता सकती।",
+    "English": "I cannot tell you the name of the shop.",
+}
 STILL_ASKING = {
     "Hindi": "जी, मैं और दुकानों से भी दाम पूछ रही हूँ।",
     "English": "I am asking other shops for their prices too.",
@@ -420,6 +430,9 @@ def ready_words(
         return None
     goodbye = answer.move in (Move.HOLD, Move.DECLINE)
     first = safe_reaction(reaction, language)
+    if others and not goodbye and WHICH_SHOP.search(words):
+        # The model once said "I have no other price", just after it had told one.
+        return f"{NO_NAMES[language]} {line.removeprefix('जी, ')}"
     if others and wants_rival(words) and answer.move is not Move.MENTION_RIVAL and not goodbye:
         # "If you have a better price, tell me." There is none, or it was told already.
         return f"{STILL_ASKING[language]} {line.removeprefix('जी, ')}"

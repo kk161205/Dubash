@@ -28,8 +28,10 @@ from .guards import (
     ORDERS,
     PROMISES_ITSELF,
     WANTS_PERSON,
+    asks_for_less,
     calls_it_fine,
     says_confirmed,
+    says_it_is_an_ai,
 )
 from .store import Turn, language_in_talk, language_of, outcome_of, save_conversation
 
@@ -90,6 +92,22 @@ REACTION = (
     " after comparing the offers, and you know nothing else about them. Otherwise react to what"
     " they just said, the way a regular buyer does, and never with the same words twice. No number,"
     " no question, no thanks, no opinion on the price and no promise."
+)
+
+
+NOT_FOR_LESS = (
+    "(Nobody heard that. You were not told to ask for less now, and you may offer nothing in"
+    " return. Say it again in the same language, and ask only what the last reply of record_offer"
+    " tells you.)"
+)
+
+
+A_PRICE = re.compile(r"₹\s?(\d+)|(\d+)\s?(?:रुपये|रुपए|रुपय|rupees?|rs\b)", re.IGNORECASE)
+# Said by the model just after it had told a rival's price.
+DENIES_THE_OFFER = re.compile(
+    r"और कोई (?:दाम|भाव|ऑफ़र|ऑफर|दुकान)\S* (?:का नाम )?नहीं"
+    r"|\bno other (?:price|offer)|not have another price",
+    re.IGNORECASE,
 )
 
 
@@ -241,6 +259,7 @@ class TextSession:
             return goodbye
         spoken: list[str] = []
         corrected, wrong_at, asked_desk = 0, 0, False
+        move = None
         for tries in range(MAX_TOOL_ROUNDS):
             if self._stop.is_set():
                 break  # The user stopped the job, so nothing more is paid for.
@@ -260,7 +279,9 @@ class TextSession:
                 fine = not self._confirming and calls_it_fine(message.content)
                 early = self._confirming and says_confirmed(message.content) and not self._matched()
                 comes = PROMISES_ITSELF.search(message.content)
-                if wrong or human or orders or fine or early or comes:
+                # The desk has just said what to ask, and it was not this.
+                pushes = move and self._bargains_alone(message.content, move)
+                if wrong or human or orders or fine or early or comes or pushes:
                     # The model misheard a price, such as 270 for 260. It must not be said.
                     wrong_at = wrong_at or len(self._messages)
                     corrected += 1
@@ -278,6 +299,8 @@ class TextSession:
                             if early
                             else CANNOT_COME
                             if comes
+                            else NOT_FOR_LESS
+                            if pushes
                             else AGREES_NOTHING,
                         }
                     )
@@ -285,13 +308,21 @@ class TextSession:
             if (
                 message.content
                 and not (message.tool_calls or asked_desk or self._confirming)
-                and self._asks_a_third_time(message.content)
+                and (
+                    self._asks_a_third_time(message.content)
+                    or (move is None and self._bargains_alone(message.content))
+                )
             ):
-                # The model was stuck on one question, so the desk says how to go on.
+                # The model was stuck on one question, or bargained without the desk. The desk
+                # knows how often it asked, and says how to go on.
                 asked_desk, message = True, _saves(confirmed=False)
             # Voice Agents drops a draft when a tool is called, except for the goodbye.
             ending = any(c.function.name == "finish_conversation" for c in message.tool_calls or ())
             if message.content and not message.tool_calls:
+                heard = self.turns[-1].text if self.turns else ""
+                name = None if self._buyer == NOBODY else self._buyer
+                plain = says_it_is_an_ai(message.content, heard, name)
+                message = SimpleNamespace(content=plain, tool_calls=None)
                 spoken.append(message.content.strip())
             if not message.tool_calls:
                 if corrected:
@@ -316,7 +347,7 @@ class TextSession:
                     ],
                 }
             )
-            ready = move = None
+            ready = None
             for call in message.tool_calls:
                 result = self._use_tool(call.function.name, call.function.arguments)
                 ready, move = result.pop("ready", None), result.get("move")
@@ -407,6 +438,32 @@ class TextSession:
 
     def _spoken(self) -> list[tuple[str, str]]:
         return [(turn.speaker, turn.text) for turn in self.turns]
+
+    def _bargains_alone(self, words: str, move: str | None = None) -> bool:
+        """Whether the model asks for less, or names an old, higher price, and the desk did not."""
+        if self._confirming or move in (Move.ASK_LOWER, Move.MENTION_RIVAL):
+            return False
+        db = connect(self._settings.database_path)
+        try:
+            row = db.execute(
+                "SELECT price_paise FROM offers WHERE conversation_id = ? AND valid = 1"
+                " AND price_paise IS NOT NULL",
+                (self._id,),
+            ).fetchone()
+        finally:
+            db.close()
+        if row is None:
+            return False
+        if asks_for_less(words) or DENIES_THE_OFFER.search(words):
+            return True
+        # "Is ₹180 your price?", after they had come down to 165. "Could you do 2900?"
+        now = row["price_paise"] / 100
+        prices = {float(a or b) for a, b in A_PRICE.findall(with_digits(words).replace(",", ""))}
+        last = self.turns[-1].text if self.turns else ""
+        return any(
+            now / 2 < one < now * 2 and one != now and f"{one:g}" not in big_numbers(last)
+            for one in prices
+        )
 
     def _asks_a_third_time(self, words: str) -> bool:
         """The model once asked for the warranty five times, until the shop hung up."""

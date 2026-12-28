@@ -173,9 +173,17 @@ IN_DAYS = re.compile(
 )
 
 
+# "कल" is also yesterday. "Yesterday's rate is over" names no day.
+OF_THE_RATE = re.compile(
+    r"(?:\b(?:kal|aaj|parson)|(?<![\u0900-\u0963])(?:कल|आज|परसों))\s+(?:ka|ke|ki|wala|का|के|की|वाला)\s+"
+    r"(?:(?:to|तो|हमारा|मेरा)\s+)?(?:rate|price|bhaa?[vw]|daam|offer|रेट|भाव|दाम|ऑफ़र|ऑफर|प्राइस)",
+    re.IGNORECASE,
+)
+
+
 def day_relative(words: str, today: date) -> date | None:
     """ "Tomorrow", if no other day is named."""
-    words = unicodedata.normalize("NFC", words)
+    words = OF_THE_RATE.sub(" ", unicodedata.normalize("NFC", words))
     if found := IN_DAYS.search(words):
         said = (found[1] or found[2]).lower()
         return today + timedelta(days=int(said) if said.isdigit() else FEW[said])
