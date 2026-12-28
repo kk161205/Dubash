@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from test_tasks import READ, TODAY, web
 
 from dubash.assistant import Assistant
-from dubash.clock import now, to_text
+from dubash.clock import india_today, now, to_text
 from dubash.consent import leaves_it, says_yes
 from dubash.finder.saved import SavedShops
 from dubash.finder.suppliers import Found
@@ -435,6 +435,7 @@ def website(dubash, monkeypatch):
         return dubash.found
 
     dubash.found = [WANI]
+    monkeypatch.setattr("dubash.finder.saved.india_today", lambda: TODAY)
     monkeypatch.setattr("dubash.assistant.find_suppliers", find)
     return dubash
 
@@ -519,6 +520,17 @@ def test_saved_shops_need_no_search(website, web, tmp_path):
     website.hear("chairs")
     wait(website, web)
     assert not website.searches and website._shops == 1
+    assert website._found_then[0] == ""
+
+
+def test_an_earlier_search_is_told_with_its_day(website, web, tmp_path):
+    website.search = SimpleNamespace(saved=SavedShops(tmp_path / "shops.json"))
+    earlier = TODAY - timedelta(days=1)
+    website.search.saved.keep("plastic chairs", "Jaipur", False, [WANI], earlier)
+    website.hear("chairs")
+    wait(website, web)
+    website.hear("find me real shops for this")
+    assert f"in a search on {earlier.day} " in website.line.text
 
 
 @pytest.mark.parametrize(

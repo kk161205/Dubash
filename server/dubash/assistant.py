@@ -559,6 +559,8 @@ class Assistant:
     _searching: threading.Thread | None = None
     _shops: int | None = None
     _search_failed: bool = False
+    # The day of an earlier search, if these shops come from one.
+    _found_on: date | None = None
     # For which job the search runs, and if its end must still be told.
     _searched: str | None = None
     _tell_shops: bool = False
@@ -1760,6 +1762,7 @@ class Assistant:
         if not (self.search and self.task and card and card.place) or self._still_searching:
             return False
         self._shops, self._search_failed, self._searched = None, False, self.task
+        self._found_on = None
         self._searching = threading.Thread(
             target=self._find, args=(self.task, card), name="search", daemon=True
         )
@@ -1825,6 +1828,13 @@ class Assistant:
             f"मैं अब {place} के पास असली दुकानें ढूँढ रही हूँ।{open_offer[1]}",
         )
 
+    @property
+    def _found_then(self) -> tuple[str, str]:
+        if not self._found_on:
+            return "", ""
+        day = f"{self._found_on.day} {self._found_on:%B}"
+        return f" in a search on {day}", f" {in_hindi(day)} की खोज में"
+
     def _shops_told(self) -> tuple[str, str]:
         """How the search ended. A search that failed has not found that there are none."""
         if self._search_failed or self._shops is None:
@@ -1843,10 +1853,12 @@ class Assistant:
         else:
             one = self._shops == 1
             told = (
-                f"I found {self._shops} real {'shop' if one else 'shops'} for this, and a message"
+                f"I found {self._shops} real {'shop' if one else 'shops'} for this"
+                f"{self._found_then[0]}, and a message"
                 " for them is ready. You can check it and send it yourself. I have no prices from"
                 " them yet.",
-                f"मुझे इसके लिए {self._shops} असली {'दुकान मिली है' if one else 'दुकानें मिली हैं'}, और उनके"
+                f"मुझे इसके लिए{self._found_then[1]} {self._shops} असली"
+                f" {'दुकान मिली है' if one else 'दुकानें मिली हैं'}, और उनके"
                 " लिए संदेश तैयार है। आप उसे देखकर ख़ुद भेज सकते हैं। उनसे अभी कोई दाम नहीं मिला है।",
             )
         if self.state != "deciding":
@@ -1875,7 +1887,10 @@ class Assistant:
         shops: list[Shop] | None = None
         try:
             found = self._saved_shops(card)
-            if found is None:
+            if found is not None:
+                day = self.search.saved.day(card.item, card.place, card.job == "repair")
+                self._found_on = day if day != india_today() else None
+            else:
                 self.count("find")
                 found = find_suppliers(
                     self.search, self.llm, card.item, card.place, repair=card.job == "repair"
@@ -2028,9 +2043,11 @@ class Assistant:
             return "", ""
         one = self._shops == 1
         return (
-            f" To really buy it, I found {self._shops} real {'shop' if one else 'shops'}, and a"
+            f" To really buy it, I found {self._shops} real {'shop' if one else 'shops'}"
+            f"{self._found_then[0]}, and a"
             " message for them is ready. You can check it and send it yourself.",
-            f" असल में लेने के लिए मुझे {self._shops} असली {'दुकान मिली है' if one else 'दुकानें मिली हैं'},"
+            f" असल में लेने के लिए मुझे{self._found_then[1]} {self._shops} असली"
+            f" {'दुकान मिली है' if one else 'दुकानें मिली हैं'},"
             " और उनके लिए संदेश तैयार है। आप उसे देखकर ख़ुद भेज सकते हैं।",
         )
 

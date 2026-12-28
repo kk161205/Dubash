@@ -42,10 +42,18 @@ class SavedShops:
             return None
         return [Found(**one) for one in kept["shops"]]
 
-    def keep(self, item: str, place: str, repair: bool, shops: list[Found]) -> None:
+    def day(self, item: str, place: str, repair: bool) -> date | None:
+        """When these shops were found, so that an earlier search is never told as a new one."""
+        with self._lock:
+            kept = self._read().get(self._key(item, place, repair))
+        return date.fromisoformat(kept["day"]) if kept else None
+
+    def keep(
+        self, item: str, place: str, repair: bool, shops: list[Found], day: date | None = None
+    ) -> None:
         if not shops:
             return
-        new = {"day": india_today().isoformat(), "shops": [asdict(one) for one in shops]}
+        new = {"day": (day or india_today()).isoformat(), "shops": [asdict(one) for one in shops]}
         with self._lock:
             kept = self._read()
             kept.pop(key := self._key(item, place, repair), None)
