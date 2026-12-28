@@ -40,7 +40,7 @@ from .finder.web import SearchFailed
 from .languages import LANGUAGES, language_of_request
 from .money import format_rupees, rupees_to_paise, with_commas
 from .numbers import with_digits
-from .planner.plan import PlanFailed, TaskCard, make_plan, mentions_price
+from .planner.plan import PlanFailed, TaskCard, make_plan, mentions_price, price_of_a_dozen
 from .reporter.report import closest_offer, in_hindi
 from .requests import (
     NO_LIMIT_PAISE,
@@ -209,7 +209,22 @@ def asks_shops_about(words: str) -> str | None:
     """The one term that Dubash should ask the shops about, or None."""
     if not ASK_THEM.search(words) or prices_given(words):
         return None
+    return _topic(words)
+
+
+def _topic(words: str) -> str | None:
     return next((one for one in TERM_NAMES if re.search(TOPICS[one], words, re.I)), None)
+
+
+# "Aur warranty?" while an offer is open. "With a warranty" would be a wish.
+SHORT_QUESTION = re.compile(
+    r"^\W*(?:aur|or|and|what about|how about|और)\b.*|.*\?\s*$", re.IGNORECASE | re.DOTALL
+)
+
+
+def asks_about_term(words: str) -> str | None:
+    few = len(words.split()) <= 6 and not numbers_said(words)
+    return _topic(words) if few and SHORT_QUESTION.match(words) else None
 
 
 def term_said(terms: dict[str, Any], topic: str) -> tuple[str, str] | None:
@@ -731,7 +746,7 @@ class Assistant:
                 "क्या आप उसी ऑफ़र की बात कर रहे हैं जो मैंने बताया? क्या मैं उसे पक्का करूँ?",
             )
             return
-        if not answer and (topic := asks_shops_about(words)):
+        if not answer and (topic := asks_shops_about(words) or asks_about_term(words)):
             self._tell_term(topic)
             return
         if not answer and self._wishes_for_less(words):
@@ -987,6 +1002,8 @@ class Assistant:
         if named := self._named_limit(words):
             prices = {rupees_to_paise(named[1])}
         one = card.job == "repair" or card.quantity == 1 or named or FOR_EACH.search(words)
+        if dozen := price_of_a_dozen(words):
+            one, prices = True, {round(dozen * 100 / 12)}
         if one and len(prices) == 1 and (price := prices.pop()):
             card.max_price_rupees = format_rupees(price)
 
@@ -1019,6 +1036,8 @@ class Assistant:
         }
         if named := self._named_limit(words):
             prices = {rupees_to_paise(named[1])}
+        if dozen := price_of_a_dozen(words):
+            prices = {round(dozen * 100 / 12)}
         if len(prices) == 1:
             card.max_price_rupees = format_rupees(prices.pop())
         elif NO_IDEA.search(words):

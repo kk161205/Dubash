@@ -9,7 +9,8 @@ import pytest
 from test_assistant import dubash, wait
 from test_tasks import READ, web
 
-from dubash.api.tools import NO_OTHER_PRICE, ready_words
+from dubash.api.tools import ASKS_ELSEWHERE, NO_OTHER_PRICE, ready_words
+from dubash.assistant import asks_about_term
 from dubash.chat import promises_work
 from dubash.conversations.store import clearly_english, language_in_talk
 from dubash.desk.offers import DeskReply, agrees
@@ -73,21 +74,41 @@ def test_nobody_was_called_yet(dubash, web):
     assert "how many" in dubash.line.text
 
 
+@pytest.mark.parametrize("read", [5, 6, 60, 120, None])
 @pytest.mark.parametrize(
-    ("words", "quantity", "price"),
+    ("words", "limit", "quantity", "price"),
     [
-        ("5 dozen kele chahiye, 60 rupaye dozen tak", 5, "5"),
-        ("5 dozen kele chahiye, 60 rupaye dozen tak", 60, "5"),
-        ("12 dozen eggs, 90 a dozen", 12, "7.50"),
+        ("5 dozen kele chahiye, 60 rupaye dozen tak", 60, 60, "5"),
+        ("Need 5 dozen bananas, max 60 per dozen", 60, 60, "5"),
+        ("3 darjan ande, 90 rupaye darjan", 90, 36, "7.50"),
+        ("तीन दर्जन अंडे, 90 रुपये दर्जन", 90, 36, "7.50"),
+        ("paanch darjan ande, nabbe rupaye darjan", 90, 60, "7.50"),
+        ("12 dozen eggs, 90 a dozen", 90, 144, "7.50"),
+        ("half dozen eggs, at most 8 each", 8, 6, "8"),
+        ("5 dozen eggs, a dozen for 90", 450, 60, "7.50"),
     ],
 )
-def test_prices_by_the_dozen(web, words, quantity, price):
-    limit = 60 if "60" in words else 90
-    read = {**READ, "item": "food", "quantity": quantity, "max_price_rupees": limit}
-    web.llm.answer = lambda *_, **__: json.dumps(read)
+def test_prices_by_the_dozen(web, words, limit, quantity, price, read):
+    said = {**READ, "item": "food", "quantity": read, "max_price_rupees": limit}
+    web.llm.answer = lambda *_, **__: json.dumps(said)
     card = make_plan(web.llm, words, TODAY)
-    assert card.quantity == 12 * int(words.split()[0])
-    assert card.max_price_rupees == price
+    assert (card.quantity, card.max_price_rupees) == (quantity, price)
+
+
+def test_a_later_number_wins_over_the_dozens(web):
+    said = {**READ, "item": "eggs", "quantity": 40, "max_price_rupees": 8}
+    web.llm.answer = lambda *_, **__: json.dumps(said)
+    card = make_plan(web.llm, "5 dozen eggs, 90 a dozen\nmake it 40 pieces, 8 each", TODAY)
+    assert (card.quantity, card.max_price_rupees) == (40, "8")
+
+
+def test_a_short_question_about_a_term_is_answered_in_code(dubash, web):
+    dubash.remember(language="Hindi")
+    dubash.hear("कुर्सियाँ चाहिए")
+    wait(dubash, web)
+    dubash.hear("aur warranty?")
+    assert "वारंटी" in dubash.line.text and dubash.state == "deciding"
+    assert asks_about_term("with a warranty please") is None
 
 
 @pytest.mark.parametrize(
@@ -122,6 +143,8 @@ def test_a_tap_stays_a_tap_in_the_users_words(web):
 
 def test_no_other_shop_is_made_up():
     answer = DeskReply(Move.ASK_LOWER, "", None, "जी, 90 रुपये हो पाएगा?", "Could you do 90?")
+    words = "कहीं और कितने में मिल रहा है?"
+    assert ASKS_ELSEWHERE.search(words)
     words = "kitna mil raha hai aur kahin?"
     said = ready_words(answer, words, "Dana", True, "मैं और जगह भी देख रही हूँ।", "Hindi", False)
     assert said.startswith(NO_OTHER_PRICE["Hindi"]) and "90" in said

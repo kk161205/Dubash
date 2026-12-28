@@ -109,7 +109,7 @@ def test_a_yes_to_another_question_never_confirms_the_deal(dubash, web, db):
     wait(dubash, web)
     assert dubash.state == "deciding"
     reply_with(web, says("Nobody told me about a warranty. Shall I ask them about it?"))
-    dubash.hear("What about the warranty?")
+    dubash.hear("I wonder how long they last, and what the warranty is like?")
     dubash.plans = [{**WHOLE, "warranty_months": 12}]
     dubash.hear("yes")
     assert dubash.state == "working"

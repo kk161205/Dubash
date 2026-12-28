@@ -341,7 +341,7 @@ NOTHING_ORDERED = {
 # "Kitna mil raha hai aur kahin?"
 ASKS_ELSEWHERE = re.compile(
     r"\b(?:elsewhere|other (?:shops?|places?|offers?|suppliers?|prices?)|anyone else|somewhere else"
-    r"|(?:aur|or) kahin|kahin aur|aur jagah|doosr[aei] (?:dukaan|jagah))\b[^.!]*\?"
+    r"|(?:aur|or) ka(?:hin|un)|kahin (?:aur|or)|aur jagah|doosr[aei] (?:dukaan|jagah))\b[^.!]*\?"
     r"|(?:और कहीं|कहीं और|और जगह|दूसरी (?:जगह|दुकान))[^।!]*\?",
     re.IGNORECASE,
 )

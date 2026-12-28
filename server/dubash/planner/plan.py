@@ -250,31 +250,66 @@ def _other_brand(brand: str | None, item: str | None) -> str | None:
     return None if named else brand or None
 
 
+DOZEN = r"(?:dozens?|darjan|दर्जन)"
+A_FEW = {
+    "half": 0.5, "aadha": 0.5, "आधा": 0.5, "dedh": 1.5, "डेढ़": 1.5, "dhai": 2.5, "ढाई": 2.5,
+    "a": 1, "one": 1, "ek": 1, "एक": 1, "two": 2, "do": 2, "दो": 2, "three": 3, "teen": 3, "तीन": 3,
+    "four": 4, "char": 4, "chaar": 4, "चार": 4, "five": 5, "paanch": 5, "panch": 5, "पाँच": 5,
+    "पांच": 5, "six": 6, "chhe": 6, "che": 6, "छह": 6, "छः": 6, "seven": 7, "saat": 7, "सात": 7,
+    "eight": 8, "aath": 8, "आठ": 8, "nine": 9, "nau": 9, "नौ": 9, "ten": 10, "das": 10, "दस": 10,
+    "twelve": 12, "barah": 12, "बारह": 12, "twenty": 20, "bees": 20, "बीस": 20,
+}  # fmt: skip
+SO_MANY_DOZEN = re.compile(
+    rf"(?<![\w\u0900-\u0963.,])(\d+(?:\.\d+)?|{'|'.join(A_FEW)})\s+(?:a )?{DOZEN}"
+    rf"|(?<![\d.,])(\d+){DOZEN}",
+    re.IGNORECASE,
+)
+RUPEES_WORD = r"(?:rupees?|rupay[ae]|rupiye|rs\.?|रुपये|रुपए|रूपये)"
+A_PRICE = r"(\d[\d,]*(?:\.\d+)?)"
+# "90 a dozen", "90 rupaye darjan", "90/dozen" and "a dozen for 90".
 PER_DOZEN = re.compile(
-    r"(?:\b(?:a|per|each|one|every|ek|prati|har)|/|एक|प्रति|हर)\s*(?:dozen|darjan|दर्जन)"
-    r"|(?:\d|rupees?|rupay[ae]|rs|रुपये|रुपए)\s*(?:dozen|darjan|दर्जन)\s*(?:se|max|tak|से|तक)"
-    r"|(?:dozen|darjan|दर्जन) (?:ka|ke|का|के)(?![\w\u0900-\u0963])",
+    rf"(?:₹|rs\.?)\s*{A_PRICE}\s*(?:(?:a|per|each|ek|prati|har|प्रति|हर|एक|for a)\s+|/\s*)?{DOZEN}"
+    rf"|{A_PRICE}\s*(?:{RUPEES_WORD}\s*(?:(?:a|per|each|ek|prati|har|प्रति|हर|एक|for a)\s+|/\s*)?"
+    rf"|(?:a|per|each|ek|prati|har|प्रति|हर|एक|for a)\s+|/\s*){DOZEN}"
+    rf"|{A_PRICE}\s*{DOZEN}\s*(?:se|max|tak|से|तक)"
+    rf"|(?<![\w\u0900-\u0963])(?:(?:a|per|each|every|ek|prati|har|प्रति|हर|एक)\s+)?{DOZEN}\s*"
+    rf"(?:ka|ke|का|के|for|at|is)\s*(?:₹|rs\.?)?\s*{A_PRICE}",
     re.IGNORECASE,
 )
 
 
+def price_of_a_dozen(words: str) -> float | None:
+    found = PER_DOZEN.findall(with_digits(words))
+    # The latest one counts, because people change their mind.
+    return float(next(filter(None, found[-1])).replace(",", "")) if found else None
+
+
 def _dozens(words: str, quantity: int | None) -> int | None:
-    """ "5 dozen kele" are 60 bananas, also if the model reads five."""
-    count = re.findall(r"(\d+)\s*(?:dozen|darjan|दर्जन)", with_digits(words), re.IGNORECASE)
-    return quantity * 12 if quantity and count and str(quantity) == count[0] else quantity
+    """ "5 dozen kele" are 60 bananas. The model read 5, 6 and 120."""
+    text = PER_DOZEN.sub(" ", with_digits(words))
+    counts = {
+        float(one) if one[0].isdigit() else A_FEW[one.lower()]
+        for one in (first or second for first, second in SO_MANY_DOZEN.findall(text))
+    }
+    if len(counts) != 1:
+        return quantity
+    count = counts.pop()
+    if quantity and quantity != count and quantity in numbers_said(SO_MANY_DOZEN.sub(" ", text)):
+        return quantity  # "Make it 40 pieces" came later.
+    return round(count * 12)
 
 
 def _dozen_to_one(words: str, paise: int | None, quantity: int | None) -> int | None:
-    """From a live try: "12 dozen eggs, 90 a dozen" became 144 eggs for ₹90 each."""
-    text = with_digits(words)
-    dozens = {int(one) for one in re.findall(r"(\d+)\s*(?:dozen|darjan|दर्जन)", text, re.IGNORECASE)}
-    if (
-        paise
-        and quantity
-        and PER_DOZEN.search(text)
-        and quantity in {12, *(12 * n for n in dozens)}
-    ):
-        return round(paise / 12)
+    """From live tries: "90 a dozen" became ₹90 each."""
+    dozen = price_of_a_dozen(words)
+    if not dozen:
+        return paise
+    others = numbers_said(PER_DOZEN.sub(" ", with_digits(words)))
+    if paise and paise / 100 != dozen and paise / 100 in others:
+        return paise  # They named another price too, such as "8 each".
+    wholes = {dozen, dozen / 12, dozen * 12, dozen * (quantity or 1), dozen * (quantity or 12) / 12}
+    if paise is None or any(abs(paise / 100 - one) < 1 for one in wholes):
+        return round(dozen * 100 / 12)
     return paise
 
 
