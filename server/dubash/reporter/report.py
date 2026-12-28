@@ -12,7 +12,7 @@ from ..clock import spoken_time
 from ..desk.follow_ups import next_call
 from ..desk.jobs import job_for
 from ..desk.offers import best_offers, confirmed_offers, talks_that_count
-from ..desk.terms import DRAWBACKS, HAS_DRAWBACK, PROBLEMS, Terms, cost_in_words
+from ..desk.terms import DRAWBACKS, HAS_DRAWBACK, PROBLEMS, Terms, cost_in_words, load_needs
 from ..desk.units import all_of, per_one
 from ..money import with_commas
 
@@ -260,6 +260,29 @@ def _drawbacks(facts: dict[str, Any], hindi: bool) -> str:
     return f"{said} {other['name']} comes to {price}{gap}, and {also}.{_but(other, hindi)}"
 
 
+def _warranty(facts: dict[str, Any], rest: str, hindi: bool) -> str:
+    """The user spoke of a warranty, so the best offer's own is told, even if nobody gave one."""
+    best = facts["best offer"]
+    if not best or not facts.get("wants warranty"):
+        return ""
+    for sentence in re.split(r"(?<=[.।]) ", rest):
+        if re.search(
+            "warranty|did not mention one|gives (?:none|only)|वारंटी|महीने की", sentence
+        ) and (best["name"] in sentence or sentence.startswith("ध्यान दीजिए")):
+            return ""  # The comparison with another shop says it already.
+    months = best["terms"].warranty_months
+    if months is None:
+        return (
+            "वारंटी के बारे में उन्होंने कुछ नहीं बताया।"
+            if hindi
+            else "They did not say anything about a warranty."
+        )
+    if not months:
+        return "इसमें वारंटी नहीं है।" if hindi else "It comes without a warranty."
+    english, in_hindi_words = months_in_words(months)
+    return f"इसमें {in_hindi_words} है।" if hindi else f"It comes with {english}."
+
+
 def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
     task = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
     names = {
@@ -324,12 +347,14 @@ def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
             fact[CALL_AGAIN] = spoken_time(due)
         suppliers.append(fact)
     need = job.need(task["quantity"], task["item"])
+    needs = load_needs(db, task_id)
     facts: dict[str, Any] = {
         "job": task["job"],
         "item": task["item"],
         "wanted": f"{need} by {spoken_day(task['needed_by'])}",
         "suppliers": suppliers,
         "best offer": None,
+        "wants warranty": needs.asks_warranty or bool(needs.warranty_months),
     }
     if good:
         best = good[0]
@@ -562,5 +587,6 @@ def write_report(facts: dict[str, Any], language: str) -> str:
             if hindi
             else f"Nothing is agreed yet. Shall I go ahead with {name}?"
         )
-    parts = (first, _drawbacks(facts, hindi), _trade_off(facts, hindi), _others(facts, language))
-    return " ".join(filter(None, (*parts, choice, last)))
+    parts = [_drawbacks(facts, hindi), _trade_off(facts, hindi), _others(facts, language)]
+    warranty = _warranty(facts, " ".join(filter(None, parts)), hindi)
+    return " ".join(filter(None, (first, warranty, *parts, choice, last)))

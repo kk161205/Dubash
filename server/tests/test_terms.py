@@ -613,3 +613,36 @@ def test_every_repairer_is_asked_what_a_comparison_needs():
     asks = questions(Terms(), Needs(), goods=False)
     assert list(asks) == ["gst", "warranty"]
     assert not questions(Terms(gst="none", warranty_months=3), Needs(), goods=False)
+
+
+@pytest.mark.parametrize(
+    ("months", "english", "hindi"),
+    [
+        (12, "It comes with 12 months of warranty.", "इसमें 12 महीने की वारंटी है।"),
+        (0, "It comes without a warranty.", "इसमें वारंटी नहीं है।"),
+        (None, "They did not say anything about a warranty.", "उन्होंने कुछ नहीं बताया।"),
+    ],
+)
+def test_the_best_offer_tells_its_warranty_when_the_user_spoke_of_one(
+    db, task, new_talk, confirmed_offer, months, english, hindi
+):
+    all_in = {"gst": "included", "delivery": "included"}
+    make_offer(db, new_talk, confirmed_offer, "City", 640, warranty_months=months, **all_in)
+    assert english not in write_report(gather_facts(db, task), "English")
+    db.execute("UPDATE tasks SET needs = '{\"asks_warranty\": true}'")
+    facts = gather_facts(db, task)
+    told = write_report(facts, "English")
+    assert english in told or (months == 0 and "But City gives no warranty." in told)
+    told = write_report(facts, "Hindi")
+    assert hindi in told or (months == 0 and "ध्यान दीजिए" in told)
+
+
+def test_a_warranty_is_not_told_twice(db, task, new_talk, confirmed_offer):
+    all_in = {"gst": "included", "delivery": "included"}
+    make_offer(db, new_talk, confirmed_offer, "City", 640, **all_in)
+    make_offer(db, new_talk, confirmed_offer, "Sharma", 660, warranty_months=6, **all_in)
+    db.execute("UPDATE tasks SET needs = '{\"asks_warranty\": true}'")
+    facts = gather_facts(db, task)
+    assert "City did not mention one" in write_report(facts, "English")
+    assert "They did not say" not in write_report(facts, "English")
+    assert write_report(facts, "Hindi").count("कुछ नहीं बताया") == 1

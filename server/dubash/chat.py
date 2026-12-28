@@ -274,11 +274,13 @@ PROMISES_CONTACT = re.compile(
 # "I have removed Sharma Store from the list". No such list can be changed by talking.
 CLAIMS_REMOVED = re.compile(
     r"\bI(?:'ve| have|'ll| will|'m| am)? (?:\w+ )?(?:remov|drop|exclud|delet|cross|strik"
-    r"|struck|(?:tak(?:en?|ing)|took) \S.* off)\w*"
+    r"|struck|skip|ignor|(?:tak(?:en?|ing)|took) \S.* off"
+    r"|(?:leav(?:e|ing)|left|keep(?:ing)?|kept|put(?:ting)?) \S.* (?:out|aside))\w*"
     r"|\b(?:is|are|has been|have been) (?:removed|dropped|excluded)\b"
     r"|\b(?:is|are) (?:now )?(?:off|out of|not on) (?:the|your|my) list\b"
     r"|\bI (?:won't|will not|won’t) (?:consider|include|count|show|call)\b"
-    r"|हटा (?:दि|दी|दूँ|दूं|रही|देती)|निकाल (?:दि|दी|दूँ|दूं|रही)",
+    r"|हटा (?:दि|दी|दूँ|दूं|रही|देती)|निकाल (?:दि|दी|दूँ|दूं|रही)"
+    r"|छोड़ (?:दि|दी|दूँ|दूं|रही|देती)",
     re.IGNORECASE,
 )
 

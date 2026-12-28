@@ -1,6 +1,7 @@
 """U5 and U6: an approval works once, for exact terms."""
 
 import sqlite3
+from datetime import date
 
 import pytest
 from conftest import NEEDED_BY
@@ -13,6 +14,9 @@ from dubash.desk.approvals import (
     cancel_approvals,
     start_confirming,
 )
+from dubash.desk.confirming import Approved, read_out, says_whole_order
+from dubash.desk.jobs import job_for
+from dubash.desk.terms import Terms
 
 
 @pytest.fixture
@@ -217,3 +221,23 @@ def test_a_yes_with_anything_else_in_it_is_no_yes(api, db, task, held, answer, a
 )
 def test_words_that_call_it_confirmed(words, claims):
     assert says_confirmed(words) is claims
+
+
+@pytest.mark.parametrize(
+    ("job", "item", "said"),
+    [
+        ("buy", "mixer grinder", "mixer grinder के 5 पीस"),
+        ("buy", "kg of basmati rice", "5 किलो basmati rice"),
+        ("repair", "repair of a geyser", "geyser की मरम्मत"),
+        ("repair", "the repair of a ceiling fan", "ceiling fan की मरम्मत"),
+        ("repair", "AC servicing", "AC की सर्विस"),
+        ("repair", "plumbing", "plumbing"),
+    ],
+)
+def test_the_hindi_read_out_names_the_order_in_hindi(job, item, said):
+    day = date(2027, 1, 3)
+    order = Approved(84000, 5, day, item, "Asha", Terms(), job_for(job, item))
+    sentence = read_out(order)["Hindi"]
+    assert f"Asha जी ने {said} के लिए" in sentence
+    if job == "buy":
+        assert says_whole_order(sentence, order)

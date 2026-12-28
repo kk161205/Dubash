@@ -19,6 +19,7 @@ from .jobs import Job, count_of, job_of
 from .offers import _said_yes, order_in_words, prices_given
 from .prices import numbers_said
 from .terms import TOPICS, Terms, load_terms, only_what_was_said
+from .units import thing_of, unit_of
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,33 @@ def load_approved(db: sqlite3.Connection, conversation: sqlite3.Row) -> Approved
     )
 
 
+# "repair of a geyser" becomes "geyser की मरम्मत".
+WORK = {
+    "repair": "की मरम्मत",
+    "repairing": "की मरम्मत",
+    "service": "की सर्विस",
+    "servicing": "की सर्विस",
+    "installation": "की फ़िटिंग",
+    "cleaning": "की सफ़ाई",
+}
+WORK_OF = re.compile(rf"(?:the )?({'|'.join(WORK)}) of (?:an? |the |my |one )?(.+)", re.IGNORECASE)
+WORK_LAST = re.compile(rf"(?:the |an? )?(.+) ({'|'.join(WORK)})", re.IGNORECASE)
+
+
+def wanted_in_hindi(order: Approved) -> str:
+    """The order's thing in a Hindi sentence. Its name stays as the user's side wrote it."""
+    if order.job.buys:
+        thing = thing_of(order.item)
+        if unit := unit_of(order.item):
+            return f"{order.quantity} {unit.hindi} {thing}"
+        return f"{thing} के {order.quantity} पीस"
+    if found := WORK_OF.fullmatch(order.item):
+        return f"{found[2]} {WORK[found[1].lower()]}"
+    if found := WORK_LAST.fullmatch(order.item):
+        return f"{found[1]} {WORK[found[2].lower()]}"
+    return order.item
+
+
 def read_out(order: Approved) -> dict[str, str]:
     """The whole order as one sentence that ends with a question."""
     known = order.user_name != NOBODY
@@ -73,7 +101,8 @@ def read_out(order: Approved) -> dict[str, str]:
     return {
         "English": f"{order.user_name if known else 'My customer'} has approved your offer for"
         f" {wanted}. {english}",
-        "Hindi": f"{buyer} ने {wanted} के लिए आपका ऑफ़र मंज़ूर किया है। {hindi.removeprefix('जी, ')}",
+        "Hindi": f"{buyer} ने {wanted_in_hindi(order)} के लिए आपका ऑफ़र मंज़ूर किया है।"
+        f" {hindi.removeprefix('जी, ')}",
     }
 
 

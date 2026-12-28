@@ -174,6 +174,8 @@ def test_so_many_days(words, day):
     [
         ("I have removed Sharma Store from the list.", True),
         ("Okay, I'll take Sharma Store off the list.", True),
+        ("I will leave Sharma Store out.", True),
+        ("ठीक है, मैं Sharma Store को छोड़ देती हूँ।", True),
         ("Sharma Store has been dropped.", True),
         ("शर्मा स्टोर को लिस्ट से हटा दिया है।", True),
         ("The offer from Sharma Store is still open.", False),
