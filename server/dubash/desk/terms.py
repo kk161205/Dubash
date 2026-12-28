@@ -114,6 +114,10 @@ SAYS_EXTRA = re.compile(
     r"|नहीं|वेगळ|वर\b",
     re.IGNORECASE,
 )
+ADDED = re.compile(
+    r"\b(?:plus|extra|separate\w*|alag|upar|on top)\b|\+|अलग|ऊपर|एक्स्ट्रा|प्लस|वेगळ|वर\b",
+    re.IGNORECASE,
+)
 NOT_ON_TOP = re.compile(
     r"\b(?:extra|separate\w*|alag|upar|includ\w*|shamil|on top)\b|अलग|ऊपर|शामिल|एक्स्ट्रा",
     re.IGNORECASE,
@@ -611,7 +615,12 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
     if heard.gst is None and PLUS_GST.search(words):
         # "GST alag se nahi" says that it is in the price.
         heard = replace(heard, gst="included" if NOTHING_ON_TOP.search(words) else "extra")
-    if heard.gst == "extra" and not gst_extra and not SAYS_EXTRA.search(words):
+    # "The bill is with GST. No, no." has its "no" in another sentence.
+    about_gst = " ".join(
+        one for one in SENTENCE.findall(words) if re.search(TOPICS["gst"], one, re.IGNORECASE)
+    )
+    on_top_of_it = SAYS_EXTRA.search(about_gst or words) or ADDED.search(words)
+    if heard.gst == "extra" and not gst_extra and not on_top_of_it:
         heard = replace(heard, gst=None, gst_percent=None)
     costs = ", ".join(part for part in PARTS_OF_ANSWER.split(words) if not NO_COST.search(part))
     on_top, share = _delivery_on_top(costs)

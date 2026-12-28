@@ -431,3 +431,37 @@ def test_a_number_far_from_the_price_is_asked_about(db, new_talk, say_offer, wor
     assert db.execute(price).fetchone()[0] == 50000
     say_offer(talk, number, original_words=f"haan ji, {number}")
     assert db.execute(price).fetchone()[0] == number * 100
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Goods come from another city, it'll take some days to arrive.",
+        "हाँ, दूसरे शहर से आएगा, कुछ दिन लगेंगे।",
+        "हाँ जी, थोड़ा टाइम लगेगा।",
+    ],
+)
+def test_a_vague_wait_is_no_delivery_day(db, new_talk, say_offer, words):
+    talk = new_talk("City")
+    say_offer(talk, 500, original_words="500")
+    say_offer(talk, None, delivery_date="2027-01-01", original_words=words)
+    assert db.execute("SELECT delivery_date FROM offers WHERE valid = 1").fetchone()[0] is None
+    say_offer(talk, None, delivery_date="2027-01-01", original_words="1 January tak")
+    assert db.execute("SELECT delivery_date FROM offers WHERE valid = 1").fetchone()[0]
+
+
+def test_a_yes_about_the_pieces_agrees_to_no_day(db, new_talk, say_offer):
+    """From a practice run: a shop that needs 15 days said yes to all 30 pieces."""
+    talk = new_talk("City")
+    heard = ["500. It'll take some days to arrive."]
+    say_offer(talk, 500, original_words=heard[0], quantity=0)
+    day = "SELECT delivery_date FROM offers WHERE valid = 1"
+    words = "Yes, all fifty pieces I can supply."
+    say_offer(talk, 500, original_words=words, earlier_words=heard)
+    assert db.execute(day).fetchone()[0] is None
+    no = "No, 500 is my last price."
+    reply = say_offer(talk, 500, original_words=no, earlier_words=[*heard, words])
+    assert reply["move"] == "ASK_MISSING" and "delivery date" in reply["say"]
+    # Now only the day was asked, so a yes answers it.
+    say_offer(talk, 500, original_words="Yes, that is possible.", earlier_words=[*heard, words])
+    assert db.execute(day).fetchone()[0]

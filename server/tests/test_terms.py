@@ -649,3 +649,11 @@ def test_a_warranty_is_not_told_twice(db, task, new_talk, confirmed_offer):
     assert "City did not mention one" in write_report(facts, "English")
     assert "They did not say" not in write_report(facts, "English")
     assert write_report(facts, "Hindi").count("कुछ नहीं बताया") == 1
+
+
+def test_a_no_about_something_else_puts_no_gst_on_top():
+    asked = {"gst", "bill", "delivery", "warranty"}
+    words = "जी, bill सब GST वाला है। warranty 24 months की है। नहीं। नहीं, और कोई बात नहीं।"
+    assert only_what_was_said(Terms(gst="extra"), words, asked).gst is None
+    words = "GST का बिल मिलेगा। अलग से लगेगा।"
+    assert only_what_was_said(Terms(gst="extra"), words, asked).gst == "extra"

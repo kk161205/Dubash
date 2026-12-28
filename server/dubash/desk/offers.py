@@ -217,6 +217,21 @@ ABOUT_A_DAY = re.compile(
     re.IGNORECASE,
 )
 
+# "It comes from another city, it will take some days" may be too late, so it answers no day.
+VAGUE_WAIT = re.compile(
+    r"\b(?:some|few|couple of|several|many) (?:more )?(?:days?|weeks?|time)\b"
+    r"|\btakes? (?:some |a little |a bit of )?(?:time|long)\b|\ba (?:while|bit late)\b"
+    r"|\bk(?:u|oo)ch (?:din|time|hafte|samay)\b|\b(?:time|samay|der) (?:to |toh )?lag\w*"
+    r"|\b(?:from|in) (?:another|a different|other) (?:city|town|state)\b"
+    r"|\bout of (?:stock|station)\b"
+    r"|\bdoosr[ei] (?:sheh?a?r|city|jagah)\b"
+    r"|कुछ (?:दिन|टाइम|हफ़्ते|हफ्ते|समय|वक़्त|वक्त)|(?:टाइम|समय|वक़्त|वक्त|देर) (?:तो )?लग"
+    r"|दूसरे (?:शहर|सिटी)|दूसरी (?:सिटी|जगह)|बाहर से (?:आ|मँगा|मंगा)",
+    re.IGNORECASE,
+)
+
+IN_SO_MANY_DAYS = re.compile(r"\d\s*(?:days?|din|weeks?|hafte)\b|\d\s*(?:दिन|हफ़्ते|हफ्ते)", re.I)
+
 # "We are closed on Sunday" names a day that is not the offer.
 CLOSED = re.compile(
     r"\b(?:closed|holiday|busy|off|band|chhutti)\b|(?<![\u0900-\u0963])बंद|छुट्टी|व्यस्त", re.IGNORECASE
@@ -754,6 +769,17 @@ def _names_a_day(words: str | None) -> bool:
     return any(read(words, today) for read in (day_named, weekday_named, day_relative, day_within))
 
 
+def _day_is_open(earlier: Iterable[str], words: str | None) -> bool:
+    """Whether they spoke of a wait of "some days" and have named no day since."""
+    is_open = False
+    for one in (*earlier, words or ""):
+        if IN_SO_MANY_DAYS.search(one) or (one and _names_a_day(one)):
+            is_open = False
+        elif VAGUE_WAIT.search(one):
+            is_open = True
+    return is_open
+
+
 def _is_like(paise: int, near: int | None) -> bool:
     """Whether it could be the price, if one costs about `near`."""
     return bool(near) and 0.6 <= paise / near <= 1.6
@@ -810,8 +836,10 @@ def _only_what_was_said(
         and not named
         and not weekday_named(words, india_today())
         and not re.search(rf"(?<!\d){day.day}(?!\d)", words)
-        and not ABOUT_A_DAY.search(_about_the_goods(words))
-        and not (day_asked and _said_yes(words))
+        and (
+            (VAGUE_WAIT.search(words) and not IN_SO_MANY_DAYS.search(words))
+            or not (ABOUT_A_DAY.search(_about_the_goods(words)) or (day_asked and _said_yes(words)))
+        )
     ):
         # The agent filled in a date. The supplier has not said one.
         day = None
@@ -1378,6 +1406,15 @@ def record_offer(
     if has_day and last is not None and not day_asked and heard.delivery_date:
         if not _names_a_day(original_words):
             # The agent filled in the user's own day beside a plain yes.
+            heard = replace(heard, delivery_date=None)
+    if heard.delivery_date and _day_is_open(earlier, original_words):
+        # "It takes some days", and then "yes, all 30": that yes is about the pieces.
+        whole_order = db.execute(
+            "SELECT 1 FROM offers WHERE conversation_id = ? AND valid = 1 AND quantity >= ?",
+            (conversation["id"], limits.quantity),
+        ).fetchone()
+        only_the_day = asks_count and whole_order and not VAGUE_WAIT.search(original_words or "")
+        if not (only_the_day and _said_yes(original_words or "")):
             heard = replace(heard, delivery_date=None)
     if original_words and heard.price_paise:
         spoken = with_rupees(original_words, limits.quantity)
