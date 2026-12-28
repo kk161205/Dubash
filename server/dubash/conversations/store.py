@@ -29,7 +29,7 @@ ROMAN_HINDI = re.compile(
     r"ka|ki|ke|ko|se|mein|kar|raha|rahi|sakte|sakta|bilkul|sahi|theek|dhanyavaad|namaste|chahiye|liye|unse|unko|dobara|pucho|puchho|poocho|karo"
     r"|kitn[aei]|batao|bolo|lagega|milega|hoga|kal|wal[aei]|zyada|ek|milegi|lagegi|dunga|doonga|denge|deta|dete|hum|tak|bhi|abhi|jao|lelo|bhai|khud|kam|lena|lo|lete|chalo|pakka|sau|hazaa?r|din|saal|chaar|paanch|paas|sakenge|ho|gaya|mang\w*|rupaye|theek"
     r"|alag|sab|laga|lagta|parso|jana|jayega|jayegi|rahega|shamil|accha|acha|thoda|nahin|chalega|sirf|wahi|yahi|hoon"
-    r"|loge|doge|karoge|padega|padegi|dena|diya|milta|milti|bechte|aayega|paisa|paise|rakho|dekho|matlab)\b",
+    r"|loge|doge|karoge|padega|padegi|dena|diya|milta|milti|bechte|aayega|paisa|paise|rakho|dekho|matlab|saath|sath|aur|bhej\w*|hisaab|samet|muft)\b",
     re.IGNORECASE,
 )
 

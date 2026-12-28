@@ -187,6 +187,8 @@ def test_who_wants_a_person(words, wants):
 
 def test_one_hinglish_line_is_hindi():
     assert language_of("50 piece loge to 460, 100 loge to 410 padega") == "Hindi"
+    assert language_of("460, GST ke saath, delivery free, 3 January") == "Hindi"
+    assert language_of("500 rupees, with GST and delivery, by 3 January") == "English"
 
 
 @pytest.mark.parametrize(
@@ -239,3 +241,38 @@ def test_a_minimum_that_was_not_answered_is_asked_about_again(db, task, new_talk
 )
 def test_a_delivery_day_is_no_pickup(words, delivery):
     assert only_what_was_said(Terms(delivery="none"), words, {"delivery"}).delivery == delivery
+
+
+def test_the_smallest_order_is_no_price(db, new_talk, say_offer):
+    talk = new_talk("Dozen shop")
+    first = "dozen mein hi bechte hain, ek dozen 2400, 1 January tak"
+    say_offer(talk, 200, original_words=first)
+    say_offer(talk, 108, original_words="nahi, 108 lena padega", earlier_words=[first])
+    assert db.execute("SELECT price_paise FROM offers WHERE valid = 1").fetchone()[0] == 20000
+    terms = json.loads(db.execute("SELECT terms FROM offer_terms").fetchone()[0])
+    assert terms["least"] == 108
+
+
+@pytest.mark.parametrize(
+    ("words", "gst", "delivery"),
+    [
+        ("500 rupees, with GST and delivery, by 3 January", "included", "included"),
+        ("460, GST ke saath, delivery free, 3 January", "included", "included"),
+        ("GST ke saath 460 lagega", "included", None),
+        ("GST aur delivery shamil hai", "included", "included"),
+        ("500, जीएसटी और डिलीवरी के साथ", "included", "included"),
+        ("free delivery, 500 each", None, "included"),
+        ("500 with GST bill", None, None),
+        ("500 with GST, delivery is extra", "included", "extra"),
+        ("GST ke saath 18% alag lagega", "extra", None),
+        ("delivery is not free", None, "extra"),
+        ("delivery free above 100 pieces", None, None),
+        ("do you want it with GST and delivery?", None, None),
+        ("not with GST", None, None),
+        ("if you pay today, with GST and delivery", "included", "included"),
+        ("with delivery charge 200", None, "extra"),
+    ],
+)
+def test_what_is_plainly_in_the_price(words, gst, delivery):
+    told = only_what_was_said(Terms(), words, set())
+    assert (told.gst, told.delivery) == (gst, delivery)

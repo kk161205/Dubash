@@ -178,6 +178,26 @@ SAYS_INCLUDED = re.compile(
     r"(?:nahi\w*|नहीं)|(?:nahi\w*|नहीं) (?:lag\w*|लग\S*)",
     re.IGNORECASE,
 )
+# "500, with GST and delivery" says it plainly, also if the agent did not send it.
+_GST = r"(?:gst|tax|जीएसटी|टैक्स)"
+_DELIVERY = r"(?:(?:home )?deliver(?:y|ies)|डिलीवरी|डिलिवरी)"
+_BOTH = rf"(?:{_GST}|{_DELIVERY})(?:\s*(?:and|aur|&|और|,)\s*(?:{_GST}|{_DELIVERY}))?"
+PLAINLY_WITH = re.compile(
+    rf"(?<!\w)(?:with|including|inclusive of|includes|incl\.?)\s+(?:the\s+|free\s+)?({_BOTH})(?!\w)"
+    r"(?!\s*(?:bill|invoice|receipt|slip|charge|cost|number|बिल|रसीद|चार्ज|ख़र्च|खर्च))"
+    rf"|(?<!\w)({_BOTH})\s+(?:(?:is|are|bhi|dono|both|sab|भी|दोनों|सब)\s+)*"
+    r"(?:(?:ke|के)\s+(?:saa?th|साथ)|included|inclusive|shamil|samet|mila ?(?:ke|kar)"
+    r"|शामिल|सहित|समेत|मिला ?(?:के|कर))(?![\w\u0900-\u0963])",
+    re.IGNORECASE,
+)
+PLAINLY_FREE = re.compile(
+    rf"\bfree (?:home )?{_DELIVERY}|{_DELIVERY}\s+(?:(?:is|bhi|to|bilkul|भी|तो|बिल्कुल)\s+)*"
+    r"(?:free|muft|फ्री|फ़्री|मुफ़्त|मुफ्त)(?![\w\u0900-\u0963])",
+    re.IGNORECASE,
+)
+ONLY_IF = re.compile(
+    r"\b(?:if|only|unless|agar|tabhi|above|over|upar)\b|अगर|तभी|ऊपर|से ज़्यादा", re.IGNORECASE
+)
 # "It should be fine" is not an answer.
 UNSURE = re.compile(
     r"\b(?:maybe|perhaps|probably|not sure|don.?t know|should be|have to (?:check|ask)|i think"
@@ -445,6 +465,26 @@ def _delivery_on_top(words: str) -> tuple[bool, float | None]:
     return False, None
 
 
+def _plainly_included(words: str) -> set[str]:
+    """ "gst" and "delivery", where a sentence says without any "but" that the price has them."""
+    found = set()
+    for sentence in SENTENCE.findall(words):
+        if sentence.rstrip().endswith("?"):
+            continue
+        for clause in re.split(r"[,.।!;](?!\d)", sentence):
+            # "GST ke saath 460 lagega" puts nothing on top.
+            plain = re.sub(r"\blag(?:ega|ta)\b|लगेगा|लगता|डिल[ीि]वरी", "", clause)
+            if SAYS_EXTRA.search(plain) or UNSURE.search(plain) or ONLY_IF.search(plain):
+                continue
+            for one in PLAINLY_WITH.finditer(clause):
+                named = one[1] or one[2]
+                found |= {"gst"} if re.search(_GST, named, re.IGNORECASE) else set()
+                found |= {"delivery"} if re.search(_DELIVERY, named, re.IGNORECASE) else set()
+            if PLAINLY_FREE.search(clause):
+                found.add("delivery")
+    return found
+
+
 def _delivery_included(words: str) -> bool:
     """Whether the words say that delivery is in the price. A guess must not overrule that."""
     return any(
@@ -577,6 +617,12 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
         # "590 plus 600 tempo", also if the agent did not send the tempo.
         heard = replace(heard, delivery="extra", delivery_paise=round(added[0] * 100))
         asked = asked | {"delivery"}
+
+    plainly = _plainly_included(words)
+    if heard.gst is None and "gst" in plainly and not gst_extra:
+        heard = replace(heard, gst="included")
+    if heard.delivery is None and "delivery" in plainly and not on_top:
+        heard = replace(heard, delivery="included")
 
     def about(topic: str) -> bool:
         return topic in asked or bool(re.search(TOPICS[topic], words, re.IGNORECASE))

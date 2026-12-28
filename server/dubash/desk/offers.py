@@ -727,6 +727,11 @@ def _share_of_total(total: int, quantity: int, near: int) -> int | None:
     return share if closer and near / 5 <= share <= near * 5 else None
 
 
+def _is_like(paise: int, near: int | None) -> bool:
+    """Whether it could be the price, if one costs about `near`."""
+    return bool(near) and 0.6 <= paise / near <= 1.6
+
+
 def _only_what_was_said(
     heard: Offer,
     words: str | None,
@@ -744,8 +749,14 @@ def _only_what_was_said(
     # "Ek dozen 5160" is 430 for one, and "2 dozen" are 24 pieces.
     of_a_dozen = one_of_a_dozen(words) if limits.quantity > 1 else None
     beside = {rupees_to_paise(one) for one in (*charges(with_digits(words)), *advances(words))}
-    words = with_rupees(pieces_in_dozens(words), limits.quantity)
+    spoken, words = words, with_rupees(pieces_in_dozens(words), limits.quantity)
     said, refused = _amounts(words)
+    # "108 lena padega" is how many they sell, and not what one costs.
+    least = conditions_said(spoken, limits.quantity).get("least") if limits.quantity > 1 else None
+    if least and not _is_like(least * 100, near):
+        said = said - {least * 100}
+        if heard.price_paise == least * 100:
+            heard = replace(heard, price_paise=None)
     if heard.quantity is not None and heard.quantity < limits.quantity:
         counted = heard.quantity in numbers_said(words) or COUNT_IN_WORDS.search(words)
         if not counted or (heard.quantity == 1 and not ONLY_ONE.search(words)):

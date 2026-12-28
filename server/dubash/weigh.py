@@ -286,6 +286,14 @@ def without_name(words: str, name: str) -> str:
     )
 
 
+# The list has just said that these are missing.
+NEEDED = {
+    "no_bill": ("you need the bill", "आपको बिल चाहिए"),
+    "no_warranty": ("you need a warranty", "आपको वारंटी चाहिए"),
+    "no_delivery": ("you need delivery", "आपको डिलीवरी चाहिए"),
+}
+
+
 def in_full(shop: dict[str, Any], item: str, repair: bool) -> Said:
     return _in_full(shop, per_one(item, repair))
 
@@ -485,7 +493,7 @@ def answer(
     elif question.kind == "list":
         for shop in [*([chosen] if chosen else []), *others]:
             full = _in_full(shop, each)
-            wrong = [PROBLEMS[one] for one in shop["problems"]]
+            wrong = [NEEDED.get(one) or PROBLEMS[one] for one in shop["problems"]]
             if shop["all_in_paise"] > most_paise:
                 wrong.append(("is above your limit", "आपकी सीमा से ज़्यादा है"))
             parts.append(
