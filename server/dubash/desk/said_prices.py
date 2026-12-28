@@ -147,7 +147,8 @@ def cut_from(text: str, known: int | None) -> tuple[bool, int | None, set[int]]:
     cut = _paise(amount)
     before = re.search(rf"{PRICE}([^₹]*)$", text[: found.start()])
     base = known
-    if before and FROM_THERE.fullmatch(before[2]):
+    along = not text[: found.start()].rstrip().endswith((",", ".", "।"))
+    if before and along and FROM_THERE.fullmatch(before[2]):
         base = _paise(before[1])  # "500 se 20 kam"
     if (percent and float(amount) >= 60) or (not percent and base and cut > base * 0.5):
         return bool(no_prices), None, no_prices  # "440 kam karke" is a price.

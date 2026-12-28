@@ -572,10 +572,18 @@ WITHOUT_A_COMMA = re.compile(
 )
 
 
+# "480 kar diya aur kam nahi" gives 480.
+THEN_NO_LESS = re.compile(
+    r"(₹\d[\d,]*(?:\.\d+)?(?:\s+(?!aur\b|isse\b|usse\b|और\b|इससे|उससे|nahi|नहीं)[^\s₹,.]+){1,3})"
+    r"\s+(?=(?:aur|isse|usse|और|इससे|उससे)\s+(?:(?:aur|zyada|और)\s+)?(?:kam|neeche|कम|नीचे)\s+(?:nahi|नहीं))",
+    re.IGNORECASE,
+)
+
+
 def _amounts(words: str) -> tuple[set[int | None], set[int | None]]:
     """The prices the supplier gave, and the ones it turned down or only repeated."""
     said, refused = set(), set()
-    for clause, own in _own_parts(WITHOUT_A_COMMA.sub(r"\1, ", words)):
+    for clause, own in _own_parts(THEN_NO_LESS.sub(r"\1, ", WITHOUT_A_COMMA.sub(r"\1, ", words))):
         amounts = {rupees_to_paise(one or two) for one, two in SAID_PRICE.findall(clause)}
         if not own:
             refused |= amounts
@@ -1256,6 +1264,30 @@ def _unclear_price(
         return None
     if before == price or _said_yes(words):
         return None  # They were asked about exactly this price, and it was not another one.
+    return _ask_about(db, conversation, price, job)
+
+
+def _too_far(
+    db: sqlite3.Connection,
+    conversation: sqlite3.Row,
+    heard: Offer,
+    words: str | None,
+    saved: int | None,
+    job: Job,
+) -> DeskReply | Offer:
+    """After 500, the 20 in "20 rupaye zyada lagenge" is no price. Dubash asks before it counts."""
+    price = heard.price_paise
+    if not (price and saved and words) or saved <= price * 2 <= saved * 4:
+        return heard
+    if conversation["unclear_price_paise"] != price:
+        return _ask_about(db, conversation, price, job)
+    # They were just asked about this number.
+    return heard if _said_yes(words) else replace(heard, price_paise=None)
+
+
+def _ask_about(
+    db: sqlite3.Connection, conversation: sqlite3.Row, price: int, job: Job
+) -> DeskReply:
     db.execute(
         "UPDATE conversations SET unclear_price_paise = ? WHERE id = ?",
         (price, conversation["id"]),
@@ -1354,6 +1386,10 @@ def record_offer(
             heard = replace(heard, price_paise=with_tax[0])
     else:
         with_tax = None
+    checked = _too_far(db, conversation, heard, original_words, saved["price"], job)
+    if isinstance(checked, DeskReply):
+        return checked
+    heard = checked
     if heard.quantity is not None and heard.quantity > limits.quantity:
         # "I have 200" means enough for this order. The repeat asks about the order itself.
         heard = replace(heard, quantity=limits.quantity)

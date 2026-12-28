@@ -279,7 +279,10 @@ def test_faults_from_the_practice_jobs(db, new_talk, say_offer):
     # Nobody named 2,500, and a price for all is not the price of one.
     say_offer(talk, 2500, original_words="वारंटी एक साल है। लेना है तो बोलो", **sent)
     assert db.execute(query).fetchone()["price_paise"] == 52000
+    # 6,300 after 520 is asked about first. The model had divided it by six.
     say_offer(talk, 1050, original_words="My price is 6300.", **sent)
+    assert db.execute(query).fetchone()["price_paise"] == 52000
+    say_offer(talk, 6300, original_words="Yes, 6300.", **sent)
     assert db.execute(query).fetchone()["price_paise"] == 630000
 
 

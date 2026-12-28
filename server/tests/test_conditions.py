@@ -381,10 +381,15 @@ def test_a_number_after_a_question_about_pieces(db, new_talk, say_offer):
         ("10% kam kar dunga", 10, 423),
         ("10 rupaye aur kam, 430", 10, 430),
         ("500 se 20 kam", 500, 480),
+        ("460, 10 kam kar diya", 460, 460),
+        ("take 460, 10 off", 460, 460),
+        ("460 kar diya aur kam nahi", 460, 460),
         ("discount of 20", 20, 450),
         ("isse 20 rupaye kam nahi hoga", 20, 470),
         ("20 rupees less if you pay cash", 20, 470),
         ("50 rupaye ka farak padega", 50, 470),
+        ("10 pieces less", 10, 470),
+        ("2 din kam", 2, 470),
         ("1 lakh ka maal hai", 100000, 470),
         ("22000 total hoga", 22000, 440),
         ("450 se kam nahi", 450, 450),
@@ -404,3 +409,25 @@ def test_a_cut_is_not_the_price(db, new_talk, say_offer, words, sent, price):
 def test_a_cut_without_a_known_price_is_no_price(db, new_talk, say_offer):
     say_offer(new_talk("City"), 20, original_words="20 rupees less, 1 January tak")
     assert db.execute("SELECT price_paise FROM offers WHERE valid = 1").fetchone()[0] is None
+
+
+@pytest.mark.parametrize(
+    ("words", "number"),
+    [
+        ("20 rupaye zyada lagenge", 20),
+        ("20 rupees more for the cover", 20),
+        ("1100", 1100),
+    ],
+)
+def test_a_number_far_from_the_price_is_asked_about(db, new_talk, say_offer, words, number):
+    talk = new_talk("City")
+    price = "SELECT price_paise FROM offers WHERE valid = 1"
+    say_offer(talk, 500, original_words="500, 1 January tak")
+    reply = say_offer(talk, number, original_words=words)
+    assert reply["move"] == "ASK_MISSING" and f"{number} rupees" in reply["say"]
+    assert db.execute(price).fetchone()[0] == 50000
+    # Only a clear yes makes it the price.
+    say_offer(talk, number, original_words=f"arre {number} upar se")
+    assert db.execute(price).fetchone()[0] == 50000
+    say_offer(talk, number, original_words=f"haan ji, {number}")
+    assert db.execute(price).fetchone()[0] == number * 100
