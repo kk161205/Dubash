@@ -326,3 +326,24 @@ def test_the_delivery_share_is_read_from_the_words():
     terms = only_what_was_said(Terms(), words, set())
     assert (terms.delivery, terms.delivery_percent, terms.delivery_paise) == ("extra", 3, None)
     assert only_what_was_said(Terms(), "Free delivery, GST 18% extra", set()).delivery is None
+
+
+@pytest.mark.parametrize(
+    ("words", "delivery"),
+    [
+        ("40 कुर्सियों की डिलीवरी शनिवार 2 जनवरी तक हो जाएगी। दाम ₹320 है।", None),
+        ("320, delivery by Saturday", None),
+        ("Yes, I can deliver 40 by 2 January. It is ₹320.", None),
+        ("₹320 with delivery", "included"),
+        ("दाम ₹320 है, GST शामिल है। डिलीवरी 2 जनवरी तक।", None),
+        ("₹320 with GST. Delivery by Saturday.", None),
+        ("₹320 with GST and delivery", "included"),
+        ("Delivery is free", "included"),
+        ("डिलीवरी इसी दाम में है", "included"),
+        ("डिलीवरी शामिल है", "included"),
+        ("delivery ka kuch nahi lagega", "included"),
+        ("हमारी तरफ़ से डिलीवरी हो जाएगी", "included"),
+    ],
+)
+def test_delivery_is_included_only_if_the_shop_says_so(words, delivery):
+    assert only_what_was_said(Terms(delivery="included"), words, set()).delivery == delivery

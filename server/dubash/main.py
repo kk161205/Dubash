@@ -18,6 +18,7 @@ from .conversations.manager import ConversationManager
 from .credits import CreditGuard
 from .db import create_tables
 from .documents import SarvamDocuments
+from .finder.saved import SavedShops
 from .finder.web import WebSearch
 from .keep_awake import KeepAwake
 from .llm import SarvamLLM
@@ -61,7 +62,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.guard = guard
     app.state.llm = app.state.speech = app.state.translator = app.state.documents = None
-    app.state.search = WebSearch(settings.tavily_api_key)
+    app.state.search = WebSearch(
+        settings.tavily_api_key, saved=SavedShops(settings.data_path / "shops.json")
+    )
     if settings.sarvam_api_key:
         client = SarvamAI(api_subscription_key=settings.sarvam_api_key.get_secret_value())
         app.state.llm = SarvamLLM(client, guard)

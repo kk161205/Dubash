@@ -167,6 +167,7 @@ def test_status_pages_never_show_keys(settings, api):
         "sarvam_key_set": False,
         "voice_agent_set": False,
         "live_voice_enabled": False,
+        "search_refused": 0,
         "can_search": False,
         "can_call": False,
         "public_demo": False,

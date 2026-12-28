@@ -83,6 +83,17 @@ ALL_INCLUDED = re.compile(
     r"|(?:सगळं|सगळे|सर्व) ?(?:धरून|मिळून|समाविष्ट|पकडून)",
     re.IGNORECASE,
 )
+# "Delivery by Saturday" was once saved as "delivery is included".
+SAYS_INCLUDED = re.compile(
+    r"\b(?:includ\w*|inclusive|free|with|shamil|saath|sath|samet|mila ?(?:ke?|kar)|same price"
+    r"|is(?:i|hi)? (?:mein|me|daam|rate|price)|on us|our side|(?:hamari|apni) taraf"
+    r"|no(?:thing)? (?:\w+ )?(?:extra|charges?|cost)|won.?t (?:charge|cost)|not (?:charge|extra))\b"
+    r"|शामिल|फ्री|फ़्री|मुफ़्त|मुफ्त|साथ|समेत|सहित|मिला ?(?:कर|के)|इसी (?:दाम|रेट|में|price|rate)"
+    r"|इस(?:में| दाम| रेट)|(?:हमारी|अपनी) (?:तरफ़|तरफ|ओर)|सकट|धरून|समाविष्ट|मोफत"
+    r"|(?:charge|extra|चार्ज|ख़र्च|खर्च|पैसे|पैसा|एक्स्ट्रा|अलग(?: से)?|alag(?: se)?|lag\w*|लग\S*) "
+    r"(?:nahi\w*|नहीं)|(?:nahi\w*|नहीं) (?:lag\w*|लग\S*)",
+    re.IGNORECASE,
+)
 # "It should be fine" is not an answer.
 UNSURE = re.compile(
     r"\b(?:maybe|perhaps|probably|not sure|don.?t know|should be|have to (?:check|ask)|i think"
@@ -345,6 +356,17 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
         heard = replace(heard, gst=None, gst_percent=None)
     if not about("bill"):
         heard = replace(heard, bill=None)
+    if (
+        heard.delivery == "included"
+        and "delivery" not in asked
+        and not ALL_INCLUDED.search(words)
+        and not any(
+            # "The price is with GST. Delivery by Saturday" says nothing about the delivery.
+            SAYS_INCLUDED.search(clause) and re.search(TOPICS["delivery"], clause, re.IGNORECASE)
+            for clause in re.split(r"[,.।!?]", words)
+        )
+    ):
+        heard = replace(heard, delivery=None)
     if not about("delivery"):
         heard = replace(heard, delivery=None, delivery_paise=None, delivery_percent=None)
     if not about("warranty"):

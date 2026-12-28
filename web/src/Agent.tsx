@@ -144,9 +144,10 @@ export function Agent({ app = false, publicDemo, home, open }: Props) {
                     <LiveJob
                       id={line.task!}
                       active={line.task === now!.task && now!.state !== "done"}
-                      looking={
-                        line.task === now!.task &&
-                        now!.steps.some((step) => step.who === "shops" && step.state === "live")
+                      search={
+                        line.task === now!.task
+                          ? now!.steps.find((step) => step.who === "shops")?.state
+                          : undefined
                       }
                       working={line.task === now!.task && now!.state === "working"}
                       best={bestOf(line.task)}

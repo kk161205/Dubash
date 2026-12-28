@@ -117,10 +117,14 @@ class Wanted(BaseModel):
 @router.post("/suppliers", dependencies=[share_of("find")])
 def find(wanted: Wanted, state: Sarvam) -> list[dict[str, str | None]]:
     """Real suppliers from the web, each with the page where its number is printed."""
+    asked = wanted.item, wanted.place, wanted.job == "repair"
+    saved = getattr(state.search, "saved", None)
+    if saved and (known := saved.get(*asked)):
+        return [one.as_json() for one in known]
     try:
-        found = find_suppliers(
-            state.search, state.llm, wanted.item, wanted.place, repair=wanted.job == "repair"
-        )
+        found = find_suppliers(state.search, state.llm, *asked[:2], repair=asked[2])
+        if saved:
+            saved.keep(*asked, found)
     except SpendingRefused as refused:
         raise HTTPException(402, str(refused)) from None
     except SearchFailed as failed:

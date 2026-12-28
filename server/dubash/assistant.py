@@ -136,8 +136,34 @@ A_DAY_SAID = re.compile(
     re.IGNORECASE,
 )
 ABOUT_THE_DEAL = re.compile(
-    r"\b(?:go ahead|confirm\w*|book\w*|take (?:it|this|that|the offer)|proceed|accept)\b"
-    r"|आगे बढ़|पक्का|पक्की|बुक|ले लूँ|मंज़ूर",
+    r"\b(?:go (?:ahead|with|for)|confirm\w*|book\w*|take (?:it|this|that|the)|proceed|accept\w*"
+    r"|lock\w*|finali[sz]e|close (?:it|this|that|the)|place (?:it|this|that|the)|order)\b"
+    r"|आगे बढ़|पक्का|पक्की|बुक|ले लूँ|मंज़ूर|मंजूर|लॉक|फ़ाइनल|फाइनल|ऑर्डर",
+    re.IGNORECASE,
+)
+# "Shall I ask them to confirm the warranty?" is another question.
+MORE_WORK = re.compile(
+    r"\b(?:ask|call|check|find|search|look|compare|bargain|negotiate|try|again)\b"
+    r"|पूछ|कॉल|फ़ोन|पता कर|ढूँढ|खोज|तुलना|फिर से|दोबारा|मोल",
+    re.IGNORECASE,
+)
+# "Now find me real shops for this", with an offer on the table, once lost the job.
+REAL_SHOPS = re.compile(
+    r"\b(?:find|show|give|get|list|search|look(?:ing)?|see|need|want|where)\b[^.?!]*?"
+    r"\b(?:real|actual|genuine|local|nearby)\b[^.?!]*?\b(?:shops?|stores?|suppliers?|sellers?|dealers?)\b"
+    r"|\basli (?:duka+n\w*|shops?|suppliers?)\b[^.?!]*\b"
+    r"(?:dhoo?ndh\w*|dikha\w*|bata\w*|de do|chahiye|khoj\w*)"
+    r"|असली (?:दुकान|सप्लायर|शॉप)[^।?!]*(?:ढूँढ|ढूंढ|दिखा|बता|खोज|दे दो|दीजिए|चाहिए)",
+    re.IGNORECASE,
+)
+FOR_WHAT = re.compile(
+    r"\b(?:shops?|stores?|suppliers?|sellers?|dealers?) (?:for|of|selling) "
+    r"(?:the |a |an |some )?([^.,?!]+)"
+    r"|([^\s।,]+) (?:के लिए|ke liye)",
+    re.IGNORECASE,
+)
+THE_SAME = re.compile(
+    r"^(?:this|that|it|these|those|them|me|us|same|is|us|mere|इस|उस|इन|उन|मेरे|हमारे)\S{0,3}(?:\s|$)",
     re.IGNORECASE,
 )
 NO_IDEA = re.compile(
@@ -479,6 +505,8 @@ class Assistant:
     search: Any = None
     speech: Any = None
     translator: Any = None
+    # The website searches only for those who ask, because the free search has a limit.
+    search_first: bool = True
     voice: bool = False
     # Another number tells the browser that Dubash was restarted and has forgotten the talk.
     born: str = field(default_factory=lambda: secrets.token_hex(4))
@@ -513,6 +541,7 @@ class Assistant:
     _again: bool = False
     # The price before the user wished for less, the price that they wished, and who is asked.
     _wished: tuple[int, int | None, list[str]] | None = None
+    _cost_before: dict[str, int] = field(default_factory=dict)
     # The earlier job that the user wants again.
     _repeats: dict[str, Any] | None = None
     # A job that a restart stopped. A yes starts it again.
@@ -529,6 +558,11 @@ class Assistant:
     _said_waiting: bool = False
     _searching: threading.Thread | None = None
     _shops: int | None = None
+    _search_failed: bool = False
+    # For which job the search runs, and if its end must still be told.
+    _searched: str | None = None
+    _tell_shops: bool = False
+    _asks_where: bool = False
     _lock: Any = field(default_factory=threading.RLock)
 
     # What the user says
@@ -566,6 +600,8 @@ class Assistant:
                 return
             if not self.task and self.state in ("idle", "asking") and DID_YOU_CALL.search(words):
                 self._say_nobody_called()
+                return
+            if self.task and self._about_real_shops(words):
                 return
             if self.state == "deciding":
                 self._decide(words)
@@ -724,7 +760,8 @@ class Assistant:
             # Only their own words change the language, and not a reply that slipped into another.
             self.remember(language=reply.language)
         self._speak(reply.reply, reply.language, listen=not reply.goodbye)
-        question = re.findall(r"[^.!?।]*\?", reply.reply)
+        # In the nine other languages, only the English one can be read.
+        question = re.findall(r"[^.!?।]*\?", reply.english or reply.reply)
         self._proposal = question[-1].strip() if question else None
 
     def _listen(self, words: str) -> None:
@@ -753,6 +790,9 @@ class Assistant:
             self._request(words)
             return
         reply = self._talk(words)
+        if reply and reply.shops and self.task:
+            self._look_for_shops()
+            return
         if reply and reply.kind == "talk" and self._is_a_request(words, reply):
             reply = None
         if reply and reply.kind == "talk" and not self._answers(words, reply):
@@ -917,6 +957,7 @@ class Assistant:
             f"The offer from {offer['supplier']} at ₹{price} is still open. Shall I go ahead?",
             f"{offer['supplier']} का ₹{price} वाला ऑफ़र अभी खुला है। क्या मैं आगे बढ़ूँ?",
         )
+        cost_before = self._costs()
         try:
             self.count("talk")
             names = self.manager.bargain_again(self.task)
@@ -940,6 +981,7 @@ class Assistant:
             )
             return True
         self._wished = (offer["price_paise"], wished, names)
+        self._cost_before = cost_before
         self.state, self._report_at = "working", None
         self._say(
             f"All right, I am asking {' and '.join(names)} once more for less. The ₹{price} offer"
@@ -964,16 +1006,35 @@ class Assistant:
                 f"I asked {asked} again, and it is ₹{with_commas(before - now_paise)} less now."
             )
             hindi = f"मैंने {asked_hindi} से फिर पूछा, और दाम ₹{with_commas(before - now_paise)} कम हुआ।"
+        elif now_paise > before:
+            english = f"I asked {asked} again, but nobody went lower."
+            hindi = f"मैंने {asked_hindi} से फिर पूछा, पर कोई और कम नहीं हुआ।"
         else:
             english = f"I asked {asked} again, but the best price stays the same."
             hindi = f"मैंने {asked_hindi} से फिर पूछा, पर सबसे अच्छा दाम वही रहा।"
         if names and missed:
             english += f" I could not speak to {' and '.join(missed)} this time."
             hindi += f" इस बार {' और '.join(missed)} से बात नहीं हो पाई।"
+        costs = self._costs()
+        for name in names:
+            old, new = self._cost_before.get(name), costs.get(name)
+            if old and new and new > old:
+                english += (
+                    f" {name} named more extra costs this time, so it is ₹{with_commas(new)} in the"
+                    f" end, and not ₹{with_commas(old)}."
+                )
+                hindi += (
+                    f" {name} ने इस बार ऊपर का ख़र्च ज़्यादा बताया, इसलिए कुल मिलाकर ₹{with_commas(new)}"
+                    f" होता है, ₹{with_commas(old)} नहीं।"
+                )
         if names and wished and wished < now_paise:
             english += f" Nobody will do it for ₹{with_commas(wished)}."
             hindi += f" ₹{with_commas(wished)} में कोई तैयार नहीं है।"
         return {"English": english + " ", "Hindi": hindi + " "}
+
+    def _costs(self) -> dict[str, int]:
+        """What one costs in the end at each shop, as far as it is known now."""
+        return {one["who"]: one["all_in_paise"] for one in self._steps() if one.get("all_in_paise")}
 
     def _not_reached(self) -> set[str]:
         """The shops whose second call was cut off, or who had no time for it."""
@@ -994,7 +1055,7 @@ class Assistant:
 
     def _decide(self, words: str) -> None:
         answer, over = says_yes(words), leaves_it(words)
-        if answer and self._proposal and not ABOUT_THE_DEAL.search(self._proposal):
+        if answer and self._proposal and not self._is_the_deal(self._proposal):
             # "Shall I ask about the warranty?" "Yes" must never confirm the deal.
             if self._change(words, None, accepted=self._proposal):
                 return
@@ -1017,6 +1078,9 @@ class Assistant:
         if answer is None or (long_no and not over):
             # The model may answer, or take a no for a no. Only code can take a yes.
             reply = self._talk(words)
+            if reply and reply.shops:
+                self._look_for_shops()
+                return
             # With a number, the words may as well mean fewer pieces or another limit.
             less = reply and reply.less and not numbers_said(words)
             if less and self._wishes_for_less(words, sure=True):
@@ -1037,6 +1101,9 @@ class Assistant:
             try:
                 self.count("deal")
                 self.manager.confirm_offer(self._offer)
+                # The real shops are ready when the deal is confirmed.
+                if self._shops is None:
+                    self._search_now()
             except (NotPossible, ApprovalRefused) as problem:
                 self._say(str(problem), str(problem))
                 return
@@ -1168,6 +1235,7 @@ class Assistant:
     def _forget_request(self) -> None:
         self.state, self.task, self._offer = "idle", None, None
         self._said, self._asked, self._shops, self._again = [], 0, None, False
+        self._search_failed = self._tell_shops = self._asks_where = False
         self._lacking, self._card, self._price_asks = [], None, 0
         self._proposal, self._queued = None, None
         self._day_wished = None
@@ -1661,11 +1729,9 @@ class Assistant:
         self.state, self._report_at, self._said_waiting = "working", None, False
         self._card = card
         self._said.append("Dubash started to look for offers.")
-        if card.place and self.search:
-            self._searching = threading.Thread(
-                target=self._find, args=(self.task, card), name="search", daemon=True
-            )
-            self._searching.start()
+        asked = any(REAL_SHOPS.search(line) for line in self._said if line.startswith("User: "))
+        if self.search_first or asked or self._saved_shops(card):
+            self._search_now()
         if self._again:
             each = ("for the job", "पूरे काम के")
             if card.job != "repair":
@@ -1682,14 +1748,140 @@ class Assistant:
             return
         self._say(*_starting(card, task, self._usual))
 
+    def _saved_shops(self, card: TaskCard) -> list[Any] | None:
+        saved = getattr(self.search, "saved", None)
+        if not (saved and card.place and card.item):
+            return None
+        return saved.get(card.item, card.place, card.job == "repair")
+
+    def _search_now(self) -> bool:
+        """Starts the search for real shops, if there is a place to look in."""
+        card = self._card
+        if not (self.search and self.task and card and card.place) or self._still_searching:
+            return False
+        self._shops, self._search_failed, self._searched = None, False, self.task
+        self._searching = threading.Thread(
+            target=self._find, args=(self.task, card), name="search", daemon=True
+        )
+        self._searching.start()
+        return True
+
+    def _about_real_shops(self, words: str) -> bool:
+        """ "Now find me real shops for this", or the town that Dubash asked for."""
+        if self._asks_where:
+            self._asks_where = False
+            reply = None if says_yes(words) is not None else self._talk(words)
+            if reply and reply.place:
+                self._card.place = reply.place
+                self._look_for_shops()
+                return True
+        if not REAL_SHOPS.search(words):
+            return False
+        for found in FOR_WHAT.finditer(words):
+            thing = (found[1] or found[2]).strip()
+            known = (
+                f"{self._card.item} {self._card.item_spoken or ''}".lower() if self._card else ""
+            )
+            if not THE_SAME.match(thing) and not any(
+                word in known for word in thing.lower().split() if len(word) > 3
+            ):
+                return False  # Shops for another thing are a new job.
+        self._look_for_shops()
+        return True
+
+    def _look_for_shops(self) -> None:
+        open_offer = (
+            (" The offer stays open meanwhile.", " ऑफ़र तब तक खुला रहेगा।")
+            if self.state == "deciding"
+            else ("", "")
+        )
+        if self._still_searching:
+            self._tell_shops = True
+            self._say(
+                "I am still looking for real shops. I will tell you in a moment.",
+                "मैं अभी असली दुकानें ढूँढ रही हूँ। थोड़ी देर में बताऊँगी।",
+            )
+            return
+        if self._shops is not None:
+            self._say(*self._shops_told())
+            return
+        if self._card and not self._card.place:
+            self._card.place = self.about().get("place")
+        if self.search and self._card and not self._card.place:
+            self._say(
+                "Where should I look for them? Tell me the area and the town.",
+                "मैं कहाँ ढूँढूँ? इलाक़ा और शहर बताइए।",
+            )
+            self._asks_where = True
+            return
+        if not self._search_now():
+            self._search_failed = True
+            self._say(*self._shops_told())
+            return
+        self._tell_shops = True
+        place = self._card.place
+        self._say(
+            f"I am looking for real shops near {place} now.{open_offer[0]}",
+            f"मैं अब {place} के पास असली दुकानें ढूँढ रही हूँ।{open_offer[1]}",
+        )
+
+    def _shops_told(self) -> tuple[str, str]:
+        """How the search ended. A search that failed has not found that there are none."""
+        if self._search_failed or self._shops is None:
+            told = (
+                "The web search is not working right now, so I could not look for real shops.",
+                "वेब खोज अभी काम नहीं कर रही है, इसलिए मैं असली दुकानें नहीं ढूँढ पाई।",
+            )
+        elif not self._shops:
+            place = self._card.place
+            told = (
+                f"I searched the web, but near {place} I found no real shop with a phone number"
+                " that I could check.",
+                f"मैंने वेब पर खोजा, पर {place} के पास ऐसी कोई असली दुकान नहीं मिली जिसका फ़ोन नंबर मैं"
+                " जाँच सकूँ।",
+            )
+        else:
+            one = self._shops == 1
+            told = (
+                f"I found {self._shops} real {'shop' if one else 'shops'} for this, and a message"
+                " for them is ready. You can check it and send it yourself. I have no prices from"
+                " them yet.",
+                f"मुझे इसके लिए {self._shops} असली {'दुकान मिली है' if one else 'दुकानें मिली हैं'}, और उनके"
+                " लिए संदेश तैयार है। आप उसे देखकर ख़ुद भेज सकते हैं। उनसे अभी कोई दाम नहीं मिला है।",
+            )
+        if self.state != "deciding":
+            return told
+        return told[0] + " The offer is still open. Shall I go ahead?", (
+            told[1] + " ऑफ़र अभी खुला है। क्या मैं आगे बढ़ूँ?"
+        )
+
+    def _is_the_deal(self, question: str) -> bool:
+        """Whether a yes to this question is a yes to the offer that waits."""
+        if not ABOUT_THE_DEAL.search(question) or MORE_WORK.search(question):
+            return False
+        offer = self._offer_facts(self._offer)
+        if not offer:
+            return False
+        others = {one["who"] for one in self._steps()} - {offer["supplier"], "shops"}
+        if offer["supplier"] not in question and any(name in question for name in others):
+            return False
+        named = {rupees_to_paise(one) for one in re.findall(r"₹\s*([\d,.]*\d)", question)}
+        count = offer["quantity"]
+        of_offer = {offer["price_paise"], offer["total_paise"], offer["all_in_total_paise"]}
+        return named <= of_offer | {round(offer["all_in_total_paise"] / count)}
+
     def _find(self, task: str, card: TaskCard) -> None:
         """Real shops, for the user to see. A failure must not stop the bargaining."""
-        shops: list[Shop] = []
+        shops: list[Shop] | None = None
         try:
-            self.count("find")
-            found = find_suppliers(
-                self.search, self.llm, card.item, card.place, repair=card.job == "repair"
-            )
+            found = self._saved_shops(card)
+            if found is None:
+                self.count("find")
+                found = find_suppliers(
+                    self.search, self.llm, card.item, card.place, repair=card.job == "repair"
+                )
+                if saved := getattr(self.search, "saved", None):
+                    saved.keep(card.item, card.place, card.job == "repair", found)
             shops = [
                 Shop(name=one.name, phone=one.phone, area=one.area, source=one.source)
                 for one in found
@@ -1705,7 +1897,8 @@ class Assistant:
         except Exception:
             logger.exception("The search for shops failed")
         if self.task == task:
-            self._shops = len(shops)
+            self._search_failed = shops is None
+            self._shops = None if shops is None else len(shops)
 
     # What happens by itself
 
@@ -1715,6 +1908,13 @@ class Assistant:
             if self._queued:
                 if time.monotonic() - self._tried_at > QUEUE_SECONDS:
                     self._start(*self._queued)
+                return
+            told = self.state in ("asking", "deciding", "done")
+            if self.task and self._tell_shops and told and not self._still_searching:
+                self._tell_shops = False
+                waiting = self._next_offered
+                self._say(*self._shops_told())
+                self._next_offered = waiting
                 return
             if not self.task or self.state not in ("working", "asking", "deciding", "confirming"):
                 return
@@ -1760,7 +1960,8 @@ class Assistant:
 
     @property
     def _still_searching(self) -> bool:
-        return bool(self._searching and self._searching.is_alive())
+        alive = self._searching and self._searching.is_alive()
+        return bool(alive and self._searched == self.task)
 
     def _waits(self, db: sqlite3.Connection) -> list[str]:
         """The suppliers who are called back so soon that the result should wait for them."""
@@ -1815,6 +2016,14 @@ class Assistant:
     @property
     def _next_step(self) -> tuple[str, str]:
         """An agreed practice price buys nothing, so this says how to buy it for real."""
+        if self._still_searching:
+            self._tell_shops = True
+            return (
+                " I am looking for real shops for it now.",
+                " अब मैं इसके लिए असली दुकानें ढूँढ रही हूँ।",
+            )
+        if self._search_failed:
+            return tuple(f" {one}" for one in self._shops_told())
         if not self._shops:
             return "", ""
         one = self._shops == 1
@@ -2015,6 +2224,12 @@ class Assistant:
                 lines.append(
                     "You are searching the web for real shops."
                     if step["state"] == "live"
+                    else "The web search for real shops is not working right now. So you do not"
+                    " know if there are any. Never say that you found none."
+                    if step["state"] == "failed"
+                    else "You have not looked for real shops yet. You do it if they ask for them,"
+                    " or after their yes to the offer."
+                    if step["state"] == "later"
                     else f"Real shops found on the web: {step['state']}."
                 )
                 continue
@@ -2232,6 +2447,10 @@ class Assistant:
             steps.insert(0, {"who": "shops", "state": "live", "price_paise": None})
         elif self._shops is not None:
             steps.insert(0, {"who": "shops", "state": str(self._shops), "price_paise": None})
+        elif self._search_failed:
+            steps.insert(0, {"who": "shops", "state": "failed", "price_paise": None})
+        elif not self.search_first:
+            steps.insert(0, {"who": "shops", "state": "later", "price_paise": None})
         return steps
 
 
@@ -2251,4 +2470,5 @@ def make_assistant(
         speech=speech,
         translator=translator,
         voice=settings.live_voice_enabled,
+        search_first=not settings.public_demo,
     )

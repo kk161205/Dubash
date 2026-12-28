@@ -149,7 +149,7 @@ export function OfferCard({ deal, label, answer }: OfferProps) {
   );
 }
 
-function stagesOf(task: Task, looking: boolean, working: boolean): Stages {
+function stagesOf(task: Task, search: string | undefined, working: boolean): Stages {
   // A busy supplier is called back before the result, so the bargaining is not over yet.
   const back = working && task.follow_ups.some((call) => call.state === "waiting");
   const talking = task.state === "Talking" || back;
@@ -158,7 +158,7 @@ function stagesOf(task: Task, looking: boolean, working: boolean): Stages {
   const compared = said || (!talking && !working && !!task.report);
   return [
     "done",
-    looking ? "now" : "done",
+    search === "live" ? "now" : search === "failed" || search === "later" ? "next" : "done",
     talking ? "now" : "done",
     compared ? "done" : talking ? "next" : "now",
     said ? "done" : compared && task.state !== "Cancelled" ? "now" : "next",
@@ -170,7 +170,8 @@ type LiveProps = {
   id: string;
   /** This job is still going on, so it changes every second. */
   active: boolean;
-  looking: boolean;
+  /** "live", "failed", "later" or how many real shops were found. An old job has none. */
+  search?: string;
   /** The result has not been told yet. */
   working: boolean;
   best?: string;
@@ -179,7 +180,7 @@ type LiveProps = {
 };
 
 /** The same card for a real job on the server. */
-export function LiveJob({ id, active, looking, working, best, label, more }: LiveProps) {
+export function LiveJob({ id, active, search, working, best, label, more }: LiveProps) {
   const [task, setTask] = useState<Task>();
   useEffect(() => {
     let stopped = false;
@@ -200,6 +201,7 @@ export function LiveJob({ id, active, looking, working, best, label, more }: Liv
   }, [id, active]);
 
   if (!task) return null;
+  const looking = search === "live";
   const repair = task.job === "repair";
   // A busy supplier is called twice, and the newest call counts.
   const talks = new Map<string, Conversation[]>();
@@ -223,12 +225,18 @@ export function LiveJob({ id, active, looking, working, best, label, more }: Liv
           ? `${label.needs}: ${task.must_have.join(", ")}`
           : undefined
       }
-      stages={stagesOf(task, looking, working)}
+      stages={stagesOf(task, search, working)}
       shops={
         looking
           ? label.looking
           : found === 0
-            ? label.none
+            ? search === "failed"
+              ? label.searchFailed
+              : search === "later"
+                ? label.searchLater
+                : search === "0"
+                  ? label.none
+                  : ""
             : found === 1
               ? label.one
               : label.many.replace("#", String(found))

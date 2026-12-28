@@ -8,12 +8,15 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 from test_tasks import READ, TODAY, web
 
 from dubash.assistant import Assistant
 from dubash.clock import now, to_text
 from dubash.consent import leaves_it, says_yes
+from dubash.finder.saved import SavedShops
 from dubash.finder.suppliers import Found
+from dubash.finder.web import SearchFailed
 from dubash.planner.plan import make_plan
 
 WHOLE = {**READ, "place": "Jaipur", "user_language": "English"}
@@ -415,3 +418,125 @@ def test_a_size_and_a_known_brand_in_the_plan(web):
         )
     )
     assert make_plan(llm, "एक 750 watt मिक्सर ग्राइंडर", TODAY).item_spoken.startswith("750 watt")
+
+
+WANI = Found("Wani", "+919829012345", "Jaipur", None, "https://a.in", "a.in")
+
+
+@pytest.fixture
+def website(dubash, monkeypatch):
+    """Like the public website, where the free search must last for everybody."""
+    dubash.search_first, dubash.searches = False, []
+
+    def find(search, llm, item, place, **more):
+        dubash.searches.append((item, place))
+        if isinstance(dubash.found, Exception):
+            raise dubash.found
+        return dubash.found
+
+    dubash.found = [WANI]
+    monkeypatch.setattr("dubash.assistant.find_suppliers", find)
+    return dubash
+
+
+def test_the_website_searches_only_after_a_yes(website, web, db):
+    website.hear("chairs")
+    wait(website, web)
+    assert website.state == "deciding" and not website.searches
+    assert website._steps()[0]["state"] == "later"
+    website.hear("Yes, go ahead")
+    wait(website, web)
+    website.look()
+    said = " ".join(line["text"] for line in website._chat)
+    assert website.state == "done" and len(website.searches) == 1
+    assert "1 real shop" in said and db.execute("SELECT name FROM shops").fetchone()[0] == "Wani"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Now find me real shops for this",
+        "show me some real shops near me",
+        "Can you find actual suppliers for these chairs?",
+        "अब इसके लिए असली दुकानें ढूँढो",
+        "asli dukaan dikhao",
+    ],
+)
+def test_asking_for_real_shops_keeps_the_job_and_the_offer(website, web, words):
+    website.hear("chairs")
+    wait(website, web)
+    task, offer = website.task, website._offer
+    website.hear(words)
+    assert (website.state, website.task, website._offer) == ("deciding", task, offer)
+    wait(website, web)
+    assert len(website.searches) == 1 and "1" in website.line.text
+    website.hear(words)
+    assert len(website.searches) == 1  # They are known now.
+    website.hear("Yes, go ahead")
+    assert website.state == "confirming"
+
+
+def test_real_shops_for_another_thing_are_another_job(website, web):
+    website.hear("chairs")
+    wait(website, web)
+    website.hear("Find me real shops for cement")
+    assert not website.searches
+
+
+@pytest.mark.parametrize("problem", [SearchFailed("full"), HTTPException(429, "full")])
+def test_a_failed_search_never_means_that_there_are_no_shops(website, web, problem):
+    website.hear("chairs")
+    wait(website, web)
+    website.found = problem
+    website.hear("Now find me real shops for this")
+    wait(website, web)
+    assert "is not working right now" in website.line.text and website._shops is None
+    assert website._steps()[0]["state"] == "failed"
+    assert "Never say that you found none" in website._situation()
+    website.found = []
+    website.hear("Now find me real shops for this")
+    wait(website, web)
+    assert "found no real shop" in website.line.text and website._steps()[0]["state"] == "0"
+
+
+def test_the_town_is_asked_for_when_it_is_missing(website, web):
+    website.plans = [{**WHOLE, "place": None}]
+    website._asked = 1
+    website.hear("50 chairs, at most 700")
+    if website.state == "asking":
+        website.hear("no idea")
+    wait(website, web)
+    website.hear("find me real shops")
+    assert "Tell me the area" in website.line.text and website.state == "deciding"
+
+
+def test_saved_shops_need_no_search(website, web, tmp_path):
+    saved = SavedShops(tmp_path / "shops.json")
+    website.search = SimpleNamespace(saved=saved)
+    saved.keep("Plastic  chairs", "Jaipur", False, [WANI])
+    assert saved.get("plastic chairs", "jaipur", False) == [WANI]
+    assert saved.get("plastic chairs", "Pune", False) is None
+    website.hear("chairs")
+    wait(website, web)
+    assert not website.searches and website._shops == 1
+
+
+@pytest.mark.parametrize(
+    ("question", "is_deal"),
+    [
+        ("Shall I lock in the ₹680 offer from Sharma Store?", True),
+        ("Should I finalise it?", True),
+        ("Do you want me to place the order?", True),
+        ("Shall I lock in the ₹600 offer?", False),
+        ("Shall I ask them to confirm the warranty?", False),
+        ("Shall I go ahead with Gupta Traders?", False),
+        ("Would you like to know more?", False),
+    ],
+)
+def test_a_yes_counts_for_a_question_about_this_offer(dubash, web, question, is_deal):
+    dubash.hear("chairs")
+    wait(dubash, web)
+    dubash._proposal = question
+    dubash.hear("Yes, go ahead")
+    assert (dubash.state == "confirming") is is_deal
+    wait(dubash, web)

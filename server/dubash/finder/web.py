@@ -72,7 +72,12 @@ class WebSearch:
         self,
         key: SecretStr | None = None,
         ask: Callable[..., dict[str, Any]] = ask,
+        saved: Any = None,
     ) -> None:
+        # The shops of earlier searches, for everybody who shares this search.
+        self.saved = saved
+        # What the search last refused with, such as 429, for whoever looks after the website.
+        self.refused: int | None = None
         self._key = key
         self._ask = ask
 
@@ -87,6 +92,7 @@ class WebSearch:
         }
         try:
             found = self._ask(body, self._key)["results"]
+            self.refused = None
             return [
                 Page(
                     page["url"],
@@ -98,6 +104,7 @@ class WebSearch:
             ]
         except urllib.error.HTTPError as error:
             logger.warning("The web search answered %s", error.code)
+            self.refused = error.code
             if error.code in (429, 432, 433):
                 raise SearchFailed(
                     "The free web search has reached its limit. Try again later, or add"

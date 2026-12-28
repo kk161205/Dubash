@@ -81,6 +81,8 @@ again: the number of the earlier job that they want done again, or null.
 decision: "no" if they turn down the offer that waits for their answer, otherwise "none".
 less: true if an offer waits for their answer and they want it for a lower price or find it too
   dear, otherwise false. Fewer pieces are not a lower price.
+shops: true if they ask you now to find, show or give them real shops for the job in NOW, so that
+  they can buy it for real. False for "are the shops real?" and for another thing.
 goodbye: true if they are ending the conversation.
 name: their name if they just told you, otherwise null.
 place: the area and town where they live or work if they just told you, in English, otherwise null.
@@ -109,6 +111,7 @@ SCHEMA = {
                 "again": {"type": ["integer", "null"]},
                 "decision": {"type": "string", "enum": ["no", "none"]},
                 "less": {"type": "boolean"},
+                "shops": {"type": "boolean"},
                 "goodbye": {"type": "boolean"},
                 "name": {"type": ["string", "null"]},
                 "place": {"type": ["string", "null"]},
@@ -121,6 +124,7 @@ SCHEMA = {
                 "again",
                 "decision",
                 "less",
+                "shops",
                 "goodbye",
                 "name",
                 "place",
@@ -181,6 +185,7 @@ class Reply(BaseModel):
     again: int | None = None
     decision: Literal["no", "none"] = "none"
     less: bool = False
+    shops: bool = False
     goodbye: bool = False
     name: str | None = None
     place: str | None = None

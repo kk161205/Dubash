@@ -61,6 +61,8 @@ CHARGE = (
 BROUGHT = re.compile(
     r"\s*(?:ho|kar|kr|mil|by|on|is possible|हो|कर|मिल)(?![\u0900-\u0963])", re.IGNORECASE
 )
+# "I can deliver 40 by 2 January" once read as a cost of ₹40.
+WILL_BRING = re.compile(r"\bdeliver(?: (?:all|the|these|your))?\s*$", re.IGNORECASE)
 CHARGE_AFTER = re.compile(
     rf"\s*(?:/-|{RUPEES})?\s*(?:for |ka |ki |ke |का |की |के |extra |more )?(?:the )?{CHARGE}",
     re.IGNORECASE,
@@ -110,6 +112,8 @@ def _is_charge(text: str, found: re.Match[str]) -> bool:
     marked = MARKED.search(text[: found.start()]) or AFTER_MARK.match(text, found.end())
     if not marked and ALL_OF_THEM.search(text[: found.start()]):
         return False  # "Sab 20 deliver kar dunga" is about 20 pieces.
+    if not marked and WILL_BRING.search(text[: found.start()]):
+        return False
     if NOT_A_PRICE.match(text, found.end()):
         return False  # "Delivery of 20 bags" and "delivery 2 January" add no cost.
     after = CHARGE_AFTER.match(text, found.end())

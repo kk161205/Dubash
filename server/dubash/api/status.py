@@ -10,7 +10,7 @@ router = APIRouter(prefix="/api", dependencies=[Depends(local_only)])
 
 
 @router.get("/health")
-def health(request: Request) -> dict[str, bool | str]:
+def health(request: Request) -> dict[str, bool | str | int]:
     """Says which settings are present, never their values.
 
     The host asks every few seconds without a cookie, so this must not make a visitor.
@@ -26,6 +26,7 @@ def health(request: Request) -> dict[str, bool | str]:
         "voice_agent_set": None
         not in (config.sarvam_org_id, config.sarvam_workspace_id, config.sarvam_app_id),
         "can_search": config.tavily_api_key is not None,
+        "search_refused": getattr(request.app.state.search, "refused", None) or 0,
         "can_call": config.real_calls_enabled and not config.public_demo,
         "public_demo": config.public_demo,
         "live_voice_enabled": config.live_voice_enabled,
