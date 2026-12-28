@@ -93,22 +93,22 @@ def test_a_translation_may_never_change_a_name(guard):
             translate.from_english(english, "Tamil", names)
 
 
-def test_a_lost_number_is_tried_again_sentence_by_sentence(guard):
+def test_a_lost_number_is_tried_again_in_parts(guard):
     sent = []
 
     def handle(request):
-        sent.append(json.loads(request.content)["input"])
-        text = "ভালো।" if len(sent) == 1 else f"({sent[-1]})"
+        sent.append(one := json.loads(request.content)["input"])
+        text = "ভালো।" if "40" in one and "650" in one else f"({one})"
         return httpx.Response(
             200, json={"request_id": "r", "translated_text": text, "source_language_code": "x"}
         )
 
     translate = SarvamTranslate(client_that(handle), guard)
-    english = "I am on it: 40 chairs at ₹650. I will tell you."
+    english = "I am on it: 40 chairs, at most ₹650. I will tell you."
     assert translate.from_english(english, "Bengali") == (
-        "(I am on it: 40 chairs at ₹650.) (I will tell you.)"
+        "(I am on it: 40 chairs,) (at most ₹650.) (I will tell you.)"
     )
-    assert len(sent) == 3
+    assert len(sent) == 5
 
 
 @pytest.mark.parametrize("works", [True, False])

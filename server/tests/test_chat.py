@@ -395,9 +395,12 @@ def test_a_whole_new_request_is_not_the_same_as_last_time(chatty, web):
         "job": "buy",
         "limit": "650",
         "best": "325",
+        "supplier": "City Traders",
+        "place": "",
+        "day": "2026-12-27",
+        "ended": "agreed",
     }
-    chatty.restore([], [{**earlier, "best": "325", "supplier": "City Traders", "place": "", "day": "2026-12-27",
-                         "ended": "agreed"}])  # fmt: skip
+    chatty.restore([], [earlier])
     chatty.remember(language="Bengali")
     chatty.replies = [{**JOB, "language": "Bengali", "again": 1}]
     chatty.hear("কলকাতায় ৩০টা স্টিলের বোতল চাই, একটার দাম সর্বোচ্চ ৩০০ টাকা, ২ জানুয়ারির মধ্যে")

@@ -73,14 +73,23 @@ class SarvamTranslate:
         `names` are left exactly as they are.
         """
         names = list(names)
+        return self._in_parts(text.strip(), language, names, [r"(?<=[.!?])\s+", r"(?<=,)\s+"])
+
+    def _in_parts(self, text: str, language: str, names: list[str], cuts: list[str]) -> str:
+        """If a number gets lost, each sentence is translated alone, and then each clause.
+
+        "40 plastic chairs, by 2 January, at most ₹650 each" lost one every time in Bengali, so
+        that the user got English.
+        """
         try:
             return self._translated(text, language, names)
         except NumbersChanged:
-            # A long line once lost a number, and the user got English. Alone, sentences are easy.
-            sentences = re.split(r"(?<=[.!?])\s+", text.strip())
-            if len(sentences) < 2:
-                raise
-            return " ".join(self._translated(one, language, names) for one in sentences)
+            for at, cut in enumerate(cuts, 1):
+                if len(parts := re.split(cut, text)) > 1:
+                    return " ".join(
+                        self._in_parts(one, language, names, cuts[at:]) for one in parts
+                    )
+            raise
 
     def _translated(self, text: str, language: str, names: list[str]) -> str:
         kept = sorted(set(names), key=len, reverse=True)
