@@ -115,6 +115,10 @@ AMOUNT = r"(?:\d[\d,]{2,}|\bhundred\b|\bthousand\b|(?:सौ|हज़ार|ह
 PRICE_WORDS = re.compile(AMOUNT, re.IGNORECASE)
 # Amounts that are not prices: a number of pieces, or the year in a date.
 RIVAL = re.compile(r"(?<![\d,])\d[\d,]{2,}")
+SMALL_PRICE = re.compile(
+    r"(?:(?<=₹)|(?<![\d,.]))\d{1,2}(?:\.\d+)?(?=\s*(?:rupees?|रुपये|रुपए|रुपया)|(?<=₹\d)|(?<=₹\d\d))",
+    re.IGNORECASE,
+)
 NOT_PRICES = re.compile(
     AMOUNT + r"\s*(?:pieces?|pcs|chairs?|units?|पीस|कुर्सि)|\b20[2-3]\d\b", re.IGNORECASE
 )
@@ -374,8 +378,10 @@ class SupplierBrain:
             self._owes_price = True
 
     def _amounts(self, heard: str) -> list[int]:
-        numbers = RIVAL.findall(NOT_PRICES.sub("", with_digits(heard)))
-        return [int(number.replace(",", "")) * 100 for number in numbers]
+        # A price below 100 counts too, if it is said as one: "another shop offers 28 rupees".
+        words = NOT_PRICES.sub("", with_digits(heard))
+        numbers = {*RIVAL.findall(words), *SMALL_PRICE.findall(words)}
+        return [round(float(number.replace(",", "")) * 100) for number in numbers]
 
     def _corrects(self, heard: str) -> bool:
         """The supplier notices its own mistake when it hears the price again."""

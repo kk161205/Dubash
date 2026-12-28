@@ -7,12 +7,13 @@ from datetime import date
 
 import pytest
 from test_assistant import WHOLE, dubash, wait
-from test_tasks import web
+from test_tasks import READ, web
 
 from dubash.assistant import job_in_words
 from dubash.desk.brief import build_brief
-from dubash.desk.offers import confirmed_offers
+from dubash.desk.offers import confirmed_offers, second_opening
 from dubash.desk.terms import Needs, Terms
+from dubash.planner.plan import make_plan
 from dubash.suppliers.brain import SupplierBrain
 from dubash.suppliers.cards import load_card
 from dubash.weigh import Question, answer, price_wished, question_about, wants_less
@@ -97,7 +98,7 @@ def test_the_answers_hold_only_saved_prices():
     english, hindi = answer(
         Question("cheapest"), offers, ["Verma Stores"], "Sharma Store", 700_00, False
     )
-    assert english.startswith("The lowest price in the end is from Gupta Traders: ₹600 each")
+    assert english.startswith("The lowest price in the end is from Gupta Traders, at ₹600 each")
     assert "gives no GST bill, and you need that" in english and "Sharma Store first" in english
     assert "Gupta Traders" in hindi and "₹600" in hindi
     english, _ = answer(Question("why"), offers, ["Verma Stores"], "Sharma Store", 700_00, False)
@@ -210,3 +211,51 @@ def test_the_supplier_remembers_its_offer():
     assert floor <= brain.prices.current < offered
     brain.called_again(floor - 100, date(2027, 1, 1))
     assert brain.prices.asked_for_less() == floor - 100
+
+
+def test_the_second_call_opens_with_the_one_thing_it_is_for(dubash, web, db):
+    dubash.hear("chairs")
+    wait(dubash, web)
+    dubash.hear("a bit less please")
+    wait(dubash, web)
+    row = db.execute("SELECT id FROM conversations WHERE improves_offer IS NOT NULL").fetchone()
+    said = second_opening(db, row["id"])
+    assert "the AI assistant" in said["English"] and "recorded" in said["English"]
+    assert "680 rupees" in said["English"]
+    assert "रिकॉर्ड" in said["Hindi"] and "AI" in said["Hindi"] and "680" in said["Hindi"]
+    assert "700" not in said["English"] + said["Hindi"]
+    first = db.execute("SELECT id FROM conversations WHERE improves_offer IS NULL").fetchone()
+    assert second_opening(db, first["id"]) is None
+    # A shop that offers more hears the lower real price, and never whose it is.
+    db.execute(
+        "UPDATE offers SET price_paise = 72000 WHERE id ="
+        " (SELECT improves_offer FROM conversations WHERE id = ?)",
+        (row["id"],),
+    )
+    said = second_opening(db, row["id"])
+    assert "another shop offers 680 rupees" in said["English"] and "720" in said["Hindi"]
+    assert not any(name in said["English"] for name in NAMES)
+
+
+def test_a_small_rival_price_is_heard():
+    brain = SupplierBrain(load_card("supplier_1"), None, date(2026, 12, 25))
+    heard = "आपने एक का 30 रुपये बताया था, दूसरी दुकान 28 रुपये में देती है"
+    assert sorted(brain._amounts(heard)) == [28_00, 30_00]
+    assert brain._amounts("₹28 for 40 pieces by 1 January") == [28_00]
+    assert brain._amounts("It is 27.5 rupees") == [27_50]
+
+
+@pytest.mark.parametrize(
+    ("words", "delivery"),
+    [
+        ("40 bags for our shop in Jaipur", False),
+        ("40 bags, delivered to my shop", True),
+        ("40 bag chahiye, dukaan tak pahuncha dena", True),
+        ("40 बैग चाहिए। घर पर भेज देना", True),
+        ("40 बैग चाहिए।", False),
+    ],
+)
+def test_a_place_is_no_wish_for_delivery(web, words, delivery):
+    read = json.dumps({**READ, "needs_delivery": True})
+    web.llm.answer = lambda *_, **__: read
+    assert make_plan(web.llm, words, date(2026, 12, 25)).needs.delivery is delivery

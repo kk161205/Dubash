@@ -113,9 +113,9 @@ def _second_call(db: sqlite3.Connection, conversation_id: str, task: sqlite3.Row
     return (
         f"This is your second call today. You already have their offer: {price}"
         f"{', ' + terms if terms else ''}. Do not ask for the price, the number, the day or the"
-        " terms again. After the greeting, say that your customer is choosing now, and ask kindly"
-        f" if they can do a little better than {price}. Whatever they answer, call record_offer"
-        " with their price. If they say no, that is the old price"
+        " terms again. If you have not asked yet, say that your customer is choosing now, and ask"
+        f" kindly if they can do a little better than {price}. Whatever they answer, call"
+        " record_offer with their price. If they say no, that is the old price"
     )
 
 

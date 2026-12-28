@@ -16,7 +16,7 @@ from ..api.tools import run_tool
 from ..config import PROGRAM, Settings
 from ..db import connect, new_id
 from ..desk.brief import NOBODY, AgentBrief, ConfirmBrief, build_brief, build_confirm_brief
-from ..desk.offers import agrees
+from ..desk.offers import agrees, second_opening
 from ..desk.rules import Move
 from ..desk.terms import TOPICS
 from ..llm import talking
@@ -83,7 +83,8 @@ def agent_greeting(brief: AgentBrief | ConfirmBrief) -> str:
     """The first words are fixed, so Dubash always says that it is an AI and records."""
     greetings = json.loads((AGENT / "greeting.json").read_text(encoding="utf-8"))
     # "जी" goes with a name.
-    return _fill(greetings[brief.start_language], brief).replace(f"{NOBODY} जी", NOBODY)
+    said = _fill(greetings[brief.start_language], brief).replace(f"{NOBODY} जी", NOBODY)
+    return said.replace(NOBODY, "my customer") if brief.start_language == "English" else said
 
 
 def _fill(text: str, brief: AgentBrief | ConfirmBrief) -> str:
@@ -140,6 +141,7 @@ class TextSession:
         try:
             build = build_confirm_brief if self._confirming else build_brief
             brief = build(db, self._id)
+            again = None if self._confirming else second_opening(db, self._id)
         finally:
             db.close()
         self._messages = [
@@ -148,6 +150,8 @@ class TextSession:
         ]
         ended_well = False
         greeting: str | None = agent_greeting(brief)
+        if again:
+            greeting = again[brief.start_language]
         if self._brain.card.behaviour.cuts_opening:
             greeting = " ".join(greeting.split()[:OPENING_WORDS]) + "..."
         self._messages.append({"role": "assistant", "content": greeting})

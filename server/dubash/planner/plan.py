@@ -291,6 +291,12 @@ TOTAL_BEFORE = re.compile(
 )
 
 
+WANTS_DELIVERY = re.compile(
+    r"\b(?:deliver\w*|bring|brought|send|sent|ship\w*|bhej\w*|bhijwa\w*|pahun?ch\w*|ghar (?:par|tak|pe)"
+    r"|door ?step|home)\b|[\u0900-\u0963]*(?:डिलीवर|डिलिवर|भेज|भिजवा|पहुँच|पहुंच|घर)"
+    r"|[\u0980-\u0d7f]",
+    re.IGNORECASE,
+)
 # "Nal" is a tap, and "nala" or "nali" is a drain.
 TAP = re.compile(
     r"\bnal\b|(?<![\u0900-\u0963])नल(?![\u0900-\u0963])"
@@ -395,7 +401,8 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
             if read.warranty_months and 0 < read.warranty_months <= 240
             else None,
             brand=_other_brand(read.brand, read.item),
-            delivery=read.needs_delivery,
+            # "For our shop in Jaipur" says where, and not that it must be brought there.
+            delivery=read.needs_delivery and bool(WANTS_DELIVERY.search(words)),
         ),
         can_offer=[] if paper else sorted(set(read.can_offer)),
         shareable_facts=[

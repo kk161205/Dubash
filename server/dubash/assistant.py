@@ -1732,8 +1732,12 @@ class Assistant:
                 " WHERE task_id = ? AND kind = 'quote' ORDER BY conversations.rowid",
                 (self.task,),
             ).fetchall()
+            first = {row["name"]: number for number, row in reversed(list(enumerate(rows)))}
             again = {row["name"] for row in rows if row["state"] == "live"}
-            rows = [row for row in rows if row["id"] in counting]
+            # A shop that is called again keeps its place.
+            rows = sorted(
+                (row for row in rows if row["id"] in counting), key=lambda row: first[row["name"]]
+            )
             terms = {row["id"]: load_terms(db, row["id"]) for row in rows}
             task = db.execute("SELECT * FROM tasks WHERE id = ?", (self.task,)).fetchone()
         finally:

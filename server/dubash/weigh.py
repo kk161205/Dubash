@@ -190,10 +190,16 @@ def _in_full(shop: dict[str, Any], each: Said) -> Said:
     )
 
 
-def _against(shop: dict[str, Any], chosen: dict[str, Any] | None, most: int, each: Said) -> Said:
+def _against(
+    shop: dict[str, Any],
+    chosen: dict[str, Any] | None,
+    most: int,
+    each: Said,
+    start: Said | None = None,
+) -> Said:
     """Why this shop is not the first choice."""
     name, price = shop["name"], with_commas(shop["all_in_paise"])
-    start = f"{name} comes to ₹{price}{each[0]}", f"{name} {each[1]}₹{price} में देते हैं"
+    start = start or (f"{name} comes to ₹{price}{each[0]}", f"{name} {each[1]}₹{price} में देते हैं")
     if shop["problems"]:
         problems = [PROBLEMS[one] for one in shop["problems"]]
         return (
@@ -276,14 +282,21 @@ def answer(
     if question.kind == "cheapest":
         lowest = offers[0]
         full = _in_full(lowest, each)
-        parts.append(
-            (
-                f"The lowest price in the end is from {lowest['name']}: {full[0]}.",
-                f"कुल ख़र्च में सबसे सस्ते {lowest['name']} हैं: {full[1]}।",
+        start = "The lowest price in the end is from", "कुल ख़र्च में सबसे सस्ते"
+        if not chosen or chosen is lowest:
+            parts.append(
+                (
+                    f"{start[0]} {lowest['name']}: {full[0]}.",
+                    f"{start[1]} {lowest['name']} हैं: {full[1]}।",
+                )
             )
-        )
-        if chosen and chosen is not lowest:
-            parts.append(_against(lowest, chosen, most_paise, each))
+        else:
+            price = with_commas(lowest["all_in_paise"])
+            short = (
+                f"{start[0]} {lowest['name']}, at ₹{price}{each[0]}",
+                f"{start[1]} {lowest['name']} हैं, {each[1]}₹{price}",
+            )
+            parts.append(_against(lowest, chosen, most_paise, each, short))
             full = _in_full(chosen, each)
             parts.append(
                 (
@@ -317,14 +330,21 @@ def answer(
                 )
             )
         if chosen:
+            rest = [one for one in others if not one["problems"]]
             least = all(chosen["all_in_paise"] <= one["all_in_paise"] for one in others)
+            fits = all(chosen["all_in_paise"] <= one["all_in_paise"] for one in rest)
             full = _in_full(chosen, each)
             why = (
                 ("because it costs the least in the end", "क्योंकि कुल ख़र्च सबसे कम है")
                 if least
                 else (
-                    "because it is the best that has what you need",
-                    "क्योंकि आपकी ज़रूरत के हिसाब से यही सबसे अच्छा है",
+                    "because it is the cheapest that has what you need",
+                    "क्योंकि आपकी ज़रूरत वालों में यही सबसे सस्ता है",
+                )
+                if fits
+                else (
+                    "because it costs little more and comes with more",
+                    "क्योंकि थोड़े से ज़्यादा में इसमें ज़्यादा मिलता है",
                 )
             )
             parts.append(

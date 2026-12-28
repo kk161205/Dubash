@@ -14,6 +14,7 @@ from ..money import format_rupees, rupees_to_paise
 from ..numbers import with_digits
 from ..planner.days import day_named, day_relative, day_said, weekday_named
 from . import lines
+from .brief import NOBODY
 from .jobs import BUY, Job, count_of, job_of, together, true_reasons
 from .prices import numbers_said, with_rupees
 from .rules import (
@@ -317,8 +318,58 @@ def ask_again_about(db: sqlite3.Connection, offer_id: str, conversation_id: str)
         "INSERT INTO offer_terms SELECT ?, terms FROM offer_terms WHERE conversation_id = ?",
         (conversation_id, old["conversation_id"]),
     )
-    # They have already bargained once, so one kind question is all.
-    db.execute("UPDATE conversations SET impatient_after = 0 WHERE id = ?", (conversation_id,))
+    # They have already bargained once, so one kind question is all. In text the opening asks it.
+    db.execute(
+        "UPDATE conversations SET impatient_after = 0, price_asks = session_type = 'text'"
+        " WHERE id = ?",
+        (conversation_id,),
+    )
+
+
+def second_opening(db: sqlite3.Connection, conversation_id: str) -> dict[str, str] | None:
+    """The first words of a second call, with the one thing it is for. Nothing in it is invented."""
+    row = db.execute(
+        "SELECT conversations.task_id, contact_id, tasks.item, tasks.user_name, offers.price_paise,"
+        " offers.quantity FROM conversations JOIN tasks ON tasks.id = conversations.task_id"
+        " JOIN offers ON offers.id = conversations.improves_offer WHERE conversations.id = ?",
+        (conversation_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    limits, job = load_limits(db, row["task_id"]), job_of(db, row["task_id"])
+    terms = load_terms(db, conversation_id)
+    rival = best_rival_paise(db, row["task_id"], row["contact_id"], limits, terms)
+    price, wanted = format_rupees(row["price_paise"]), count_of(row["quantity"], row["item"])
+    known = row["user_name"] != NOBODY
+    better = rival is not None and rival < row["price_paise"]
+    if better:
+        db.execute(
+            "UPDATE conversations SET lowest_rival_told = ? WHERE id = ?", (rival, conversation_id)
+        )
+    other = format_rupees(rival) if better else ""
+    who = row["user_name"] if known else "My customer"
+    each = job.each if job is BUY else "for the whole job"
+    english = (
+        "Hello, this is Dubash again, the AI assistant, and this call is recorded. You offered"
+        f" {price} rupees {each}{f' for {wanted}' if job is BUY else ''}. "
+        + (
+            f"{who} is choosing now, and another shop offers {other} rupees. Can you do better?"
+            if better
+            else f"{who} is choosing now. Can you do a little better than that?"
+        )
+    )
+    buyer = f"{row['user_name']} जी" if known else "मेरे ग्राहक"
+    what = f"{wanted} के लिए एक का {price} रुपये" if job is BUY else f"पूरे काम के {price} रुपये"
+    hindi = (
+        "नमस्ते जी, मैं AI असिस्टेंट दुभाष फिर से बोल रही हूँ, और यह कॉल रिकॉर्ड हो रही है।"
+        f" आपने {what} बताया था। {buyer} अभी चुन रहे हैं"
+        + (
+            f", और दूसरी दुकान से {other} रुपये का ऑफ़र है। क्या आप इससे कम कर सकते हैं?"
+            if better
+            else "। क्या आप इसमें थोड़ा और कम कर सकते हैं?"
+        )
+    )
+    return {"English": english, "Hindi": hindi}
 
 
 def confirmed_offers(db: sqlite3.Connection, task_id: str) -> list[dict[str, Any]]:
