@@ -64,7 +64,7 @@ from .requests import (
     add_task,
 )
 from .suppliers.market import estimate
-from .weigh import answer, offers_to_weigh, price_wished, question_about, wants_less
+from .weigh import NOT_THE_PRICE, answer, offers_to_weigh, price_wished, question_about, wants_less
 
 logger = logging.getLogger(__name__)
 
@@ -907,6 +907,8 @@ class Assistant:
     def _wishes_for_less(self, words: str, sure: bool = False) -> bool:
         """The best shops are called once more. No offer is given up for it."""
         offer = self._offer_facts(self._offer)
+        # The model once took "why this one?" for a wish.
+        sure = sure and not NOT_THE_PRICE.search(words)
         if not offer or not (sure or wants_less(words, offer["price_paise"])):
             return False
         price = with_commas(offer["price_paise"])
@@ -951,8 +953,13 @@ class Assistant:
         """What the second calls brought, before the result itself."""
         before, wished, names = self._wished
         now_paise = (self._offer_facts(offer) or {}).get("price_paise", before)
+        missed = [name for name in names if name in self._not_reached()]
+        names = [name for name in names if name not in missed]
         asked, asked_hindi = " and ".join(names), " और ".join(names)
-        if now_paise < before:
+        if not names:
+            english = "I called again, but got no answer this time."
+            hindi = "मैंने फिर कॉल किया, पर इस बार जवाब नहीं मिला।"
+        elif now_paise < before:
             english = (
                 f"I asked {asked} again, and it is ₹{with_commas(before - now_paise)} less now."
             )
@@ -960,10 +967,30 @@ class Assistant:
         else:
             english = f"I asked {asked} again, but the best price stays the same."
             hindi = f"मैंने {asked_hindi} से फिर पूछा, पर सबसे अच्छा दाम वही रहा।"
-        if wished and wished < now_paise:
+        if names and missed:
+            english += f" I could not speak to {' and '.join(missed)} this time."
+            hindi += f" इस बार {' और '.join(missed)} से बात नहीं हो पाई।"
+        if names and wished and wished < now_paise:
             english += f" Nobody will do it for ₹{with_commas(wished)}."
             hindi += f" ₹{with_commas(wished)} में कोई तैयार नहीं है।"
         return {"English": english + " ", "Hindi": hindi + " "}
+
+    def _not_reached(self) -> set[str]:
+        """The shops whose second call was cut off, or who had no time for it."""
+        db = connect(self.database)
+        try:
+            return {
+                row["name"]
+                for row in db.execute(
+                    "SELECT name FROM conversations JOIN contacts ON contacts.id = contact_id"
+                    " WHERE task_id = ? AND improves_offer IS NOT NULL"
+                    " AND (conversations.state = 'interrupted' OR outcome IS NULL"
+                    " OR outcome = 'busy')",
+                    (self.task,),
+                )
+            }
+        finally:
+            db.close()
 
     def _decide(self, words: str) -> None:
         answer, over = says_yes(words), leaves_it(words)
@@ -1850,13 +1877,24 @@ class Assistant:
                 "Hindi": f"मैंने {'तीन' if three else 'चार'} AI सप्लायरों से बात की। ",
             }
         self._report_at, self._offer = written, offer
-        self._speak(intro.get(language, "") + text, language, offer=self._offer_facts(offer))
+        if language not in intro:
+            intro[language] = self._translated(intro["English"], language)
+        self._speak(intro[language] + text, language, offer=self._offer_facts(offer))
         if offer:
             self.state = "deciding"
         else:
             # The next words, such as "then 750", continue this request.
             self._said.append("Dubash found no offer within that price.")
             self.state = "asking"
+
+    def _translated(self, english: str, language: str) -> str:
+        """A few words before the report, or nothing if they cannot be translated."""
+        names = [one["who"] for one in self._steps() if one["who"] != "shops"]
+        try:
+            return self.translator.from_english(english.strip(), language, names) + " "
+        except Exception as problem:
+            logger.warning("This is left out: %s", type(problem).__name__)
+            return ""
 
     def _say_changed(self) -> None:
         """The deal was not confirmed. The report is old now, so only the best offer is told."""

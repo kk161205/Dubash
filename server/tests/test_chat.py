@@ -5,6 +5,7 @@
 import json
 import threading
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
@@ -406,3 +407,61 @@ def test_a_whole_new_request_is_not_the_same_as_last_time(chatty, web):
     chatty.hear("কলকাতায় ৩০টা স্টিলের বোতল চাই, একটার দাম সর্বোচ্চ ৩০০ টাকা, ২ জানুয়ারির মধ্যে")
     assert chatty.state == "working" and not chatty._again
     wait(chatty, web)
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "આ જ કેમ?",
+        "এটাই কেন?",
+        "ಇದೇ ಯಾಕೆ?",
+        "ഇത് എന്തുകൊണ്ട്?",
+        "हाच का?",
+        "ଏହି ଦୋକାନ କାହିଁକି?",
+        "ਇਹੀ ਕਿਉਂ?",
+        "ஏன் இந்த கடை?",
+        "ఇదే ఎందుకు?",
+        "সবচেয়ে সস্তা কোনটা?",
+        "સૌથી સસ્તું કયું?",
+    ],
+)
+def test_why_this_one_calls_nobody_in_any_language(chatty, web, words):
+    chatty.hear("chairs")
+    wait(chatty, web)
+    asked = len(chatty.prompts)
+    chatty.hear(words)
+    assert chatty.state == "deciding" and len(chatty.prompts) == asked
+    assert "Sharma Store" in chatty.line.text
+
+
+def test_a_why_is_no_wish_even_if_the_model_says_so(chatty, web):
+    chatty.hear("chairs")
+    wait(chatty, web)
+    chatty.replies = [{**BENGALI, "less": True, "reply": "City Traders.", "english": "City."}]
+    chatty.hear("সিটি কেন")
+    assert chatty.state == "deciding"
+
+
+def test_what_the_second_calls_brought_is_told_in_every_language(chatty, web, db):
+    def from_english(text, language, names=()):
+        return f"{language}: {text}"
+
+    chatty.translator = web.manager._translator = SimpleNamespace(from_english=from_english)
+    chatty.hear("કુરસીઓ જોઈએ")
+    wait(chatty, web)
+    assert chatty.line.text.startswith("Gujarati: I spoke to four AI suppliers. Gujarati:")
+    chatty.hear("થોડું ઓછું થશે?")
+    wait(chatty, web)
+    assert chatty.line.text.startswith("Gujarati: I asked ")
+
+
+def test_a_shop_that_was_not_reached_again_is_named(chatty, web, db):
+    chatty.hear("chairs")
+    wait(chatty, web)
+    chatty.hear("a bit less please")
+    names = chatty._wished[2]
+    web.manager.wait(chatty.task)
+    db.execute("UPDATE conversations SET outcome = 'busy' WHERE improves_offer IS NOT NULL")
+    db.commit()
+    assert "got no answer" in chatty._after_wish(chatty._offer)["English"]
+    assert len(names) == 2

@@ -163,7 +163,7 @@ def test_a_failed_second_call_loses_nothing(dubash, web, db, monkeypatch):
     dubash.hear("ask them for a little less")
     wait(dubash, web)
     assert dubash.state == "deciding" and dubash._offer == best
-    assert "stays the same" in dubash.line.text and "₹680" in dubash.line.text
+    assert "got no answer" in dubash.line.text and "₹680" in dubash.line.text
     assert all(step["price_paise"] for step in dubash._steps() if step["who"] != "shops")
 
 

@@ -61,17 +61,41 @@ WISHES = re.compile(
 )
 
 WHICH = re.compile(
-    r"\b(?:which|who|whose|kaun\w*|kis\w*|konsa)\b|कौन|किस|\?|\btell me\b|बता", re.IGNORECASE
+    r"\b(?:which|who|whose|kaun\w*|kis\w*|konsa)\b|कौन|किस|\?|\btell me\b|बता"
+    r"|কোন|কে সব|કયુ|કઈ|કોણ|ಯಾವ|ಯಾರ|ഏത|ആര|कोण|କେଉଁ|କିଏ|ਕਿਹੜ|ਕੌਣ|எது|எந்த|யார்|ఏది|ఎవర",
+    re.IGNORECASE,
 )
 CHEAPEST = re.compile(
-    r"\b(?:cheapest|lowest|least|sab ?se (?:sast[aei]|kam))\b|सबसे (?:सस्त|कम)", re.IGNORECASE
+    r"\b(?:cheapest|lowest|least|sab ?se (?:sast[aei]|kam))\b|सबसे (?:सस्त|कम)"
+    r"|সবচেয়ে (?:সস্ত|কম)|সবথেকে (?:সস্ত|কম)|સૌથી (?:સસ્ત|ઓછ)|(?:ಅತಿ|ಅತ್ಯಂತ|ಎಲ್ಲಕ್ಕಿಂತ) (?:ಕಡಿಮೆ|ಅಗ್ಗ)"
+    r"|ഏറ്റവും (?:കുറ|വില ?കുറ)|सर्वात (?:स्वस्त|कमी)|ସବୁଠା?ରୁ (?:ଶସ୍ତା|କମ)|ਸਭ ਤੋਂ (?:ਸਸਤ|ਘੱਟ)"
+    r"|(?:மிகவும்|மிக|ரொம்ப|எல்லாவற்றிலும்) ?(?:குறை|மலிவ|கம்மி)"
+    r"|(?:అన్నిటికంటే|అన్నింటికంటే|అతి|అత్యంత) (?:తక్కువ|చౌక)",
+    re.IGNORECASE,
 )
-FIND_IT = re.compile(r"\b(?:find|get|buy|need|want|chahiye|dila\w*)\b|चाहिए|दिला|ढूँढ", re.IGNORECASE)
-WHY = re.compile(r"\b(?:why|kyo?n|kyun?)\b|क्यों|क्यूँ|क्यूं", re.IGNORECASE)
-NOT = re.compile(r"\b(?:not|didn.?t|nahi\w*|na)\b|नहीं", re.IGNORECASE)
+FIND_IT = re.compile(
+    r"\b(?:find|get|buy|need|want|chahiye|dila\w*)\b|चाहिए|दिला|ढूँढ"
+    r"|চাই|লাগবে|જોઈએ|ಬೇಕು|വേണം|हवा आहे|हवी|हवे|पाहिजे|ଦରକାର|ਚਾਹੀਦ|வேண்டும்|కావాలి",
+    re.IGNORECASE,
+)
+# "का" is Hindi for "of", so the Marathi "why" counts only with a word beside it.
+WHY = re.compile(
+    r"\b(?:why|kyo?n|kyun?)\b|क्यों|क्यूँ|क्यूं"
+    r"|কেন|કેમ|શા માટે|ಯಾಕೆ|ಏಕೆ|എന്തുകൊണ്ട|എന്തിന്|എന്താ കാരണം"
+    r"|(?<![\u0900-\u0963])(?:का निवड|(?:हेच|हाच|हीच|हे|हा|ही) का)"
+    r"|कशामुळे|କାହିଁକି|ਕਿਉਂ|ஏன்|ఎందుకు",
+    re.IGNORECASE,
+)
+NOT = re.compile(
+    r"\b(?:not|didn.?t|nahi\w*|na)\b|नहीं|(?<!\S)না(?![^\s?.।])|নয়|નહીં|નથી|ಅಲ್ಲ|ಇಲ್ಲ|ഇല്ല|അല്ല|नाही|ନୁହେଁ|ନାହିଁ"
+    r"|ਨਹੀਂ|இல்லை|కాదు|లేదు",
+    re.IGNORECASE,
+)
 CHOSEN = re.compile(
     r"\b(?:this|that|it|him|her|them|these|one|cho\w+|pick\w*|recommend\w*|best|select\w*|yeh?|ye|is\w*"
-    r"|chun\w*|wahi|yahi)\b|यही|यह|इस|इन|चुन|वही|बेहतर",
+    r"|chun\w*|wahi|yahi)\b|यही|यह|इस|इन|चुन|वही|बेहतर"
+    r"|এই|এটা|এটি|একে|এদের|ওটা|বেছে|આ જ|આને|(?<!\S)આ(?!\S)|એ જ|પસંદ|ಇದ|ಇವ|ಅದೇ|ಆಯ್ಕೆ|ഇത|ഇവ|തിരഞ്ഞെടു"
+    r"|हेच|हाच|हीच|हे|हा|ही|निवड|ଏହି|ଏହା|ଏଇ|ବାଛି|ਇਹ|ਇਸ|ਚੁਣ|இது|இதை|இந்த|இவ|தேர்|ఇది|ఇదే|ఈ |దీన్ని|వీర|ఎంచు",
     re.IGNORECASE,
 )
 COMPARED = re.compile(
