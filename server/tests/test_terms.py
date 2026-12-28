@@ -497,6 +497,8 @@ def test_the_report_names_what_a_little_more_buys(
         "Can you take it today? It is ₹325.",
         "If you take it now, 320.",
         "Will you take it?",
+        "You must take it today at this price.",
+        "You have to take it all.",
         "Delivery is included. You take it today, okay.",
     ],
 )

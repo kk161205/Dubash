@@ -170,37 +170,54 @@ def named(words: str, names: list[str]) -> str | None:
     return None
 
 
-PICKS = re.compile(
-    r"\b(?:go with|go ahead with|take|choose|pick|prefer|want|book|order|instead|yes|ok|okay"
-    r"|haan|han|wal[aei]|le lo|lelo|chahiye|chun\w*|pakka|final|confirm|kar do|kardo|better)\b"
-    r"|हाँ|हां|वाला|वाले|वाली|ले लो|ले लीजिए|चाहिए|चुन|पक्का|फ़ाइनल|फाइनल|ठीक|कर दो|कर दीजिए|से ही",
+# What may stand beside a shop's name in "ok, go with City Traders". Any other word, such as
+# "remove", "cheaper" or "when", means that they did not simply take that shop.
+PICKING = re.compile(
+    r"(?:yes|ok|okay|haa?n|ji|theek|thik|hai|then|so|go|going|ahead|with|let'?s"
+    r"|take|i|i'?ll|i'?d|like|want|prefer|choose|pick|confirm|order|from|instead|please|the|one|offer|shop"
+    r"|mujhe|hume?in|wal[aei]|chahiye|se|hi|le|lo|lelo|lijiye"
+    r"|ke|saa?th|pakka|karo|kardo|dedo|dijiye"
+    r"|हाँ|हां|जी|ठीक|है|मुझे|हमें|वाला|वाले|वाली|चाहिए|से|ही|ले|लो|लीजिए|के|साथ|पक्का|कर|दे|करो|दो|दीजिए|ऑफ़र|ऑफर)",
     re.IGNORECASE,
 )
 WITH_WARRANTY = re.compile(
-    r"\b(?:one|offer|shop) (?:with|that has|that gives) (?:the |a )?(?:\S+ )?(?:warranty|guarantee)"
-    r"|\b(?:warranty|guarantee) (?:wal[aei]|one)\b|(?:वारंटी|गारंटी) (?:के साथ )?वाल",
+    r"\b(?:one|offer|shop) (?:with|that has|that gives) (?:the |a )?(?:\S+ )?(?:warranty"
+    r"|guarantee)\b"
+    r"|\b(?:warranty|guarantee) (?:wal[aei]|one)\b|(?:वारंटी|गारंटी) (?:के साथ )?वाल[ाेी]",
     re.IGNORECASE,
 )
+SHOP_WORD = r"(?:\s+(?:stores?|traders?|स्टोर\S*|ट्रेडर\S*))?"
+
+
+def _only_takes(rest: str) -> bool:
+    # "Will" and "do" alone begin a question.
+    rest = re.sub(r"\bi (?:will|would)\b", "i'll", rest, flags=re.IGNORECASE)
+    rest = re.sub(r"\b(kar|de) do\b", r"\1do", rest, flags=re.IGNORECASE)
+    return "?" not in rest and all(
+        PICKING.fullmatch(word) for word in re.findall(r"[^\s,.।!]+", rest)
+    )
 
 
 def picked(words: str, offers: list[dict[str, Any]], chosen_id: str | None) -> dict | None:
-    """The other offer that the user takes instead of the one they were told first."""
-    if WHY.search(words) or NOT.search(words) or "?" in words or len(words.split()) > 14:
-        return None
+    """The other offer that the user takes instead of the one they were told first.
+
+    It is easy to miss on purpose. A miss costs one more sentence, and a wrong one the trust."""
     others = [one for one in offers if one["id"] != chosen_id]
     if WITH_WARRANTY.search(words):
         able = [one for one in others if one["terms"].warranty_months]
-        return able[0] if len(able) == 1 else None
-    if not PICKS.search(words) and len(words.split()) > 3:
-        return None
-    hit = [one for one in offers if named(words, [one["name"]])]
-    # "In another city" does not name City Traders.
-    if len(hit) != 1 or hit[0]["id"] == chosen_id:
-        return None
-    one = hit[0]["name"].lower()
-    if one.startswith("city ") and re.search(r"\bcity\b(?! (?:trad|wal))", words, re.IGNORECASE):
-        return None
-    return hit[0]
+        takes = _only_takes(WITH_WARRANTY.sub("", words))
+        return able[0] if takes and len(able) == 1 else None
+    for one in others:
+        first = one["name"].split()[0]
+        also = IN_HINDI.get(first.lower(), re.escape(first))
+        name = (
+            rf"(?<![\w\u0900-\u0963])(?:{re.escape(one['name'])}|(?:{re.escape(first)}|{also}){SHOP_WORD})"
+            r"(?![\w\u0900-\u0963])"
+        )
+        rest, found = re.subn(name, "", words, flags=re.IGNORECASE)
+        if found == 1 and _only_takes(rest):
+            return one
+    return None
 
 
 def without_name(words: str, name: str) -> str:

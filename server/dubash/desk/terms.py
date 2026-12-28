@@ -128,7 +128,6 @@ ONLY_YES = re.compile(
 PICK_IT_UP = re.compile(
     r"\bkhud (?:hi |aa ?kar |aa ?ke )*(?:le ?ja\w*|utha\w*|aa ?kar)\b|\b(?:you|yourself) "
     r"(?:have to |must |can |will have to |need to )?(?:collect|pick (?:it |them )?up)\b"
-    r"|\byou (?:have to|must|will have to|need to) take (?:it|them)\b"
     r"|\btake (?:it|them) (?:away )?yourself\b"
     r"|\btake (?:it|them) from (?:the|our|my) (?:shop|store|godown|warehouse)\b"
     r"|\b(?:no|not|don.?t|do not) deliver\w*\b(?! (?:charges?|cost|fees?|extra))"
