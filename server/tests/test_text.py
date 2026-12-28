@@ -6,12 +6,14 @@ from datetime import date
 from types import SimpleNamespace
 
 import pytest
+from conftest import NEEDED_BY
 from test_suppliers import FakeLLM, thought
 
 from dubash.api import tools
 from dubash.conversations.guards import calls_it_fine, safe_reaction
 from dubash.conversations.store import Turn, language_of
 from dubash.conversations.text import TextSession, agent_prompt, agent_tools
+from dubash.desk.approvals import approve_offer, start_confirming
 from dubash.desk.brief import NOBODY, ConfirmBrief, build_brief
 from dubash.desk.rules import Move
 from dubash.scenarios import (
@@ -303,3 +305,48 @@ def test_a_user_without_a_name_is_my_customer():
     prompt = agent_prompt(brief)
     assert "your customer has approved their offer" in prompt and NOBODY not in prompt
     assert '"my customer" in English' in prompt
+
+
+CONFIRMING = [thought("जी हाँ, दो मिनट हैं। बताइए, क्या चाहिए?"), thought("हाँ, सही है।")]
+
+
+@pytest.fixture
+def confirming(db, settings, task, new_talk, confirmed_offer):
+    def run(answers, *messages):
+        confirmed_offer(new_talk("Supplier 1"), 650, final=True)
+        db.execute("UPDATE tasks SET state = 'AwaitingDealApproval'")
+        offer = db.execute("SELECT id FROM offers WHERE valid = 1").fetchone()[0]
+        conversation = start_confirming(db, approve_offer(db, task, offer), "text")
+        brain = SupplierBrain(load_card("supplier_1"), FakeLLM(*answers), date(2026, 12, 25))
+        brain.already_offered(65000, date.fromisoformat(NEEDED_BY))
+        session = TextSession(settings, FakeDubash(*messages), brain, conversation, confirming=True)
+        session.run()
+        state = db.execute("SELECT state FROM tasks").fetchone()[0]
+        return [turn.text for turn in session.turns if turn.speaker == "dubash"], state
+
+    return run
+
+
+APPROVED = {"price_rupees": 650, "quantity": 50, "delivery_date": NEEDED_BY}
+
+
+def test_two_minutes_is_no_yes_to_an_order(confirming):
+    """From the critic's live job: the shop had heard no price, and the deal was called done."""
+    said, state = confirming(
+        CONFIRMING,
+        says(None, confirm_terms=APPROVED),
+        # The clear yes needs no request to the model.
+        says("आपका ऑर्डर कन्फर्म हो गया है। नमस्ते।", finish_conversation={"outcome": "offer"}),
+    )
+    assert "650 रुपये" in said[1] and "50" in said[1] and said[1].endswith("यह सही है?")
+    assert "कन्फर्म" in said[2] and state == "Agreed"
+
+
+def test_it_never_says_confirmed_too_early(confirming):
+    said, state = confirming(
+        CONFIRMING,
+        says("आपका ऑर्डर कन्फर्म हो गया है।"),
+        says(None, confirm_terms=APPROVED),
+        says("धन्यवाद, नमस्ते।", finish_conversation={"outcome": "offer"}),
+    )
+    assert not any("कन्फर्म" in text for text in said) and state == "Agreed"

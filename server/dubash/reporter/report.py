@@ -143,21 +143,37 @@ def _cheaper(good: list[dict[str, Any]], names: dict[str, str]) -> dict[str, Any
 
 
 def _instead(good: list[dict[str, Any]], names: dict[str, str]) -> dict[str, Any] | None:
-    """The next offer that costs a little more and has fewer drawbacks than the best one."""
+    """The next offer that costs a little more and has something that the best one lacks.
+
+    One without a drawback of its own comes first."""
     best = good[0]
+    has = best["terms"].drawbacks()
+    found = []
     for one in good[1:]:
-        lacks, has = one["terms"].drawbacks(), best["terms"].drawbacks()
-        gains = [] if set(lacks) - set(has) else _gains(one, best, names)
-        better = len(lacks) < len(has) or gains
-        if better and one["all_in_paise"] <= best["all_in_paise"] * CLOSE:
-            return {
-                "name": names[one["contact_id"]],
-                "in the end": f"₹{with_commas(one['all_in_paise'])}",
-                "more": one["all_in_paise"] - best["all_in_paise"],
-                "terms": one["terms"],
-                "gains": gains,
-            }
-    return None
+        gains = _gains(one, best, names)
+        lacks = one["terms"].drawbacks()
+        if (len(lacks) < len(has) or gains) and one["all_in_paise"] <= best["all_in_paise"] * CLOSE:
+            found.append((one, gains, [name for name in lacks if name not in has]))
+    if not found:
+        return None
+    one, gains, worse = min(found, key=lambda other: bool(other[2]))
+    return {
+        "name": names[one["contact_id"]],
+        "in the end": f"₹{with_commas(one['all_in_paise'])}",
+        "more": one["all_in_paise"] - best["all_in_paise"],
+        "terms": one["terms"],
+        "gains": gains,
+        "worse": worse,
+    }
+
+
+def _but(other: dict[str, Any], hindi: bool) -> str:
+    """What the dearer offer lacks itself."""
+    if not (worse := other.get("worse")):
+        return ""
+    if hindi:
+        return f" पर {other['name']}: {', '.join(DRAWBACKS[one][1] for one in worse)}।"
+    return f" But {other['name']} {listed([HAS_DRAWBACK[one] for one in worse], 'and')}."
 
 
 def _trade_off(facts: dict[str, Any], hindi: bool) -> str:
@@ -173,13 +189,13 @@ def _trade_off(facts: dict[str, Any], hindi: bool) -> str:
         price += f", यानी {more} ज़्यादा" if other["more"] > 0 else ""
         return (
             f"{name} {price}, पर {' और '.join(one[1] for one in gains)}।"
-            f" {' और '.join(one[3] for one in gains)}।"
+            f" {' और '.join(one[3] for one in gains)}।{_but(other, hindi)}"
         )
     price = f"{other['in the end']}{each[0]}"
     price += f", {more} more," if other["more"] > 0 else ""
     return (
         f"{name} asks {price} but {' and '.join(one[0] for one in gains)}."
-        f" {' and '.join(one[2] for one in gains)}."
+        f" {' and '.join(one[2] for one in gains)}.{_but(other, hindi)}"
     )
 
 
@@ -217,7 +233,8 @@ def _drawbacks(facts: dict[str, Any], hindi: bool) -> str:
         gap = f"सिर्फ़ {more} ज़्यादा, " if other["more"] > 0 else ""
         cost = f", {cost}" if cost else ""
         also = "".join(f" और {one[1]}" for one in other.get("gains", []))
-        return f"{said} {other['name']} {gap}{other['in the end']} में देते हैं{cost}{also}।"
+        offer = f"{other['name']} {gap}{other['in the end']} में देते हैं{cost}{also}"
+        return f"{said} {offer}।{_but(other, hindi)}"
     gap = f", only {more} more{each}" if other["more"] > 0 else ""
     price = f"{other['in the end']}{each}{f' {cost}' if cost else ''}"
     terms: Terms = other["terms"]
@@ -238,8 +255,9 @@ def _drawbacks(facts: dict[str, Any], hindi: bool) -> str:
     parts = [good[name] for name in open_ones if good[name]]
     if unsaid := [topics[name] for name in open_ones if not good[name]]:
         parts.append(f"said nothing about {listed(unsaid, 'or')}")
+    parts += [one[0] for one in other.get("gains", []) if one[0] not in parts]
     also = " and ".join(parts)
-    return f"{said} {other['name']} comes to {price}{gap}, and {also}."
+    return f"{said} {other['name']} comes to {price}{gap}, and {also}.{_but(other, hindi)}"
 
 
 def gather_facts(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:

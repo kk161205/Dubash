@@ -64,7 +64,9 @@ class Scripted:
         if system.startswith("You know what things cost"):
             self.priced = messages[1]["content"]
             return json.dumps({"like": "it", "one_low": 650, "one_high": 750})
-        return json.dumps({"say": SHOP_SAYS, "goodbye": False})
+        changed = "you still stand by it" in system and self.confirm_price != self.price
+        say = "नहीं, अब डिलीवरी अलग से लगेगी।" if changed else SHOP_SAYS
+        return json.dumps({"say": say, "goodbye": False})
 
     def chat(self, messages, **options):
         if self.gate:

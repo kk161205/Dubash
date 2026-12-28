@@ -269,6 +269,31 @@ def test_a_place_is_no_wish_for_delivery(web, words, delivery):
     assert make_plan(web.llm, words, date(2026, 12, 25)).needs.delivery is delivery
 
 
+@pytest.mark.parametrize(
+    ("words", "asks"),
+    [
+        ("40 chairs, a warranty would be nice", True),
+        ("40 कुर्सियाँ, वारंटी हो तो अच्छा है", True),
+        ("40 chairs", False),
+    ],
+)
+def test_a_wish_for_a_warranty_is_kept(web, words, asks):
+    web.llm.answer = lambda *_, **__: json.dumps(READ)
+    needs = make_plan(web.llm, words, date(2026, 12, 25)).needs
+    assert needs.asks_warranty is asks and needs.warranty_months is None
+
+
+def test_a_cheaper_offer_is_not_called_about_as_good():
+    offers = [
+        offer("Sharma Store", 835, Terms(gst="included", warranty_months=6)),
+        offer("City Traders", 795, Terms(gst="included", warranty_months=6)),
+    ]
+    asked = Question("why_not", "City Traders")
+    english, hindi = answer(asked, offers, [], "Sharma Store", 900_00, False)
+    assert "City Traders comes to ₹795 each, ₹40 less." in english
+    assert "₹40 कम" in hindi and "as good" not in english
+
+
 def test_a_dearer_offer_says_what_the_money_buys():
     offers = [
         offer("Sharma Store", 225),

@@ -39,8 +39,70 @@ def task_state(db: sqlite3.Connection) -> str:
 
 def test_exact_terms_match(api, db, task, held):
     talk = start_confirming(db, approve_offer(db, task, held), "replay")
-    assert confirm(api, talk).json()["result"] == "MATCH"
+    first = confirm(api, talk).json()
+    assert first["status"] == "READ_OUT" and task_state(db) == "Confirming"
+    assert confirm(api, talk, seconds=2).json()["status"] == "READ_OUT"  # Nobody could answer yet.
+    assert confirm(api, talk, seconds=9).json()["result"] == "MATCH"
     assert task_state(db) == "Agreed"
+
+
+READ_IT = "To confirm: 650 rupees each, all 50 pieces, by 1 January. Is that right?"
+
+
+@pytest.mark.parametrize(
+    ("answer", "result"),
+    [
+        ("Yes, that is right.", "MATCH"),
+        ("हाँ जी, सही है।", "MATCH"),
+        ("Yes, 650 rupees, 50 pieces by 1 January.", "MATCH"),
+        ("Yes, right, GST is included.", "MATCH"),
+        ("जी हाँ, दो मिनट हैं। बताइए, क्या चाहिए?", None),
+        ("Hello? Who is this?", None),
+        ("Yes, but GST is extra.", "CHANGED"),
+        ("Yes, right, delivery is extra.", "CHANGED"),
+        ("Yes, but only 30 pieces.", None),
+        ("Yes, right, by 5 January.", None),
+        ("No, that is wrong.", None),
+        ("Yes, but it is 690 rupees now.", "CHANGED"),
+    ],
+)
+def test_only_a_yes_to_the_whole_order_confirms_it(api, db, task, held, answer, result):
+    talk = start_confirming(db, approve_offer(db, task, held), "text")
+    turns = [["dubash", "Hello"], ["supplier", "Yes?"], ["dubash", READ_IT], ["supplier", answer]]
+    assert confirm(api, talk, turns=turns).json().get("result") == result
+    states = {"MATCH": "Agreed", "CHANGED": "AwaitingDealApproval", None: "Confirming"}
+    assert task_state(db) == states[result]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Asha has approved your offer.",
+        "650 rupees each, by 1 January. Is that right?",
+        "650 rupees each for 50 pieces. Is that right?",
+        "50 pieces by 1 January. Is that right?",
+    ],
+)
+def test_a_yes_to_less_than_the_whole_order_confirms_nothing(api, db, task, held, said):
+    talk = start_confirming(db, approve_offer(db, task, held), "text")
+    turns = [["dubash", said], ["supplier", "जी हाँ, सही है।"]]
+    first = confirm(api, talk, turns=turns).json()
+    assert first["status"] == "READ_OUT" and "result" not in first
+    # The sentence of the desk counts as the whole order, in both languages.
+    assert "₹" not in first["ready"] and "650" in first["ready"] and "50" in first["ready"]
+    turns += [["dubash", first["ready"]], ["supplier", "हाँ, सही है।"]]
+    assert confirm(api, talk, turns=turns).json()["result"] == "MATCH"
+
+
+def test_an_unclear_shop_is_not_asked_for_ever(api, db, task, held):
+    talk = start_confirming(db, approve_offer(db, task, held), "text")
+    turns = []
+    for _ in range(3):
+        turns += [["dubash", READ_IT], ["supplier", "Hello?"]]
+        assert confirm(api, talk, turns=turns).json()["status"] == "READ_OUT"
+    turns += [["dubash", READ_IT], ["supplier", "Hello?"]]
+    assert confirm(api, talk, turns=turns).json()["status"] == "NOT_CLEAR"
+    assert task_state(db) == "Confirming"
 
 
 @pytest.mark.parametrize(
@@ -55,7 +117,8 @@ def test_exact_terms_match(api, db, task, held):
 )
 def test_any_change_returns_to_the_user(api, db, task, held, change):
     talk = start_confirming(db, approve_offer(db, task, held), "replay")
-    assert confirm(api, talk, **change).json()["result"] == "CHANGED"
+    confirm(api, talk)
+    assert confirm(api, talk, seconds=5, **change).json()["result"] == "CHANGED"
     assert task_state(db) == "AwaitingDealApproval"
     # Saying the right terms afterwards does not undo it.
     assert confirm(api, talk, seconds=9).json()["result"] == "CHANGED"

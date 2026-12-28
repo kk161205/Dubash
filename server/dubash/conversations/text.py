@@ -16,13 +16,14 @@ from ..api.tools import run_tool
 from ..config import PROGRAM, Settings
 from ..db import connect, new_id
 from ..desk.brief import NOBODY, AgentBrief, ConfirmBrief, build_brief, build_confirm_brief
+from ..desk.confirming import agrees_to_all, answer_to_read_out, load_approved
 from ..desk.offers import agrees, second_opening
 from ..desk.rules import Move
 from ..desk.terms import TOPICS
 from ..llm import talking
 from ..numbers import with_digits
 from ..suppliers.brain import SupplierBrain
-from .guards import HUMAN_CLAIM, ORDERS, calls_it_fine
+from .guards import HUMAN_CLAIM, ORDERS, calls_it_fine, says_confirmed
 from .store import Turn, language_in_talk, language_of, outcome_of, save_conversation
 
 AGENT = PROGRAM / "agent"
@@ -52,6 +53,12 @@ ORDERS_NOTHING = (
 AGREES_NOTHING = (
     "(Nobody heard that. You called a price fine or agreed to something. Only the buyer decides."
     " Say it again in the same language, without any opinion on the price.)"
+)
+
+
+NOT_CONFIRMED_YET = (
+    "(Nobody heard that. Nothing is confirmed yet, because the shop has not agreed to the whole"
+    " order. Call confirm_terms, or say it again without that.)"
 )
 
 
@@ -116,8 +123,12 @@ GOODBYE = {
 
 
 def _saves(confirmed: bool) -> SimpleNamespace:
-    """What the model sends when it saves an offer. This one is made by code."""
-    save = SimpleNamespace(name="record_offer", arguments=json.dumps({"confirmed": confirmed}))
+    return _calls("record_offer", confirmed=confirmed)
+
+
+def _calls(name: str, **values: Any) -> SimpleNamespace:
+    """What the model sends when it uses a tool. This one is made by code."""
+    save = SimpleNamespace(name=name, arguments=json.dumps(values))
     return SimpleNamespace(
         content="", tool_calls=[SimpleNamespace(id=new_id("saved"), function=save)]
     )
@@ -227,7 +238,8 @@ class TextSession:
                 human = HUMAN_CLAIM.search(message.content)
                 orders = not self._confirming and ORDERS.search(message.content)
                 fine = not self._confirming and calls_it_fine(message.content)
-                if wrong or human or orders or fine:
+                early = self._confirming and says_confirmed(message.content) and not self._matched()
+                if wrong or human or orders or fine or early:
                     # The model misheard a price, such as 270 for 260. It must not be said.
                     wrong_at = wrong_at or len(self._messages)
                     corrected += 1
@@ -241,6 +253,8 @@ class TextSession:
                             if human
                             else ORDERS_NOTHING
                             if orders
+                            else NOT_CONFIRMED_YET
+                            if early
                             else AGREES_NOTHING,
                         }
                     )
@@ -300,7 +314,9 @@ class TextSession:
     def _plain_yes(self, tries: int) -> SimpleNamespace | None:
         """A clear yes to the terms is saved by code. The model once heard three and saved none."""
         words = self.turns[-1].text if self.turns and self.turns[-1].speaker == "supplier" else ""
-        if tries or self._confirming or not words or not agrees(words):
+        if self._confirming:
+            return None if tries or not words else self._agreed_order(words)
+        if tries or not words or not agrees(words):
             return None
         if any(re.search(topic, words, re.IGNORECASE) for topic in TOPICS.values()):
             return None  # "Right, and the warranty is six months" may hold a new term.
@@ -315,6 +331,45 @@ class TextSession:
         if last is None or last["move"] != Move.REPEAT_BACK:
             return None
         return _saves(confirmed=True)
+
+    def _agreed_order(self, words: str) -> SimpleNamespace | None:
+        """The shop has just said yes to the order that was read out to it."""
+        db = connect(self._settings.database_path)
+        try:
+            row = db.execute(
+                "SELECT conversations.*, approvals.result FROM conversations"
+                " JOIN approvals ON approvals.id = conversations.approval_id"
+                " WHERE conversations.id = ?",
+                (self._id,),
+            ).fetchone()
+            order = load_approved(db, row)
+        finally:
+            db.close()
+        if row["result"] or answer_to_read_out(self._spoken(), order) != words:
+            return None
+        if not agrees_to_all(words, order):
+            return None
+        return _calls(
+            "confirm_terms",
+            price_rupees=order.price_paise / 100,
+            quantity=order.quantity,
+            delivery_date=order.day.isoformat(),
+        )
+
+    def _matched(self) -> bool:
+        db = connect(self._settings.database_path)
+        try:
+            row = db.execute(
+                "SELECT approvals.result FROM conversations JOIN approvals"
+                " ON approvals.id = conversations.approval_id WHERE conversations.id = ?",
+                (self._id,),
+            ).fetchone()
+        finally:
+            db.close()
+        return row is not None and row["result"] == "MATCH"
+
+    def _spoken(self) -> list[tuple[str, str]]:
+        return [(turn.speaker, turn.text) for turn in self.turns]
 
     def _asks_a_third_time(self, words: str) -> bool:
         """The model once asked for the warranty five times, until the shop hung up."""
@@ -346,6 +401,8 @@ class TextSession:
                 values["earlier_words"] = heard[:-1]
                 spoken = [turn.language for turn in self.turns if turn.speaker == "supplier"]
                 values["language"] = spoken[-1] if spoken else None
+            if name == "confirm_terms":
+                values["turns"] = self._spoken()
             return run_tool(name, values, db, self._settings)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return {"error": "The values were not readable. Try again."}

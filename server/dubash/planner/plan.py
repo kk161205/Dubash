@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from ..desk.jobs import Kind
 from ..desk.prices import how_many, numbers_said
-from ..desk.terms import Needs
+from ..desk.terms import TOPICS, Needs
 from ..languages import A_FEW, LANGUAGES, UserLanguage, language_of_request
 from ..money import format_rupees, rupees_to_paise
 from ..numbers import with_digits
@@ -509,6 +509,7 @@ def make_plan(llm: Thinker, words: str, today: date, *, paper: bool = False) -> 
             brand=_other_brand(read.brand, read.item),
             # "For our shop in Jaipur" says where, and not that it must be brought there.
             delivery=read.needs_delivery and bool(WANTS_DELIVERY.search(words)),
+            asks_warranty=bool(re.search(TOPICS["warranty"], words, re.IGNORECASE)),
         ),
         can_offer=[] if paper else sorted(set(read.can_offer)),
         shareable_facts=[

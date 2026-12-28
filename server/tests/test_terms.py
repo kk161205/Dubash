@@ -1,6 +1,7 @@
 """What an offer includes: only the supplier's own words count, and the whole cost decides."""
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -8,7 +9,7 @@ from dubash.api.tools import RecordOffer, read_terms
 from dubash.chat import claims_unknown_terms
 from dubash.desk.jobs import count_of
 from dubash.desk.offers import best_offers
-from dubash.desk.terms import Needs, Terms, load_terms, only_what_was_said
+from dubash.desk.terms import Needs, Terms, load_terms, only_what_was_said, questions
 from dubash.reporter.report import gather_facts, write_report
 
 ALL = Terms("included", None, True, "included", None, None, 12, "Prestige")
@@ -532,3 +533,59 @@ def test_a_real_pick_up(words):
 )
 def test_a_brand_needs_a_name(brand, kept):
     assert read_terms(RecordOffer(conversation_id="c", brand=brand)).brand == kept
+
+
+@pytest.mark.parametrize(
+    ("words", "gst"),
+    [
+        ("450 रुपये, GST जोड़ना पड़ेगा", "extra"),
+        ("GST जोड़ लीजिए", "extra"),
+        ("आपको GST देना पड़ेगा", "extra"),
+        ("GST jodna padega", "extra"),
+        ("You have to add GST", "extra"),
+        ("GST जोड़ दिया है", "included"),
+        ("इसमें GST जुड़ा है", "included"),
+        ("GST जोड़ने की ज़रूरत नहीं", "included"),
+        ("GST नहीं देना पड़ेगा", "none"),
+        ("We have added GST", "included"),
+    ],
+)
+def test_gst_that_must_be_added_is_not_included(words, gst):
+    assert only_what_was_said(Terms(gst="included"), words, {"gst"}).gst == gst
+
+
+def test_a_dearer_offer_with_a_drawback_of_its_own_is_still_explained(
+    db, task, new_talk, confirmed_offer
+):
+    """From the critic's live jobs: 6 months of warranty stayed unsaid, because of a local brand."""
+    all_in = {"gst": "included", "delivery": "included"}
+    make_offer(db, new_talk, confirmed_offer, "City", 640, warranty_months=0, **all_in)
+    make_offer(
+        db, new_talk, confirmed_offer, "Sharma", 675, warranty_months=6, brand="local", **all_in
+    )
+    facts = gather_facts(db, task)
+    said = write_report(facts, "English")
+    assert "But City gives no warranty. Sharma comes to ₹675" in said
+    assert "gives 6 months of warranty. But Sharma has a local brand." in said
+    said = write_report(facts, "Hindi")
+    assert "6 महीने की वारंटी" in said and "पर Sharma: लोकल ब्रांड।" in said
+
+
+def test_an_offer_without_a_drawback_is_named_before_one_with_it(
+    db, task, new_talk, confirmed_offer
+):
+    all_in = {"gst": "included", "delivery": "included"}
+    make_offer(db, new_talk, confirmed_offer, "City", 600, **all_in)
+    make_offer(
+        db, new_talk, confirmed_offer, "Sharma", 640, warranty_months=6, brand="local", **all_in
+    )
+    make_offer(db, new_talk, confirmed_offer, "Gupta", 660, warranty_months=6, **all_in)
+    assert gather_facts(db, task)["instead"]["name"] == "Gupta"
+
+
+def test_a_wish_for_a_warranty_asks_every_shop_and_drops_none():
+    needs = Needs(asks_warranty=True)
+    known = Terms(gst="included", delivery="included")
+    assert list(questions(known, needs, True)) == ["warranty"]
+    assert not questions(replace(known, warranty_months=0), needs, True)
+    assert not known.problems(needs) and needs.in_words() == []

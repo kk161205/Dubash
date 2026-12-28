@@ -886,10 +886,14 @@ def _ask_lower(
 
 
 def _order(offer: Offer, item: str, terms: Terms, job: Job) -> str:
+    return order_in_words(offer.price_paise, offer.quantity, offer.delivery_date, item, terms, job)
+
+
+def order_in_words(
+    price_paise: int, quantity: int, day: date, item: str, terms: Terms, job: Job
+) -> str:
     order = job.repeat.format(
-        price=format_rupees(offer.price_paise),
-        wanted=count_of(offer.quantity, item),
-        day=spoken_date(offer.delivery_date),
+        price=format_rupees(price_paise), wanted=count_of(quantity, item), day=spoken_date(day)
     )
     extras = terms.in_words()
     return f"{order}, {extras}" if extras else order

@@ -23,10 +23,18 @@ from ..conversations.guards import safe_reaction
 from ..conversations.notice import missed_notice
 from ..conversations.store import language_in_talk, language_of
 from ..db import new_id, transaction
-from ..desk.approvals import ApprovalRefused, confirm_terms
+from ..desk.approvals import ApprovalRefused, check_open, confirm_terms
 from ..desk.brief import NOBODY
+from ..desk.confirming import (
+    Approved,
+    adds_a_cost,
+    agrees_to_all,
+    answer_to_read_out,
+    load_approved,
+    names_another_price,
+    read_out,
+)
 from ..desk.follow_ups import plan_follow_up
-from ..desk.jobs import job_of
 from ..desk.offers import SENTENCES, DeskReply, record_offer, wants_rival
 from ..desk.rules import Move, Offer
 from ..desk.terms import Terms
@@ -115,6 +123,8 @@ class ConfirmTerms(ToolRequest):
     price_rupees: Any = None
     quantity: Any = None
     delivery_date: Any = None
+    # Text talks only: who said what so far, as code heard it.
+    turns: list[tuple[str, str]] | None = Field(default=None, max_length=200)
 
 
 def read_quantity(value: Any) -> int | None:
@@ -647,18 +657,75 @@ def finish_conversation(body: FinishConversation, db: Database, config: Config) 
     return answer_once(db, "finish_conversation", body, act)
 
 
+MOST_READ_OUTS = 3
+NOT_CLEAR = "Say you must check this first and will come back. Do not agree to anything."
+
+
+def _before_confirming(
+    db: sqlite3.Connection,
+    conversation: sqlite3.Row,
+    body: ConfirmTerms,
+    order: Approved,
+    same: bool,
+) -> Reply | None:
+    """What still has to happen before the approved terms can count as agreed, or None."""
+    before = [
+        json.loads(row["reply"])
+        for row in db.execute(
+            "SELECT reply FROM tool_requests WHERE conversation_id = ?"
+            " AND tool = 'confirm_terms' ORDER BY id",
+            (conversation["id"],),
+        )
+    ]
+    asked = [reply for reply in before if reply.get("status") == "READ_OUT"]
+    if body.turns is None:
+        # Without the real words, the sentence must at least have been given out and spoken.
+        seconds = call_seconds(body)
+        if asked and seconds is not None and seconds >= (asked[-1]["at"] or 0) + ONE_TURN_SECONDS:
+            return None
+    else:
+        words = answer_to_read_out(body.turns, order)
+        if words is not None and (not same or agrees_to_all(words, order)):
+            return None
+    if len(asked) >= MOST_READ_OUTS:
+        return {"status": "NOT_CLEAR", "say": NOT_CLEAR}
+    sentences = read_out(order)
+    said = [text for who, text in body.turns or [] if who == "supplier"]
+    language = language_of(said[-1]) if said else "English"
+    sentence = sentences.get(language, sentences["English"])
+    return {
+        "status": "READ_OUT",
+        "at": call_seconds(body),
+        "say": f"Nothing is confirmed yet. Say exactly this, then wait for the answer: {sentence}",
+        "ready": sentence,
+    }
+
+
 @router.post("/confirm_terms")
 def confirm(body: ConfirmTerms, db: Database) -> Reply:
     def act(conversation: sqlite3.Row) -> Reply:
-        is_one_job = not job_of(db, conversation["task_id"]).buys
         try:
-            result = confirm_terms(
-                db,
-                conversation,
+            answered = check_open(db, conversation)["result"]
+            order = load_approved(db, conversation)
+            terms = (
                 rupees_to_paise(body.price_rupees),
-                1 if is_one_job else read_quantity(body.quantity),
+                read_quantity(body.quantity) if order.job.buys else 1,
                 read_date(body.delivery_date),
             )
+            said = [words for who, words in body.turns or [] if who == "supplier"]
+            if answered:
+                pass  # The first answer stands.
+            elif said and (names_another_price(said[-1], order) or adds_a_cost(said[-1], order)):
+                terms = (None, *terms[1:])  # Even if the agent sends the approved price.
+            elif first := _before_confirming(
+                db,
+                conversation,
+                body,
+                order,
+                terms == (order.price_paise, order.quantity, order.day),
+            ):
+                return first
+            result = confirm_terms(db, conversation, *terms)
         except ApprovalRefused:
             raise HTTPException(409, "There is nothing to confirm here.") from None
         if result == "MATCH":

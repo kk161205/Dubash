@@ -1,7 +1,7 @@
 [
   {
     "name": "confirm_terms",
-    "description": "Check the terms the supplier stands by now. Call it once, after they answer.",
+    "description": "Gives you the order to read out. After they answered that, it checks the terms they stand by now.",
     "parameters": {
       "type": "object",
       "properties": {

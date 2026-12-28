@@ -50,6 +50,14 @@ ADDED = re.compile(
     r"\b(?:plus|extra|separate\w*|alag|upar|on top|additional)\b|अलग|ऊपर|एक्स्ट्रा|प्लस|वेगळ",
     re.IGNORECASE,
 )
+# "GST जोड़ना पड़ेगा". Not "GST जोड़ दिया है", which is already in the price.
+MUST_ADD = re.compile(
+    r"(?:जोड़[\u0900-\u097f]*|\bjod\w*|\badd(?: (?:कर|kar)[\w\u0900-\u097f]*)?|देना|\bdena)\s+"
+    r"(?:पड़|होग|लीजि|लेना|लो(?![\u0900-\u097f])|pad\w*|parega|hoga|lijiye|lena)"
+    r"|\b(?:have to|need to|must|should|will|you) (?:add|pay)\b|\badd (?:the )?(?:gst|tax)\b",
+    re.IGNORECASE,
+)
+NOT_ADDED = re.compile(r"\b(?:nahi\w*|not|no need)\b|n't\b|नहीं|मत ", re.IGNORECASE)
 NOT_INCLUDED = re.compile(
     r"\bnot includ\w*|n't includ\w*|\b(?:includ\w*|shamil) nahi|(?:शामिल|include\w*) नहीं"
     r"|\b(?:nahi|not) shamil|\bfree (?:mein |me )?(?:nahi|not)"
@@ -207,6 +215,8 @@ class Needs:
     warranty_months: int | None = None
     brand: str | None = None
     delivery: bool = False
+    # "A warranty would be nice": every shop is asked, but no offer is dropped for it.
+    asks_warranty: bool = False
 
     def in_words(self) -> list[str]:
         words = ["a GST bill"] if self.bill else []
@@ -415,7 +425,11 @@ def _gst_on_top(words: str) -> tuple[bool, float | None]:
         if (
             named
             and not re.search(others, part, re.IGNORECASE)
-            and (NOT_INCLUDED.search(part) or (ADDED.search(part) and not NOT_REALLY.search(part)))
+            and (
+                NOT_INCLUDED.search(part)
+                or (ADDED.search(part) and not NOT_REALLY.search(part))
+                or (MUST_ADD.search(part) and not NOT_ADDED.search(part))
+            )
         ):
             return True, float(share[1]) if share else None
     return False, None
@@ -496,12 +510,12 @@ def only_what_was_said(heard: Terms, words: str | None, asked: set[str]) -> Term
         if not SAYS_BOTH.search(words) and not ALL_INCLUDED.search(words):
             asked = asked - {"gst"}
     gst_extra, rate = _gst_on_top(words)
-    if heard.gst == "included" and gst_extra:
+    if heard.gst in (None, "included") and gst_extra:
         heard = replace(heard, gst="extra", gst_percent=rate)
     if heard.gst is None and PLUS_GST.search(words):
         # "GST alag se nahi" says that it is in the price.
         heard = replace(heard, gst="included" if NOTHING_ON_TOP.search(words) else "extra")
-    if heard.gst == "extra" and not SAYS_EXTRA.search(words):
+    if heard.gst == "extra" and not gst_extra and not SAYS_EXTRA.search(words):
         heard = replace(heard, gst=None, gst_percent=None)
     costs = ", ".join(part for part in PARTS_OF_ANSWER.split(words) if not NO_COST.search(part))
     on_top, share = _delivery_on_top(costs)
@@ -593,7 +607,7 @@ def questions(terms: Terms, needs: Needs, goods: bool) -> dict[str, str]:
         )
     if needs.bill and terms.bill is None:
         asks["bill"] = "if they give a GST bill"
-    if needs.warranty_months and terms.warranty_months is None:
+    if (needs.warranty_months or needs.asks_warranty) and terms.warranty_months is None:
         asks["warranty"] = "how long the warranty is"
     if needs.brand and terms.brand is None:
         asks["brand"] = "which brand it is"

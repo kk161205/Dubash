@@ -313,6 +313,9 @@ def _against(
     if chosen is None:
         return f"{start[0]}.", f"{start[1]}।"
     more = shop["all_in_paise"] - chosen["all_in_paise"]
+    if more < 0:
+        less = with_commas(-more)
+        start = (f"{start[0]}, ₹{less} less", f"{start[1]}, यानी ₹{less} कम")
     if more > 0:
         months = shop["terms"].warranty_months or 0
         longer = months > (chosen["terms"].warranty_months or 0)
@@ -339,6 +342,8 @@ def _against(
             f"{start[0]}, but did not say all the extra costs.",
             f"{start[1]}, पर ऊपर का सारा ख़र्च नहीं बताया।",
         )
+    if more < 0:
+        return f"{start[0]}.", f"{start[1]}।"
     return f"{start[0]}, about as good.", f"{start[1]}, लगभग उतना ही अच्छा है।"
 
 

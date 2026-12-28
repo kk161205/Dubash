@@ -96,6 +96,20 @@ def start_confirming(db: sqlite3.Connection, approval_id: str, session_type: str
     return conversation_id
 
 
+def check_open(db: sqlite3.Connection, conversation: sqlite3.Row) -> sqlite3.Row:
+    """The approval behind this conversation, unless it can no longer be used."""
+    approval = db.execute(
+        "SELECT * FROM approvals WHERE id = ?", (conversation["approval_id"],)
+    ).fetchone()
+    if conversation["kind"] != "confirm" or approval is None:
+        raise ApprovalRefused("There is no approval for this conversation.")
+    if not approval["result"] and (
+        approval["cancelled_at"] or approval["expires_at"] <= to_text(now())
+    ):
+        raise ApprovalRefused("The approval was cancelled or has ended.")
+    return approval
+
+
 def confirm_terms(
     db: sqlite3.Connection,
     conversation: sqlite3.Row,
@@ -107,15 +121,9 @@ def confirm_terms(
 
     The first answer stands. After CHANGED, only a new approval can lead to a deal.
     """
-    approval = db.execute(
-        "SELECT * FROM approvals WHERE id = ?", (conversation["approval_id"],)
-    ).fetchone()
-    if conversation["kind"] != "confirm" or approval is None:
-        raise ApprovalRefused("There is no approval for this conversation.")
+    approval = check_open(db, conversation)
     if approval["result"]:
         return approval["result"]
-    if approval["cancelled_at"] or approval["expires_at"] <= to_text(now()):
-        raise ApprovalRefused("The approval was cancelled or has ended.")
     task = db.execute(
         "SELECT id, item FROM tasks WHERE id = ?", (conversation["task_id"],)
     ).fetchone()

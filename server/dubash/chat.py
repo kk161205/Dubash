@@ -271,6 +271,16 @@ PROMISES_CONTACT = re.compile(
 )
 
 
+# "I have removed Sharma Store from the list". No such list can be changed by talking.
+CLAIMS_REMOVED = re.compile(
+    r"\bI(?:'ve| have|'ll| will|'m| am)? (?:\w+ )?(?:remov|drop|exclud|delet|cross|strik"
+    r"|struck|(?:tak(?:en?|ing)|took) \S.* off)\w*"
+    r"|\b(?:is|are|has been|have been) (?:removed|dropped|excluded)\b"
+    r"|हटा (?:दि|दी|दूँ|दूं|रही|देती)|निकाल (?:दि|दी|दूँ|दूं|रही)",
+    re.IGNORECASE,
+)
+
+
 def promises_work(text: str) -> bool:
     return any(
         PROMISES_WORK.search(sentence) and not NOT_YET.search(sentence)
@@ -385,6 +395,12 @@ def talk(
             wrong = (
                 "No work is going on, and your answer starts none. Do not say that you will look,"
                 " ask, call or check. Say what you need to know to begin."
+            )
+        elif offers and CLAIMS_REMOVED.search(said):
+            wrong = (
+                "You cannot take a shop or an offer off the list. Do not say that you did. Say that"
+                " nothing is agreed with that shop, and that they can say the name of another shop"
+                " to take its offer."
             )
         elif PROMISES_CONTACT.search(said):
             wrong = "You never contact the person. They come back to you when they want to."

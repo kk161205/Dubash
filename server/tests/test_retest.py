@@ -11,7 +11,7 @@ from test_tasks import READ, web
 
 from dubash.api.tools import ASKS_ELSEWHERE, NO_OTHER_PRICE, ready_words
 from dubash.assistant import asks_about_term
-from dubash.chat import promises_work
+from dubash.chat import CLAIMS_REMOVED, promises_work
 from dubash.conversations.store import clearly_english, language_in_talk
 from dubash.desk.offers import DeskReply, agrees
 from dubash.desk.rules import Move
@@ -167,6 +167,21 @@ def test_no_other_shop_is_made_up():
 )
 def test_so_many_days(words, day):
     assert day_relative(words, TODAY) == (day and date(2026, 12, day))
+
+
+@pytest.mark.parametrize(
+    ("text", "claims"),
+    [
+        ("I have removed Sharma Store from the list.", True),
+        ("Okay, I'll take Sharma Store off the list.", True),
+        ("Sharma Store has been dropped.", True),
+        ("शर्मा स्टोर को लिस्ट से हटा दिया है।", True),
+        ("The offer from Sharma Store is still open.", False),
+        ("They dropped their price by ₹20.", False),
+    ],
+)
+def test_a_shop_is_never_said_to_be_removed(text, claims):
+    assert bool(CLAIMS_REMOVED.search(text)) is claims
 
 
 def test_pakka_is_a_yes():

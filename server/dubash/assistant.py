@@ -1544,6 +1544,7 @@ class Assistant:
         for name, topic in (
             ("bill", "bill"),
             ("warranty_months", "warranty"),
+            ("asks_warranty", "warranty"),
             ("brand", "brand"),
             ("delivery", "delivery"),
         ):
