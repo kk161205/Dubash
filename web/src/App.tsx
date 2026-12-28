@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { read, rupees, type Credits, type Status } from "./api";
 import { Agent } from "./Agent";
-import { goTo, Home } from "./Home";
+import { Home } from "./Home";
 import { Mark } from "./Mark";
 import { Request } from "./Request";
 import { TaskView } from "./TaskView";
@@ -53,23 +53,13 @@ export function App() {
 
   const play = () => run(async () => open((await read<{ id: string }>("/game", {})).id));
   return (
-    <main>
+    <main className={task ? undefined : "home"}>
       <header className="top">
         <button className="brand" onClick={() => open(first)}>
           <Mark /> Dubash
         </button>
         <nav>
-          {!task && (
-            <>
-              <button className="bare" onClick={() => goTo("how")}>
-                How it works
-              </button>
-              <button className="bare" onClick={() => goTo("app")}>
-                Windows app
-              </button>
-            </>
-          )}
-          {!window.pywebview && (
+          {!!task && !window.pywebview && (
             <button className="main" onClick={() => open("agent")}>
               Open Dubash
             </button>
@@ -111,16 +101,16 @@ export function App() {
         />
       )}
       <footer>
-        <span>Dubash is an AI. It agrees to nothing until you say yes.</span>
+        <span className="promise">Dubash is an AI. It agrees to nothing until you say yes.</span>
         {!task && (
           <>
-            <button onClick={() => open("plan")}>Plan a job step by step</button>
+            <button onClick={() => open("plan")}>Plan step by step</button>
             <button onClick={play} disabled={busy}>
-              Be the shopkeeper and bargain against Dubash
+              Be the shopkeeper
             </button>
           </>
         )}
-        <a href="https://github.com/kk161205/dubash">Code on GitHub</a>
+        <a href="https://github.com/kk161205/dubash">Code</a>
         {busy && <strong role="status">Working…</strong>}
         {credits && !status?.public_demo && (
           <span>
