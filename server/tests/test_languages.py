@@ -93,6 +93,24 @@ def test_a_translation_may_never_change_a_name(guard):
             translate.from_english(english, "Tamil", names)
 
 
+def test_a_lost_number_is_tried_again_sentence_by_sentence(guard):
+    sent = []
+
+    def handle(request):
+        sent.append(json.loads(request.content)["input"])
+        text = "ভালো।" if len(sent) == 1 else f"({sent[-1]})"
+        return httpx.Response(
+            200, json={"request_id": "r", "translated_text": text, "source_language_code": "x"}
+        )
+
+    translate = SarvamTranslate(client_that(handle), guard)
+    english = "I am on it: 40 chairs at ₹650. I will tell you."
+    assert translate.from_english(english, "Bengali") == (
+        "(I am on it: 40 chairs at ₹650.) (I will tell you.)"
+    )
+    assert len(sent) == 3
+
+
 @pytest.mark.parametrize("works", [True, False])
 def test_the_report_is_translated_or_stays_in_english(web, works):  # noqa: F811
     def from_english(text, language, names):

@@ -386,3 +386,20 @@ def test_the_checks_get_words_that_they_can_read(language):
     fields = schema_for(language)["json_schema"]["schema"]
     assert ("english" in fields["required"]) is (language not in ("Hindi", "English"))
     assert list(fields["properties"]) == fields["required"]
+
+
+def test_a_whole_new_request_is_not_the_same_as_last_time(chatty, web):
+    earlier = {
+        "item": "plastic chairs",
+        "quantity": 40,
+        "job": "buy",
+        "limit": "650",
+        "best": "325",
+    }
+    chatty.restore([], [{**earlier, "best": "325", "supplier": "City Traders", "place": "", "day": "2026-12-27",
+                         "ended": "agreed"}])  # fmt: skip
+    chatty.remember(language="Bengali")
+    chatty.replies = [{**JOB, "language": "Bengali", "again": 1}]
+    chatty.hear("কলকাতায় ৩০টা স্টিলের বোতল চাই, একটার দাম সর্বোচ্চ ৩০০ টাকা, ২ জানুয়ারির মধ্যে")
+    assert chatty.state == "working" and not chatty._again
+    wait(chatty, web)

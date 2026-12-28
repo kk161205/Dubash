@@ -72,6 +72,17 @@ class SarvamTranslate:
 
         `names` are left exactly as they are.
         """
+        names = list(names)
+        try:
+            return self._translated(text, language, names)
+        except NumbersChanged:
+            # A long line once lost a number, and the user got English. Alone, sentences are easy.
+            sentences = re.split(r"(?<=[.!?])\s+", text.strip())
+            if len(sentences) < 2:
+                raise
+            return " ".join(self._translated(one, language, names) for one in sentences)
+
+    def _translated(self, text: str, language: str, names: list[str]) -> str:
         kept = sorted(set(names), key=len, reverse=True)
         if kept:
             whole = "|".join(rf"(?<!\w){re.escape(name)}(?!\w)" for name in kept)

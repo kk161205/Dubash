@@ -760,6 +760,8 @@ class Assistant:
             if not reply.reply.endswith("?"):
                 self._proposal = proposal
             return
+        if reply and reply.again is not None and self._says_it_all(words):
+            reply.again = None
         if reply and reply.again is not None and says_yes(words) and not proposal:
             # "Yes, go ahead" once started an earlier job again, with nobody asking for it.
             self._say(
@@ -781,6 +783,18 @@ class Assistant:
         if not jobs or not SAME_AGAIN.search(words) or HOW_MUCH.search(words):
             return None
         return next((job for job in reversed(jobs) if one_of(words, job["item"])), jobs[-1])
+
+    @staticmethod
+    def _says_it_all(words: str) -> bool:
+        """What they want, how many and at what price. The model once took it for an earlier job."""
+        return bool(
+            WANTS.search(words)
+            and prices_given(words)
+            and len(numbers_said(words)) > 1
+            and not re.search(
+                r"\b(?:same|again|wahi|phir|fir|dobara)\b|वही|फिर|दोबारा", words, re.I
+            )
+        )
 
     def _repeat(self, job: dict[str, Any]) -> None:
         self._said.append(f"The user means this earlier job: {job_in_words(job, True)}")
