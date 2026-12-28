@@ -1267,7 +1267,16 @@ _RATE = r"(?:rate|price|offer|deal|quote|bhaa?[vw]|daam|रेट|भाव|द�
 _NOT_SENT = r"(?!deliver|send|reach|डिलीवर|डिलिवर|भेज|पहुँच|पहुंच|मिल)"
 RATE_LASTS = re.compile(
     rf"\b{_RATE}\b(?:{_NOT_SENT}[^.।?!])*"
-    r"\b(?:till|until|expir\w*|valid|ends?|lasts?|only (?:for )?(?:today|by|on))\b"
+    r"\b(?:expir\w*|valid|ends?|lasts?|clos(?:e|es|ing)|only (?:for )?(?:today|by|on|till|until))\b"
+    # "My rate is 2020, all 5 till Thursday" names the day of the goods.
+    rf"|\b{_RATE}\b(?:{_NOT_SENT}(?!\ball\b|\d+ (?:pieces?|pcs|units?)\b)[^.।?!])*\b(?:till|until)\b"
+    # "Lock it in by tonight." "Friday तक order पक्का करो।"
+    r"|\b(?:lock|grab|decide|finali[sz]e|book|confirm (?:it|the|your|this|by|before))\b"
+    r"[^.।?!]*\b(?:by|before|till|until)\b"
+    r"|(?:तक|tak)\b[^.।?!]*(?:फ़ैसला|फैसला|(?:पक्का|बुक|कन्फ़र्म|कन्फर्म|फ़ाइनल|फाइनल|confirm|book|final) "
+    r"(?:कर(?![\u0900-\u0963]*ूँ?ग)|kar\b|karo\b|karna\b))"
+    rf"|(?:तक|tak)\s+(?:(?:ही|hi|तो|to)\s+)?(?:यह|ये|yeh?|इस|is)?\s*{_RATE}\s+"
+    r"(?:ही\s+|hi\s+)?(?:है|hai|मिल|mil|रहेगा|rahega|चलेगा|chalega)"
     r"|\b(?:expir\w*|valid (?:till|until|for))\b"
     rf"|(?<![\w\u0900-\u0963]){_RATE}(?![\w\u0900-\u0963])"
     rf"(?:\s+{_NOT_SENT}(?!₹|\d{{3}})[^\s,]+){{0,5}}?\s+(?:तक|tak)"

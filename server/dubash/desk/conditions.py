@@ -177,12 +177,12 @@ def conditions_said(words: str, quantity: int) -> dict[str, Any]:
 
 def _share(sentence: str) -> re.Match[str] | None:
     """The part paid in advance. "Delivery 9% extra, send an advance" has none."""
-    for clause in CLAUSES.findall(sentence):
-        if found := SHARE.search(clause):
-            return found
-        if re.search(PERCENT, clause, re.IGNORECASE) and OTHER_COST.search(clause):
-            return None
-    return SHARE.search(sentence)
+    left = []
+    for clause in re.split(r",|\b(?:and|aur)\b|और", sentence):
+        other = re.search(PERCENT, clause, re.IGNORECASE) and OTHER_COST.search(clause)
+        if not other or re.search(ADVANCE, clause, re.IGNORECASE):
+            left.append(clause)
+    return next(filter(None, map(SHARE.search, left)), None) or SHARE.search(", ".join(left))
 
 
 def _least(parts: list[str], quantity: int) -> int | None:

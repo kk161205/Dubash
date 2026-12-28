@@ -81,6 +81,12 @@ PERSONAL = re.compile(
 ASKS_BUYER = re.compile(
     r"पूछ ?(?:लूँ|लूं|कर|ूँग|ूंग)|\b(?:i.?ll|i will|let me) (?:ask|check with)\b", re.IGNORECASE
 )
+# "The stock is low" judges no price, and the colour is a question for the buyer.
+THE_GOODS = re.compile(
+    r"स्टॉक|रंग|साइज़|साइज|मॉडल|ब्रांड|आवाज़|आवाज"
+    r"|\b(?:stocks?|colou?rs?|rang|sizes?|models?|brands?|material|quality)\b",
+    re.IGNORECASE,
+)
 NOT_KNOWN = {"Hindi": "जी, यह तो मैं नहीं जानती।", "English": "That I do not know."}
 
 # "यह तो बहुत कम लग रहा है" about a first price, and nonsense about whose fault a delay is.
@@ -139,7 +145,7 @@ def only_what_is_true(
                 line = NOT_KNOWN[language]
                 instead(line.removeprefix("जी, ") if kept else line)
             one = ""
-        elif JUDGES.search(one):
+        elif JUDGES.search(one) and not THE_GOODS.search(one):
             one = _without(JUDGES, one) if one.endswith("?") else ""
         if one:
             kept.append(one)
@@ -151,7 +157,8 @@ def only_what_is_true(
 def _is_personal(sentence: str, heard: str) -> bool:
     if PERSONAL.search(sentence):
         return True
-    return bool(PERSONAL.search(heard)) and not ASKS_PLACE.search(heard)
+    about_goods = ASKS_PLACE.search(heard) or THE_GOODS.search(f"{sentence} {heard}")
+    return bool(PERSONAL.search(heard)) and not about_goods
 
 
 def _without(wrong: re.Pattern[str], sentence: str) -> str:
