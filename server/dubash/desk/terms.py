@@ -255,6 +255,10 @@ HAS_DRAWBACK = {
 LOCAL = re.compile(r"\blocal|\bno brand|\bunbranded|लोकल", re.IGNORECASE)
 
 
+def _months(count: int) -> str:
+    return f"{count} month{'s' * (count != 1)}"
+
+
 @dataclass(frozen=True)
 class Needs:
     """What the user will not do without."""
@@ -380,7 +384,7 @@ class Terms:
             delivery = "costs extra"
         warranty = "not said"
         if self.warranty_months is not None:
-            warranty = f"{self.warranty_months} months" if self.warranty_months else "none"
+            warranty = _months(self.warranty_months) if self.warranty_months else "none"
         gst = {
             None: "not said",
             "included": "included in the price",
@@ -421,7 +425,7 @@ class Terms:
         if self.bill is not None:
             parts.append("with a GST bill" if self.bill else "without a GST bill")
         if self.warranty_months:
-            parts.append(f"with {self.warranty_months} months of warranty")
+            parts.append(f"with {_months(self.warranty_months)} of warranty")
         if condition := self.condition():
             parts.append(f"with {condition}")
         return ", ".join(parts)

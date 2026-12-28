@@ -40,7 +40,10 @@ export function TermsRow({ offer, repair, unfit, label }: Props) {
     terms.warranty_months === null
       ? label.unsaid
       : terms.warranty_months
-        ? label.months.replace("#", String(terms.warranty_months))
+        ? (terms.warranty_months === 1 ? label.months.replace(/s$/, "") : label.months).replace(
+            "#",
+            String(terms.warranty_months),
+          )
         : label.noneGiven;
   const bill = terms.bill === null ? label.unsaid : terms.bill ? label.haveIt : label.noneGiven;
   // Something that nobody named may still be added to the price.

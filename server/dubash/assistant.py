@@ -334,7 +334,10 @@ def term_said(terms: dict[str, Any], topic: str) -> tuple[str, str] | None:
     months = terms["warranty_months"]
     if topic == "warranty" and months is not None:
         if months:
-            return f"gives {months} months of warranty", f"{months} महीने की वारंटी देते हैं"
+            return (
+                f"gives {months} month{'s' * (months != 1)} of warranty",
+                f"{months} महीने की वारंटी देते हैं",
+            )
         return "gives no warranty", "वारंटी नहीं देते"
     if topic == "bill" and terms["bill"] is not None:
         return (

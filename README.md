@@ -19,7 +19,7 @@ Built for the Sarvam Year-End Hackathon (25 to 30 December 2026), Stop Procrasti
 | Voice conversations with AI suppliers | 10 different ones in a row passed, with interruptions, a corrected price and a rude shopkeeper |
 | The whole job by voice, with four AI suppliers at once | Three in a row passed: 15 of 15 talks, with every promised call back made. The last step, confirming the deal, is in text |
 | Bargaining, measured | On ten AI suppliers it had never met, Dubash chose rightly in 6 of 6 jobs, paid about 7% more than the best possible price and won half of the possible discount. 1 of 24 suppliers hung up |
-| Phoning a real shop | Built and locked. Not yet tried on a real phone line |
+| Phoning a real shop | Not part of this version. The code is there but locked, and no real shop was phoned |
 
 ## What it does
 
