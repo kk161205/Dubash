@@ -110,3 +110,58 @@ def after_discount(text: str) -> int | None:
     percent = next(groups[at] for at in (0, 3, 5, 7, 8) if groups[at])
     price = _paise(next(groups[at] for at in (1, 2, 4, 6, 9) if groups[at]))
     return round(price * (1 - float(percent) / 100))
+
+
+_RUPEES = r"(?:\s*(?:/-|rupees?|rupay[ae]|rs\.?|रुपये|रुपए|रुपया))?"
+_LESS = r"(?:less|off|discount|kam|cheaper|chhoot|chhut|कम|छूट|डिस्काउंट)(?![\w\u0900-\u0963])"
+# "20 rupaye aur kam kar dunga" and "discount of 20". "450 se kam nahi" names no cut.
+CUT_BY = re.compile(
+    rf"(?<![\d,.])₹?(\d[\d,]*(?:\.\d+)?)(%| percent| परसेंट| प्रतिशत)?{_RUPEES}\s*"
+    rf"(?:(?:aur|more|extra|ka|और|का)\s+)*{_LESS}(?!\s*(?:se|से)\s)"
+    r"|(?:discount|chhoot|छूट|reduce\w*|less|minus)\s+(?:(?:it|of|by|another)\s+)*₹?(\d[\d,]*)(?!\s*%)(?![\d,.])",
+    re.IGNORECASE,
+)
+FROM_THERE = re.compile(
+    r"\s*(?:rupees\s+)?(?:pe|par|mein|mein se|me|se|पर|पे|में|से|less|minus)?\s*$", re.IGNORECASE
+)
+NO_CUT = re.compile(
+    r"[^,.।!?]*(?<![\w\u0900-\u0963])(?:nahi\w*|not|no|can.?t|cannot|नहीं|नही)(?![\w\u0900-\u0963])",
+    re.IGNORECASE,
+)
+# "50 rupaye ka farak padega" names a difference, and nobody knows from what.
+DIFFERENCE = re.compile(
+    rf"₹?(\d[\d,]*){_RUPEES}\s*(?:ka|का|ki|की)\s+(?:farak|fark|antar|difference|फ़र्क|फर्क|अंतर)",
+    re.IGNORECASE,
+)
+
+
+def cut_from(text: str, known: int | None) -> tuple[bool, int | None, set[int]]:
+    """For "20 rupees less": that a cut was named, the price after it, and what is no price.
+
+    `known` is the price that this shop gave before."""
+    no_prices = {_paise(one[1]) for one in DIFFERENCE.finditer(text)}
+    found = CUT_BY.search(text)
+    if not found:
+        return bool(no_prices), None, no_prices
+    amount, percent = found[1] or found[3], found[2]
+    cut = _paise(amount)
+    before = re.search(rf"{PRICE}([^₹]*)$", text[: found.start()])
+    base = known
+    if before and FROM_THERE.fullmatch(before[2]):
+        base = _paise(before[1])  # "500 se 20 kam"
+    if (percent and float(amount) >= 60) or (not percent and base and cut > base * 0.5):
+        return bool(no_prices), None, no_prices  # "440 kam karke" is a price.
+    if not percent:
+        no_prices |= {cut}
+    others = _all(text) - no_prices - ({base} if before and base != known else set())
+    refused = NO_CUT.match(text, found.start()) or ONLY_FOR_SOME.search(text)
+    if others or refused or not base or text.rstrip().endswith("?"):
+        return True, None, no_prices
+    named = {
+        _paise(one)
+        for one in re.findall(r"(?<![\d.,₹])\d[\d,]*(?:\.\d+)?", text[found.end() :])
+        if base * 0.5 <= _paise(one) < base
+    }
+    if len(named) == 1:
+        return True, named.pop(), no_prices  # "10 rupaye aur kam, 430" names it in full.
+    return True, round(base * (1 - float(amount) / 100) if percent else base - cut), no_prices

@@ -370,3 +370,37 @@ def test_a_number_after_a_question_about_pieces(db, new_talk, say_offer):
     say_offer(talk, 50, quantity=0, original_words="हाँ 50 मिलेगा")
     row = db.execute("SELECT price_paise, quantity FROM offers WHERE valid = 1").fetchone()
     assert (row["price_paise"], row["quantity"]) == (44000, 50)
+
+
+@pytest.mark.parametrize(
+    ("words", "sent", "price"),
+    [
+        ("20 rupees less", 20, 450),
+        ("20 rupaye kam kar dunga", 20, 450),
+        ("20 रुपये और कम कर दूँगा", 20, 450),
+        ("10% kam kar dunga", 10, 423),
+        ("10 rupaye aur kam, 430", 10, 430),
+        ("500 se 20 kam", 500, 480),
+        ("discount of 20", 20, 450),
+        ("isse 20 rupaye kam nahi hoga", 20, 470),
+        ("20 rupees less if you pay cash", 20, 470),
+        ("50 rupaye ka farak padega", 50, 470),
+        ("1 lakh ka maal hai", 100000, 470),
+        ("22000 total hoga", 22000, 440),
+        ("450 se kam nahi", 450, 450),
+        ("440 kam karke", 440, 440),
+        ("do I hear 20 less?", 20, 470),
+        ("465 rupees 50 paise", 465, 465.5),
+    ],
+)
+def test_a_cut_is_not_the_price(db, new_talk, say_offer, words, sent, price):
+    talk = new_talk("City")
+    say_offer(talk, 470, original_words="470, 1 January tak")
+    say_offer(talk, sent, original_words=words)
+    saved = db.execute("SELECT price_paise FROM offers WHERE valid = 1").fetchone()[0]
+    assert saved == round(price * 100)
+
+
+def test_a_cut_without_a_known_price_is_no_price(db, new_talk, say_offer):
+    say_offer(new_talk("City"), 20, original_words="20 rupees less, 1 January tak")
+    assert db.execute("SELECT price_paise FROM offers WHERE valid = 1").fetchone()[0] is None

@@ -31,7 +31,7 @@ from .rules import (
     has_bad_terms,
     next_move,
 )
-from .said_prices import after_discount, gst_apart, price_for
+from .said_prices import after_discount, cut_from, gst_apart, price_for
 from .terms import (
     ONLY_A_SLIP,
     SHARE,
@@ -762,10 +762,12 @@ def _only_what_was_said(
     day_asked: bool = True,
     near: int | None = None,
     by_the_dozen: bool = False,
+    only_a_guess: bool = False,
 ) -> Offer:
     """Check the agent's claims against the supplier's own words.
 
-    `near` is about what one costs: this shop's earlier price or the usual one.
+    `near` is about what one costs: this shop's earlier price, or the usual one, which is
+    `only_a_guess`.
     """
     if words is None:
         return replace(heard, confirmed=False, final=False)
@@ -811,6 +813,13 @@ def _only_what_was_said(
     elif day and not (SAID_NO.search(words) or CLOSED.search(words) or "?" in words):
         # "I can come on Sunday" is Sunday, even if the agent sent the last day that suits the user.
         day = day_said(words, india_today(), day)
+    known = None if only_a_guess else near
+    was_cut, after_cut, no_prices = cut_from(words, known)
+    said -= no_prices
+    if price in no_prices:
+        price = None
+    if price and known and not said and price >= known * 5 and limits.quantity > 1:
+        price = None  # "1 lakh ka maal hai" is no price of one.
     for_each = _is_for_each(words)
     total_said = bool(FOR_ALL.search(words)) and not FOR_ONE.search(words) and not for_each
     totals = {rupees_to_paise(one.replace(",", "")) for one in ALL_COST.findall(words)}
@@ -833,6 +842,8 @@ def _only_what_was_said(
     elif price is not None and total_said and price * limits.quantity in said:
         # "36,000 for all of them" was divided correctly by the agent.
         pass
+    elif total_said and known and len(said) == 1 and _is_like(max(said) // limits.quantity, known):
+        price = round(max(said) / limits.quantity)  # "22000 total hoga"
     elif said and total_said:
         # A total is not the price of one piece, so Dubash asks for that.
         price = None
@@ -844,6 +855,8 @@ def _only_what_was_said(
         price = for_so_many
     elif (cut := after_discount(words)) and near / 5 <= cut <= near * 5:
         price = cut
+    elif was_cut and after_cut:
+        price = after_cut  # "20 rupees less"
     elif len(said) == 1:
         price = said.pop()
         if price >= near * 1.9 and limits.quantity > 1 and not FOR_ONE.search(words):
@@ -1316,7 +1329,13 @@ def record_offer(
     ).fetchone()
     by_the_dozen = any(one_of_a_dozen(words) for words in earlier)
     heard = _only_what_was_said(
-        heard, original_words, limits, day_asked, known["near"], by_the_dozen
+        heard,
+        original_words,
+        limits,
+        day_asked,
+        known["near"],
+        by_the_dozen,
+        only_a_guess=not saved["price"],
     )
     asks_count = last is not None and last["move"] in (Move.ASK_MISSING, Move.ASK_TERMS)
     if asks_count and saved["price"] and heard.price_paise and job.buys:

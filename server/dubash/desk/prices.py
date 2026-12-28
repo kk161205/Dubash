@@ -66,7 +66,9 @@ IN_ADVANCE = re.compile(
 )
 # "40 की delivery हो जाएगी" brings 40 pieces.
 BROUGHT = re.compile(
-    r"\s*(?:ho|kar|kr|mil|by|on|is possible|हो|कर|मिल)(?![\u0900-\u0963])", re.IGNORECASE
+    r"\s*(?:ho|kar|kr|mil|by|on|is possible"
+    r"|ke saa?th|included|shamil|samet|हो|कर|मिल|के साथ|शामिल|समेत)(?![\u0900-\u0963])",
+    re.IGNORECASE,
 )
 # "I can deliver 40 by 2 January" once read as a cost of ₹40.
 WILL_BRING = re.compile(r"\bdeliver(?: (?:all|the|these|your))?\s*$", re.IGNORECASE)
@@ -141,9 +143,18 @@ def _is_charge(text: str, found: re.Match[str]) -> bool:
     return bool(after or CHARGE_BEFORE.search(text[: found.start()]))
 
 
+# "6 rupees 50 paise" is 6.50.
+AND_PAISE = re.compile(
+    r"(?<![\d.,])(\d+)\s*(rupees?|rupay[ae]|रुपये|रुपए)\s*(?:and |aur |और )?(\d{1,2})"
+    r"\s*(?:pais[ae]|पैसे|पैसा)",
+    re.IGNORECASE,
+)
+
+
 def with_rupees(words: str, quantity: int = 1) -> str:
     """The words with every price as "₹760", and every other amount without a sign."""
     text = NOT_ONE_RUPEE.sub(" कुछ भी", with_digits(words.replace("’", "'")))
+    text = AND_PAISE.sub(lambda found: f"{found[1]}.{int(found[3]):02d} {found[2]}", text)
     numbers = list(NUMBER.finditer(text))
     marked = {
         found.start()
